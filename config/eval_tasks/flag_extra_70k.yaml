@@ -1,0 +1,21 @@
+# The "+x" additions for the 70k full round (2026-11-28): rows the 438 FLAG set does not contain.
+# The Engram claim is multilingual capacity + factual knowledge (docs/engram_main_run_trial_plan.md §9),
+# and the FLAG set has no factual-recall benchmark at all -- `grep -c triviaqa|nq_open` over
+# flag_evals.yaml is 0 -- so those claims are otherwise untested. MATH500_cot is the forced-reasoning
+# readout (docs/anneal-math/README.md): plain MATH500 measures response style, the prefill measures
+# capability, and both must be reported together.
+#
+# Run as its own spec into the SAME export directory as flag_full_mn5.yaml, so the checkpoint's
+# results dir holds 438 + 3 rows:
+#
+#   ... launch.py config/evals/flag_extra_mn5.yaml --set export.step=70000 \
+#       --set export.name=ambitious_v4b_fork_bg_fp8_70000 ... --set paths.pool=<p264>
+#
+# triviaqa and nq_open exist in the patched harness (lm_eval_patched/tasks/{triviaqa,nq_open}).
+# 5-shot for both: the harness defaults to a 5-shot fewshot split for triviaqa, and nq_open needs
+# demonstrations to be answerable in the "A:" format.
+count: 3
+tasks:
+  - {name: "vllm/triviaqa/5", half: "vllm", row: 0, task: "triviaqa", n_shot: 5, suite: "lm-eval-harness"}
+  - {name: "vllm/nq_open/5", half: "vllm", row: 1, task: "nq_open", n_shot: 5, suite: "lm-eval-harness"}
+  - {name: "vllm/MATH500_cot/0", half: "vllm", row: 231, task: "MATH500_cot", n_shot: 0, suite: "evalchemy"}

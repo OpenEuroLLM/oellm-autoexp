@@ -1,0 +1,38 @@
+# The "+x" rows of the 70k full round: the 438 FLAG rows run from flag_full_mn5.yaml into the same
+# export directory; this spec adds the rows that set does not have (config/eval_tasks/flag_extra_70k.yaml:
+# triviaqa, nq_open, MATH500_cot).
+#
+#   $R/autoexp_env/bin/python scripts/evals/launch.py config/evals/flag_extra_mn5.yaml \
+#       --set export.step=70000 --set export.name=ambitious_v4b_fork_bg_fp8_70000 \
+#       --set export.run_dir=<fork run dir> --set export.config=<fork current config> \
+#       --set lm_eval.model_code.moe_fp8_direct=true \
+#       --set paths.pool=/gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_p264
+#
+# Engine settings are copied from flag_full_mn5.yaml so the extra rows run in the same envelope as the
+# 438 (the evalchemy max_model_length cap is required: without it vLLM sizes the KV cache for the
+# export's 100M window and the engine dies at init with CUDA OOM).
+export:
+  model: ambitious_v4_hd256
+  expert_dtype: fp8
+  exporter: parallel
+  max_positions: 100000000
+
+rows:
+  harnesses: [lm-eval-harness, evalchemy]
+  suite_file: config/eval_tasks/flag_extra_70k.yaml
+
+lm_eval:
+  workers: 10
+  split_s: 300
+  max_parts: 8
+  engine: {tp: 1, dp: 4, expert_parallel: true, max_num_seqs: 256, request_batch_size: 256}
+  job: {priority: 60}
+
+evalchemy:
+  groups: 1
+  engine: {tp: 4, max_num_seqs: 64, max_model_length: 8192, gpu_memory_utilization: 0.80}
+  job: {priority: 55}
+
+paths:
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/flag_evals_oellm
+  pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_p264
