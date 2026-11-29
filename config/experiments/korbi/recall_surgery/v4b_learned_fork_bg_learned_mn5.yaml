@@ -44,6 +44,13 @@ backend:
     # the 57k / 59k host-RAM OOMs hit at the save right after validation, and this GC now runs before validation
     gc_before_save: false
     gc_before_val: true
+    # single-rank NaN losses (user 2026-11-29): five at 72906-72939 cost ~2 h of 256 nodes in job restarts and
+    # each step passed on a later attempt. retry_transient reruns such a step in place on the same micro-batches
+    # (router biases restored) and continues if the rerun is clean; a NaN in the rerun still fails the job.
+    # nan_watch names the first non-finite layer of the failing rank (device-side slots, read only on a NaN).
+    # Megatron 6042e01d3 / 744a09d8b; tested end-to-end in v4b_retry_slice_mn5 (2026-11-29).
+    rerun_mode: retry_transient
+    nan_watch: true
     engram_branch_gates: true
     engram_branch_query: learned
     engram_gate_logit_scale: true
