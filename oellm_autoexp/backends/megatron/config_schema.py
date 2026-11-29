@@ -4540,6 +4540,17 @@ class MegatronConfig(ConfigInterface):
     # at the moment of failure and includes the activations of the failing rank.
     nan_trace: bool = False
 
+    # Watch every decoder layer (and its direct children, see --nan-watch-depth) for non-
+    # finite outputs on the device, without a host sync: each output is summed into its own
+    # fp32 slot, and the slots are only read when a rank's loss is NaN, which then names the
+    # first non-finite module in forward order (megatron/training/nan_watch.py). Unlike --nan-
+    # trace it sees inside recomputed layers.
+    nan_watch: bool = False
+
+    # Module depth below a decoder layer that --nan-watch covers (0: the layers only; 1: also
+    # their direct children; each level adds kernels).
+    nan_watch_depth: int = 1
+
     # Log mean/std/min/max of every RMSNorm/LayerNorm gain, per layer. Norm gains get
     # wd_mult=0 by default, so nothing opposes their drift; if they do go extreme the levers
     # are --residual-norm-wd-mult / --qk-layernorm-wd-mult or zero-centred RMSNorm.
@@ -5074,8 +5085,12 @@ class MegatronConfig(ConfigInterface):
     )
 
     # Use re-run engine to validate results (default) or to emit stats on variability of
-    # computations due to non-deterministic algorithms.
-    rerun_mode: Literal["disabled", "validate_results", "report_stats"] = "validate_results"
+    # computations due to non-deterministic algorithms. retry_transient: rerun a step whose
+    # validation failed (e.g. one rank's NaN loss) in place and continue when the rerun
+    # passes; a failure that repeats in the rerun is fatal.
+    rerun_mode: Literal["disabled", "validate_results", "report_stats", "retry_transient"] = (
+        "validate_results"
+    )
 
     # Check for spiky loss.
     check_for_spiky_loss: bool = False
