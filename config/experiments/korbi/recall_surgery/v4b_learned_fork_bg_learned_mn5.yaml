@@ -51,6 +51,10 @@ backend:
     # Megatron 6042e01d3 / 744a09d8b; tested end-to-end in v4b_retry_slice_mn5 (2026-11-29).
     rerun_mode: retry_transient
     nan_watch: true
+    # layer outputs only: each layer of the pattern is one mixer / MoE type, so the layer names the module type.
+    # Depth 1 (+ the layers' children) cost +2.4 % per step in the slice test (2946 vs 2878 ms), mostly reading
+    # the 4-stream mHC outputs of every child.
+    nan_watch_depth: 0
     engram_branch_gates: true
     engram_branch_query: learned
     engram_gate_logit_scale: true
