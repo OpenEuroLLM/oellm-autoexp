@@ -1,0 +1,55 @@
+# @package _global_
+# MareNostrum 5 pool, 264-node hosts on ehpc533 / acc_xehpc (user 2026-11-30: "submit more 264 node jobs from now on
+# on ehpc533 so that they accumulate priority"). 20 hosts are kept submitted (min_hosts 20), all queued parked
+# (submit_nice 250000); one is promoted by hand (pool_ctl promote) to show the real priority. Same host setup as
+# mn5_pool_p264 (cns144): node check before work, hosts held once started, 3-day wall clock. acc_xehpc runs at most 3
+# jobs per user across ehpc533 + cns144 (MaxJobsPU 3, MaxSubmitPU 366).
+#   python scripts/run_autoexp.py --no-monitor --monitor-state-dir $R/pool_state \
+#       --config-name experiments/korbi/pool/mn5_pool_e264
+defaults:
+  - /backend: pool_host
+  - /slurm: marenostrum_autoexclude_pool_host
+  - /job: pool_host
+  - /sweep: none
+  - _self_
+
+job:
+  name: mn5_pool_e264
+  base_output_dir: ${oc.env:HYBRID_OUTPUT_DIR,/gpfs/scratch/ehpc533/hybrid_nucleus}/pools/${job.name}
+  pool_host:
+    hold_hosts: true
+    preflight: true
+    preflight_gpus_per_node: 4
+    preflight_check: experiments/korbi/pool/node_health_mn5
+    handover_verify: true
+    handover_healthy_steps: 20
+    handover_verify_timeout_s: 5400
+    max_hosts_running: 1
+    max_own_hosts: 20
+    max_runs_per_host: 6
+    keep_pending: 0
+    min_hosts: 20
+    # every host is queued parked; promote one by hand (pool_ctl promote <host> --apply, user's go)
+    submit_nice: 250000
+    handover: false
+    idle_exit_s: 3600
+    monitor_dead_exit_s: 259200
+    min_remaining_s: 3600
+    stop_grace_s: 1800
+    preempt_grace_s: 2700
+    max_attempts: 20
+    host_stale_s: 1800
+    poll_s: 30
+    keep_monitor: true
+
+slurm:
+  sbatch:
+    nodes: 264
+    time: "3-00:00:00"
+    qos: acc_xehpc
+    account: ehpc533
+    signal: "B:USR1@900"
+    no_kill: true
+
+index: 0
+stage: ""
