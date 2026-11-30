@@ -1,0 +1,88 @@
+# @package _global_
+# CKDA on cuDNN's sm90 KDA kernels vs fla's, at 64 nodes on the LIVE main config (2026-11-30, p134c host021,
+# promoted with the user's go for these tests). The fork main run's exact settings (v4b_learned_fork_bg_learned_mn5:
+# bf16 expert reduce-scatter, cross-document packing plan with group boundaries, per-token sparse attention), resumed
+# from a hard-linked copy of its persistent save 79501 (inside the 71k-81k plan window), nothing saved, 42 steps.
+# The plan pins gbs 1024 / reference DP 512 x 1, so at 64 nodes every GPU runs 4 micro-batches of 64k per step
+# (the live run: 1) -- arm-vs-arm ratios, not the live step time.
+#
+#   fla     --linear-fla-kda-backend fla (the live run)
+#   cudnn   --linear-fla-kda-backend cudnn (megatron/core/ssm/cudnn_kda.py; per layer 2.1x fwd + bwd at 64k on H100,
+#           same losses on the slice; the slice's step did not shorten because its freed compute turned into waits)
+#
+#   ... --pool .../mn5_pool_p134c --config-name experiments/korbi/hybrid_speed/v4b_cudnn64_p134c_mn5 --yes
+defaults:
+  - ../recall_surgery/v4b_learned_fork_bg_learned_mn5
+  - _self_
+
+aux:
+  nodes: 64
+  variant: fla
+  arm: ${aux.variant}
+  only: [fla, cudnn]
+  test_root: /gpfs/scratch/ehpc533/hybrid_nucleus/speed/v4b_cudnn64
+  # hard-linked copy of the fork's iter_0079501 (latest_checkpointed_iteration.txt = 79501)
+  ckpt_copy: /gpfs/scratch/ehpc533/hybrid_nucleus/speed/v4b_cudnn64/ckpt_79501
+  node_check: "off"
+
+backend:
+  env:
+    CUDNN_FRONTEND_CAKE_CACHE_DIR: /gpfs/scratch/ehpc533/hybrid_nucleus/cache/cudnn_cake
+  megatron:
+    load: ${aux.ckpt_copy}
+    ckpt_step: null
+    save: null
+    save_interval: null
+    save_extra_steps: []
+    non_persistent_save_interval: null
+    non_persistent_ckpt_type: null
+    non_persistent_global_ckpt_dir: null
+    async_save: false
+    use_persistent_ckpt_worker: false
+    exit_interval: 79543
+    eval_interval: 1000000
+    wandb_project: null
+    wandb_exp_name: null
+    tensorboard_dir: ${job.base_output_dir}/tb
+    nan_watch_capture_dir: ${job.base_output_dir}/nan_captures
+    profile: true
+    use_pytorch_profiler: true
+    profile_step_start: 79530
+    profile_step_end: 79531
+    profile_ranks: [0, 5, 130, 255]
+    pytorch_profiler_collect_shapes: false
+
+job:
+  name: v4b_cudnn64_${aux.arm}
+  base_output_dir: ${aux.test_root}/${aux.arm}
+  start_condition: null
+  est_steps: 42
+  est_step_time_s: 70.0
+  est_startup_min: 25.0
+  metadata:
+    pool_priority: 140
+    pool_singleton: null
+  log_events: []
+  state_events:
+    - name: give_up_node_fail
+      transition: [null, NODE_FAIL]
+      action: {class_name: CancelAction, reason: "speed test: lost a node"}
+    - name: give_up_failed
+      transition: [null, FAILED]
+      action: {class_name: CancelAction, reason: "failed (speed test: no retry)"}
+
+slurm:
+  sbatch:
+    time: "01:30:00"
+
+sweep:
+  type: product
+  store_sweep_json: true
+  filter: "\\${oc.eval:'len(\\${aux.only}) == 0 or \"\\${aux.arm}\" in \\${aux.only}'}"
+  groups:
+    - type: list
+      configs:
+        - aux.variant: fla
+          backend.megatron.linear_fla_kda_backend: fla
+        - aux.variant: cudnn
+          backend.megatron.linear_fla_kda_backend: cudnn
