@@ -1,0 +1,36 @@
+# @package _global_
+# Does CKDA on cuDNN's kernels pass the fork main run's NaN steps? (2026-11-30, p134c host021, user's go.)
+# The fork run (v4b_learned_fork_bg_learned_mn5) NaN'd in CKDA layer 46's forward on single ranks: step 79203 on
+# rank 864 (16 restarts from the rolling save 79200, every time), 79354 on rank 744, both skipped since
+# (iterations_to_skip). Here: both arms resume from a hard-linked copy of the persistent save 79301 with NO skips
+# and run past 79354 to 79360 with the live settings (retry_transient: a NaN step is rerun in place; a NaN that
+# repeats skips the step, at most 4 per job; nan_watch names the layer and captures its inputs on the first NaN).
+#
+#   fla     the live kernels: does 79354 still NaN here (64 nodes, 4 micro-batches per GPU, 53 steps of slightly
+#           different reduction order than the 256-node run)? Its capture feeds the offline kernel replay.
+#   cudnn   --linear-fla-kda-backend cudnn: finite through 79354?
+#
+#   ... --pool .../mn5_pool_p134c --config-name experiments/korbi/hybrid_speed/v4b_cudnn_nan_p134c_mn5 --yes
+defaults:
+  - v4b_cudnn64_p134c_mn5
+  - _self_
+
+aux:
+  test_root: /gpfs/scratch/ehpc533/hybrid_nucleus/speed/v4b_cudnn_nan
+  # hard-linked copy of the fork's iter_0079301 (latest_checkpointed_iteration.txt = 79301)
+  ckpt_copy: /gpfs/scratch/ehpc533/hybrid_nucleus/speed/v4b_cudnn_nan/ckpt_79301
+
+backend:
+  megatron:
+    iterations_to_skip: []
+    exit_interval: 79360
+    profile: false
+    use_pytorch_profiler: false
+
+job:
+  name: v4b_cudnn_nan_${aux.arm}
+  est_steps: 59
+
+slurm:
+  sbatch:
+    time: "02:15:00"
