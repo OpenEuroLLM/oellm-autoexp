@@ -1,0 +1,6 @@
+# Long-context retrieval rows (synthetic NIAH, task niah_local in the lm-eval include path).
+# 0-shot: the prompt carries the whole haystack and the question; demonstrations would only add
+# context and would not change what the row measures.
+count: 1
+tasks:
+- {name: vllm/niah_local/0, half: vllm, row: 240, task: niah_local, n_shot: 0, suite: lm-eval-harness}

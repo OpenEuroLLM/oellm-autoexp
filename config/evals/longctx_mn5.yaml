@@ -1,0 +1,30 @@
+# Long-context retrieval row for the 80k round: needle-in-a-haystack (config/eval_tasks/longctx_core.yaml).
+# The 438 FLAG rows contain no long-context or retrieval task at all, and long context is one of the
+# three things the Engram design is claimed to help with, so this row is the behavioural counterpart to
+# the long_64k validation loss.
+#
+#   ... launch.py config/evals/longctx_mn5.yaml --set export.step=80000 \
+#       --set export.name=ambitious_v4b_fork_bg_fp8_80000 ... --set paths.pool=<p264>
+#
+# Data: synthetic JSONL (12 varied paragraphs, needle at 10/50/90 % depth, ~8k/16k/32k tokens,
+# 90 test samples), shipped to data/flag_evals/local_datasets/niah so the offline nodes can read it.
+export:
+  model: ambitious_v4_hd256
+  expert_dtype: fp8
+  exporter: parallel
+  max_positions: 100000000
+
+rows:
+  harnesses: [lm-eval-harness]
+  suite_file: config/eval_tasks/longctx_core.yaml
+
+lm_eval:
+  workers: 4
+  split_s: 300
+  max_parts: 4
+  engine: {tp: 1, dp: 4, expert_parallel: true, max_num_seqs: 64, request_batch_size: 32}
+  job: {priority: 60}
+
+paths:
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/flag_evals_oellm
+  pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_p264

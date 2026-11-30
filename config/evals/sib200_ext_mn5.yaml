@@ -1,0 +1,28 @@
+# sib200 breadth (8 non-European languages) for the 80k round: the suite's 36 sib200 rows are all
+# European, and sib200 is the largest deficit in the full table (1/35 wins vs 32B@300k).
+#
+#   ... launch.py config/evals/sib200_ext_mn5.yaml --set export.step=80000 \
+#       --set export.name=ambitious_v4b_fork_bg_fp8_80000 ... --set paths.pool=<p264>
+#
+# Tasks read local JSONL from data/flag_evals/local_datasets/sib200 (the offline nodes have only the
+# 36 European sib200 languages in their hub cache).
+export:
+  model: ambitious_v4_hd256
+  expert_dtype: fp8
+  exporter: parallel
+  max_positions: 100000000
+
+rows:
+  harnesses: [lm-eval-harness]
+  suite_file: config/eval_tasks/sib200_ext_core.yaml
+
+lm_eval:
+  workers: 8
+  split_s: 300
+  max_parts: 4
+  engine: {tp: 1, dp: 4, expert_parallel: true, max_num_seqs: 256, request_batch_size: 256}
+  job: {priority: 60}
+
+paths:
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/flag_evals_oellm
+  pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_p264

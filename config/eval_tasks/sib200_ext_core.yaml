@@ -1,0 +1,14 @@
+# sib200 breadth row: eight NON-EUROPEAN languages, which the 438-row suite does not cover (its 36
+# sib200 rows are all European). The deficit there is the largest in the suite (1/35 wins vs 32B@300k),
+# and this row tests whether it is broad or a European-language effect.
+# Tasks live in the lm-eval include path as sib200_<lang>_local, reading local JSONL (offline nodes).
+count: 8
+tasks:
+- {name: vllm/sib200_arb_Arab_local/0, half: vllm, row: 300, task: sib200_arb_Arab_local, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/sib200_zho_Hans_local/0, half: vllm, row: 301, task: sib200_zho_Hans_local, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/sib200_hin_Deva_local/0, half: vllm, row: 302, task: sib200_hin_Deva_local, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/sib200_rus_Cyrl_local/0, half: vllm, row: 303, task: sib200_rus_Cyrl_local, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/sib200_ind_Latn_local/0, half: vllm, row: 304, task: sib200_ind_Latn_local, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/sib200_swh_Latn_local/0, half: vllm, row: 305, task: sib200_swh_Latn_local, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/sib200_jpn_Jpan_local/0, half: vllm, row: 306, task: sib200_jpn_Jpan_local, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/sib200_kor_Hang_local/0, half: vllm, row: 307, task: sib200_kor_Hang_local, n_shot: 0, suite: lm-eval-harness}
