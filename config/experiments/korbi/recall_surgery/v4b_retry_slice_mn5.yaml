@@ -118,3 +118,11 @@ sweep:
           backend.megatron.error_injection_rate: 300
           backend.megatron.error_injection_type: transient_error
           backend.env.NAN_WATCH_INJECT: "decoder.layers.5:5:25"
+        # a NaN that repeats in the in-place rerun (forwards 25 and 26 on rank 5): with
+        # --rerun-skip-reproducible-max the step is skipped (no update) and training goes on
+        - aux.variant: skip
+          backend.megatron.rerun_mode: retry_transient
+          backend.megatron.nan_watch: true
+          backend.megatron.nan_watch_depth: 0
+          backend.megatron.rerun_skip_reproducible_max: 2
+          backend.env.NAN_WATCH_INJECT: "decoder.layers.5:5:25+26"
