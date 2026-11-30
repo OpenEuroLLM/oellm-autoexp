@@ -5092,6 +5092,11 @@ class MegatronConfig(ConfigInterface):
         "validate_results"
     )
 
+    # With rerun_mode retry_transient: a failure that repeats in the in-place rerun skips the
+    # step (no optimizer update, data consumed) instead of failing the job, at most this many
+    # times per job; 0 keeps such a failure fatal.
+    rerun_skip_reproducible_max: int = 0
+
     # Check for spiky loss.
     check_for_spiky_loss: bool = False
 

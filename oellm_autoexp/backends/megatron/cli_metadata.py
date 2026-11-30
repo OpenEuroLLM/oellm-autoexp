@@ -7882,6 +7882,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=None,
         element_type=None,
     ),
+    "rerun_skip_reproducible_max": MegatronArgMetadata(
+        arg_type=int,
+        default=0,
+        help="With rerun_mode retry_transient: a failure that repeats in the in-place rerun skips the step (no optimizer update, data consumed) instead of failing the job, at most this many times per job; 0 keeps such a failure fatal.",
+        choices=None,
+        nargs=None,
+        element_type=None,
+    ),
     "reset_attention_mask": MegatronArgMetadata(
         arg_type=bool,
         default=False,
@@ -16098,6 +16106,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
         nargs=None,
         const=None,
         default="validate_results",
+    ),
+    "rerun_skip_reproducible_max": MegatronActionSpec(
+        option_strings=("--rerun-skip-reproducible-max",),
+        action_type="store",
+        nargs=None,
+        const=None,
+        default=0,
     ),
     "reset_attention_mask": MegatronActionSpec(
         option_strings=("--reset-attention-mask",),

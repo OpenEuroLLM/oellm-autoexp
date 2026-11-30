@@ -980,6 +980,7 @@ replication: false  # If set, replication of local checkpoints is enabled. Needs
 replication_factor: 2  # Number of machines storing the replica of a given rank's data.
 replication_jump: null  # Specifies `J`, the spacing between ranks storing replicas of a given rank's data. Replicas for rank `n` may be on ranks `n+J`, `n+2J`, ..., or `n-J`, `n-2J`, etc. This flag has an effect only if --replication is used. and must be consistent across all ranks.
 rerun_mode: validate_results  # choices: ['disabled', 'validate_results', 'report_stats', 'retry_transient'] | Use re-run engine to validate results (default) or to emit stats on variability of computations due to non-deterministic algorithms. retry_transient: rerun a step whose validation failed (e.g. one rank's NaN loss) in place and continue when the rerun passes; a failure that repeats in the rerun is fatal.
+rerun_skip_reproducible_max: 0  # With rerun_mode retry_transient: a failure that repeats in the in-place rerun skips the step (no optimizer update, data consumed) instead of failing the job, at most this many times per job; 0 keeps such a failure fatal.
 reset_attention_mask: false  # Reset self attention mask after end-of-document token.
 reset_position_ids: false  # Reset posistion ids after end-of-document token.
 residual_mixer_lr_mult: 1.0  # Learning-rate multiplier of the residual-stream mixers (mHC, routed residual, block attention residuals). Under Muon-family optimizers these parameters run on Adam at the shared lr.
