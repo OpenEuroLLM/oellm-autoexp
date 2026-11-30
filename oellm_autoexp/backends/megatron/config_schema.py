@@ -1034,6 +1034,11 @@ class MegatronConfig(ConfigInterface):
     # one of the process's first 400 calls (0: only non-finite values trigger).
     linear_fla_kda_check_spike_factor: float = 0.0
 
+    # With linear_fla_kda_check_dir: save captures only in these iterations (the step numbers
+    # the training log prints); triggers in other iterations are only logged. None: every
+    # iteration (at most 2 saves per rank).
+    linear_fla_kda_check_iterations: list[int] | None = None
+
     # Wrap the FLA layer's forward in torch.compile to fuse the gate/projection epilogues that
     # sit around the Triton kernel. CUDA graphs (cuda_graph_impl) already remove launch
     # overhead but do not fuse, so every elementwise gate op still round-trips HBM. Measured

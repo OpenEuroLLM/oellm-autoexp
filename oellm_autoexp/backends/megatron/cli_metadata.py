@@ -4183,6 +4183,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=None,
         element_type=None,
     ),
+    "linear_fla_kda_check_iterations": MegatronArgMetadata(
+        arg_type=list,
+        default=None,
+        help="With linear_fla_kda_check_dir: save captures only in these iterations (the step numbers the training log prints); triggers in other iterations are only logged. None: every iteration (at most 2 saves per rank).",
+        choices=None,
+        nargs="+",
+        element_type=int,
+    ),
     "linear_fla_kda_check_spike_factor": MegatronArgMetadata(
         arg_type=float,
         default=0.0,
@@ -13041,6 +13049,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
         option_strings=("--linear-fla-kda-check-dir",),
         action_type="store",
         nargs=None,
+        const=None,
+        default=None,
+    ),
+    "linear_fla_kda_check_iterations": MegatronActionSpec(
+        option_strings=("--linear-fla-kda-check-iterations",),
+        action_type="store",
+        nargs="+",
         const=None,
         default=None,
     ),
