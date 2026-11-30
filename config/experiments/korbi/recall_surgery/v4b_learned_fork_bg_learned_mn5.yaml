@@ -31,7 +31,13 @@ backend:
     # on an abort (a CUDA fault's core dump ends in SIGABRT) every rank prints its Python stack: which module /
     # phase was launching kernels (2026-11-27: an MMU fault in a bf16 abs kernel left no host-side trace)
     PYTHONFAULTHANDLER: "1"
+    # cubin cache of the cuDNN KDA kernels (NVRTC builds them once per shape)
+    CUDNN_FRONTEND_CAKE_CACHE_DIR: /gpfs/scratch/ehpc533/hybrid_nucleus/cache/cudnn_cake
   megatron:
+    # CKDA on cuDNN's sm90 KDA kernels (Megatron 8f488f5fb+, needs a snapshot with submodules/cudnn-frontend):
+    # 64-node A/B on this config (hybrid_speed/v4b_cudnn64_p134c_mn5, 2026-11-30, 4 micro-batches per GPU)
+    # 60.8 vs 69-70.5 s/step fla, losses within 2e-4; decode stays on fla. Applies at the next enqueue only.
+    linear_fla_kda_backend: cudnn
     # as the main run: the run's own ckpt and the newer rolling save in ckpt_rolling
     load: ${job.base_output_dir}/ckpt
     ckpt_step: null
