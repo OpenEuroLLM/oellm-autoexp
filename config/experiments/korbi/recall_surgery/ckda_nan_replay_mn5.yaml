@@ -22,12 +22,10 @@ aux:
   sif: ${aux.hybrid_env}/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif
 
 backend:
-  command: python3 scripts/korbi/recall_surgery/ckda_nan_replay.py --capture "$CAPTURE" --out "$OUT"
+  # the values inline: the command runs under bash -c on the node before the container, where --env vars are unset
+  command: python3 scripts/korbi/recall_surgery/ckda_nan_replay.py --capture ${aux.capture} --out ${aux.out}
   env:
-    CAPTURE: ${aux.capture}
-    OUT: ${aux.out}
     PYTHONPATH: ".:submodules/Megatron-LM:flash-linear-attention"
-    HOME: /tmp
     TRITON_CACHE_DIR: /tmp/triton
 
 container:
