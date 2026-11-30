@@ -80,6 +80,11 @@ def main():
             summary[name] = {"error": repr(err)}
 
     t0 = min((h[1][0] for h in rec["hits"].values() if h[1][0] is not None), default=None)
+    doc_start = rec.get("document", (0, None))[0]  # the capture holds the flagged document only
+    if t0 is not None:
+        t0 -= doc_start
+        print(f"  (document [{doc_start}, {rec.get('document', (0, None))[1]}) of the row; token indices below are "
+              f"relative to its start)")
     cu = kw.get("cu_seqlens")
     T = inp["q"].shape[1]
     bounds = cu.tolist() if cu is not None else [0, T]

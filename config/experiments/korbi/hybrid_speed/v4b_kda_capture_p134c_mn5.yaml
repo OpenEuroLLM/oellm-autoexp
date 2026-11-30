@@ -2,7 +2,7 @@
 # Capture the CKDA calls behind the fork's 79354 gradient blow-up (2026-11-30, p134c host021). From save 79301 with
 # no skips (as v4b_cudnn_nan_p134c_mn5, whose arms showed grad norm 13.96 at 79354 with cuDNN and 3.075 at 79355
 # with fla, against 0.11-0.39 otherwise; the 256-node fla main run NaN'd in CKDA layer 46 at 79354), with
-#   - kda_check (Megatron aa84f9ecd): every Complex KDA call's output and gradients checked; a non-finite value or a
+#   - kda_check (Megatron aa84f9ecd + the flagged document only, iteration-gated saves): every Complex KDA call's output and gradients checked; a non-finite value or a
 #     spike (> 50 x the process's warm-up maximum) saves the call (inputs, kwargs, upstream gradient, gradients)
 #     for scripts/korbi/hybrid_speed/kda_check_replay.py on one GPU;
 #   - --report-grads-above 1.0: rank 0 names the parameters with the largest gradient norms on spike steps;
@@ -20,6 +20,9 @@ backend:
   megatron:
     linear_fla_kda_check_dir: ${job.base_output_dir}/kda_check
     linear_fla_kda_check_spike_factor: 50.0
+    # saves only around the blow-up (2026-11-30 first try: per-token gradient maxima are heavy-tailed, the spike
+    # captures fired on many ranks from 79303 on and used up the 2 saves per rank before 79354); elsewhere logged
+    linear_fla_kda_check_iterations: [79353, 79354, 79355, 79356]
     report_grads_above: 1.0
     exit_interval: 79357
 
