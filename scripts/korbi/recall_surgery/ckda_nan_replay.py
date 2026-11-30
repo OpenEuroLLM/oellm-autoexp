@@ -91,6 +91,11 @@ def main():
     params = {k[len("layer."):]: v for k, v in entry["params"].items() if k.startswith("layer.")}
     print("params:", {k: tuple(v.shape) for k, v in params.items()})
 
+    # the output gate's shape from the captured weights (low-rank g_proj.0 / g_proj.1 vs one full-rank g_proj)
+    output_gate = "lowrank" if "g_proj.0.weight" in params else "linear"
+    if output_gate != args.output_gate:
+        print(f"output gate from the capture: {output_gate} (not --output-gate {args.output_gate})")
+    args.output_gate = output_gate
     layer = ComplexKimiDeltaAttention(
         **({"xsa": True} if args.xsa else {}),
         hidden_size=args.hidden, num_heads=args.heads, head_dim=args.head_dim,
@@ -101,6 +106,8 @@ def main():
     missing, unexpected = layer.load_state_dict(params, strict=False)
     print(f"load_state_dict: missing {missing} unexpected {unexpected}")
     summary["missing"], summary["unexpected"] = list(missing), list(unexpected)
+    if missing or unexpected:
+        raise SystemExit("the rebuilt layer does not match the captured weights: fix the layer settings")
     layer = layer.to(dev)
     for name, p in layer.named_parameters():  # the captured dtypes (bf16 as the forward saw them)
         p.data = p.data.to(params[name].dtype) if name in params else p.data.to(torch.bfloat16)
@@ -120,8 +127,9 @@ def main():
     both = torch.isfinite(y[0].float()) & torch.isfinite(cap_out.to(dev).transpose(0, 1)[0].float()) \
         if torch.is_tensor(cap_out) else None
     diff = float((y[0].float() - cap_out.to(dev).transpose(0, 1)[0].float())[both].abs().max()) if both is not None and both.any() else None
+    ref_max = float(cap_out.float()[torch.isfinite(cap_out.float())].abs().max()) if torch.is_tensor(cap_out) else None
     print(f"  replay: first non-finite token {t_rep} ({n_rep} tokens); captured: {t_cap} ({n_cap}); "
-          f"max |diff| on finite tokens {diff}")
+          f"max |diff| on finite tokens {diff} (captured |y| max {ref_max})")
     summary["replay"] = {"first_bad_token": t_rep, "bad_tokens": n_rep, "captured_first_bad": t_cap,
                          "captured_bad_tokens": n_cap, "max_abs_diff_finite": diff}
 
