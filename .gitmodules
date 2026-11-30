@@ -31,3 +31,7 @@
 	path = submodules/vllm
 	url = git@github.com:OpenEuroLLM/vllm.git
 	branch = oellm/main
+[submodule "submodules/cudnn-frontend"]
+	path = submodules/cudnn-frontend
+	url = https://github.com/NVIDIA/cudnn-frontend.git
+	shallow = true
