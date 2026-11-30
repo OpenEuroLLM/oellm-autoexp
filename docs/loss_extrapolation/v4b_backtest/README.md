@@ -74,6 +74,26 @@ fit made at 40k predicts -33 at 75k, and the data are at -33. Two short plateaus
 At constant step size the per-1k drop shrinks like 1/step: -1.9 mnat per 1k at 35k, -0.7 at 72k. Both are on
 the same law.
 
+## Update 2026-11-30: data to 79k
+
+Validation (all): 1.1673 (75k), 1.1666, 1.1659, 1.1658, 1.1648 (79k). Every fit's error at 79k is within 0.6 mnat of
+its error at 75k (E+PL a=0.3 from 5k-40k: +3.3 -> +3.4; from 5k-60k: +0.5 -> +0.6), so 75k-79k falls exactly at the
+trend rate. A fit to 5k-75k predicts 76k-79k within 0.5 mnat. Slope per doubling 63k-79k:
+
+| set | 45k-60k | 63k-75k | 63k-79k |
+|---|---|---|---|
+| all | -37.1 | -32.4 | -33.6 |
+| web_en | -43.4 | -43.9 | -45.3 |
+| multilingual | -47.9 | -44.2 | -44.6 |
+| math | -60.1 | -48.6 | -49.6 |
+| long_64k | -42.2 | -59.2 | -59.6 |
+| reasoning | -20.6 | -15.1 | -15.4 |
+| code | -18.8 | -6.0 | -10.3 |
+
+Code moved again: 0.7672 (74k) -> 0.7648 (78k), then 0.7658 at 79k. It improves in steps, so this is not a stall.
+Steps 79203-79204 and 79354-79355 were skipped after NaN losses (`--iterations-to-skip`, restarts 79200-79501).
+The 80k validation is the first one after those restarts.
+
 ## Forecast to the end of the schedule (step 236,733 = 15.9T tokens, constant lr)
 
 | fit window | E+PL | E+PL a=0.3 | log-linear |
