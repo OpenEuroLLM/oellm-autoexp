@@ -16,6 +16,13 @@
 # demonstrations to be answerable in the "A:" format.
 count: 3
 tasks:
-  - {name: "vllm/triviaqa/5", half: "vllm", row: 0, task: "triviaqa", n_shot: 5, suite: "lm-eval-harness"}
-  - {name: "vllm/nq_open/5", half: "vllm", row: 1, task: "nq_open", n_shot: 5, suite: "lm-eval-harness"}
+  - {name: "vllm/triviaqa_local/5", half: "vllm", row: 0, task: "triviaqa_local", n_shot: 5, suite: "lm-eval-harness"}
+  - {name: "vllm/nq_open_local/5", half: "vllm", row: 1, task: "nq_open_local", n_shot: 5, suite: "lm-eval-harness"}
   - {name: "vllm/MATH500_cot/0", half: "vllm", row: 231, task: "MATH500_cot", n_shot: 0, suite: "evalchemy"}
+
+# 2026-11-30: the two factual rows read a LOCAL parquet. The eval nodes run offline and neither
+# mandarjoshi/trivia_qa nor google-research-datasets/nq_open resolves in MN5's hub cache, so the
+# first attempt failed with ConnectionError(OfflineModeIsEnabled). The data now lives in
+# $R/data/flag_evals/local_datasets/ (fetched with network, transferred to MN5) and the tasks are
+# lm_eval_patched/tasks/{triviaqa_local,nq_open_local} with dataset_path: parquet. Same prompts,
+# targets, generation kwargs and exact_match normalization as the originals.
