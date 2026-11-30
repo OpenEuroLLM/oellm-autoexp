@@ -1020,6 +1020,12 @@ class MegatronConfig(ConfigInterface):
     # state, context parallelism) keep fla's kernels.
     linear_fla_kda_backend: str = "fla"
 
+    # linear_fla_kda_backend "cudnn" only, a debugging aid: check every cuDNN KDA forward /
+    # backward output for non-finite values (one host sync per call) and, on the first ones of
+    # a rank, save the kernel's exact operands to this directory
+    # (cudnn_kda_<fwd|bwd>_r<rank>_<n>.pt) for an offline replay against fla's kernels.
+    linear_fla_kda_check_dir: str | None = None
+
     # Wrap the FLA layer's forward in torch.compile to fuse the gate/projection epilogues that
     # sit around the Triton kernel. CUDA graphs (cuda_graph_impl) already remove launch
     # overhead but do not fuse, so every elementwise gate op still round-trips HBM. Measured

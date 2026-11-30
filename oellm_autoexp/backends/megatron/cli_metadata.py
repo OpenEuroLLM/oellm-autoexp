@@ -4175,6 +4175,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=None,
         element_type=None,
     ),
+    "linear_fla_kda_check_dir": MegatronArgMetadata(
+        arg_type=str,
+        default=None,
+        help="linear_fla_kda_backend \"cudnn\" only, a debugging aid: check every cuDNN KDA forward / backward output for non-finite values (one host sync per call) and, on the first ones of a rank, save the kernel's exact operands to this directory (cudnn_kda_<fwd|bwd>_r<rank>_<n>.pt) for an offline replay against fla's kernels.",
+        choices=None,
+        nargs=None,
+        element_type=None,
+    ),
     "linear_fla_lower_bound": MegatronArgMetadata(
         arg_type=float,
         default=-5.0,
@@ -13012,6 +13020,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
         nargs=None,
         const=None,
         default="fla",
+    ),
+    "linear_fla_kda_check_dir": MegatronActionSpec(
+        option_strings=("--linear-fla-kda-check-dir",),
+        action_type="store",
+        nargs=None,
+        const=None,
+        default=None,
     ),
     "linear_fla_lower_bound": MegatronActionSpec(
         option_strings=("--linear-fla-lower-bound",),
