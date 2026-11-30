@@ -15,7 +15,7 @@ Steps (all printed, and summarised in --out/summary.json):
 4. the same document through fla's fp32 naive recurrence (no chunking, no exponent spans): finite there means
    a numerics problem of the chunk kernel, non-finite means the recurrence itself blows up.
 
-    python scripts/korbi/recall_surgery/ckda_nan_replay.py --capture <file> --out <dir>
+    python scripts/korbi/recall_surgery/ckda_nan_replay.py --capture <file> --out <dir> [--kda-backend cudnn]
 """
 
 import argparse
@@ -67,16 +67,25 @@ def main():
     ap.add_argument("--norm-eps", type=float, default=1e-5)
     ap.add_argument("--no-neg-eigval", action="store_true")
     ap.add_argument("--xsa", action="store_true")
+    ap.add_argument("--kda-backend", choices=["fla", "cudnn"], default="fla",
+                    help="chunk kernel of steps 1 and 5 (cudnn: megatron/core/ssm/cudnn_kda.py, as "
+                         "--linear-fla-kda-backend cudnn)")
     ap.add_argument("--naive-max-tokens", type=int, default=24576,
                     help="longest document run through the fp32 naive recurrence")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    summary = {"capture": args.capture}
+    summary = {"capture": args.capture, "kda_backend": args.kda_backend}
     dev = "cuda"
 
     from fla.layers.complex_kda_layer import (
         ComplexKimiDeltaAttention, compute_gate, naive_kda_call, running_sign, apply_sign,
     )
+    if args.kda_backend == "cudnn":
+        from megatron.core.ssm import cudnn_kda
+
+        if not cudnn_kda.is_available():
+            raise SystemExit("--kda-backend cudnn needs an sm90 GPU and submodules/cudnn-frontend")
+        cudnn_kda.install()
 
     rec = torch.load(args.capture, mmap=True, weights_only=False)
     print(f"capture: origin {rec['origin']} rank {rec['rank']} forward {rec['forward']}")
