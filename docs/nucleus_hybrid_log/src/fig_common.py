@@ -30,4 +30,6 @@ plt.rcParams.update({
 
 def save(fig, name):
     fig.savefig(os.path.join(OUT, name), bbox_inches="tight")
+    if os.environ.get("FIG_PNG_DIR"):  # optional raster preview
+        fig.savefig(os.path.join(os.environ["FIG_PNG_DIR"], name.replace(".svg", ".png")), bbox_inches="tight", dpi=110)
     plt.close(fig)

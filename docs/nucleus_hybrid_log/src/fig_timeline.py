@@ -1,4 +1,4 @@
-"""Campaign timeline: screens, main runs, key decisions (2026-10-14 .. 11-18)."""
+"""Campaign timeline: screens, main runs, key decisions (2026-10-14 .. 11-30)."""
 from datetime import datetime as D, timedelta
 import matplotlib.dates as mdates
 from matplotlib.patches import Patch
@@ -17,7 +17,9 @@ bars = [
     ("Screens &\nexperiments", "10-28 12:00", "11-01", "stab / QB / size / ctxlen", AQUA, None),
     ("Screens &\nexperiments", "11-05", "11-11", "sparse-attn & MTP (T1–T15)", AQUA, None),
     ("Screens &\nexperiments", "11-11", "11-16", "recall surgery", AQUA, None),
-    ("Screens &\nexperiments", "11-18", "11-19", "", AQUA, None),
+    ("Screens &\nexperiments", "11-18", "11-23", "sparse t16–t26", AQUA, None),
+    ("Screens &\nexperiments", "11-23 12:00", "11-26 12:00", "speed / packing", AQUA, None),
+    ("Screens &\nexperiments", "11-26 12:00", "11-30 14:00", "LDM imit. · NaN", AQUA, None),
     # conservative
     ("Conservative\n(q35)", "10-24 18:00", "10-26 12:00", "run_2 (MHA)", ORANGE, None),
     ("Conservative\n(q35)", "10-27", "11-03 09:20", "main_gqa → 1.10T", ORANGE, None),
@@ -28,12 +30,17 @@ bars = [
     ("Ambitious\n(main run)", "10-31 20:25", "11-01 22:45", "v3", BLUE, LDM),
     ("Ambitious\n(main run)", "11-02 01:30", "11-09 20:40", "v4_2ph 84B (mHC-4), 8k context", BLUE, None),
     ("Ambitious\n(main run)", "11-09 20:40", "11-13 20:00", "64k → 36,000", "#1c5cab", None),
-    ("Ambitious\n(main run)", "11-17", "11-19", "", BLUE, None),
+    ("Ambitious\n(main run)", "11-17", "11-22 10:35", "v4b (dense 64k)", "#1c5cab", None),
+    ("Ambitious\n(main run)", "11-22 10:35", "11-26 22:20", "packing + sparse", "#104281", None),
+    ("Ambitious\n(main run)", "11-26 22:20", "11-30 14:20", "Engram fork", "#0a2b5c", None),
     ("Ambitious\nside arms", "11-02", "11-04 10:00", "v4_ldm", VIOLET, LDM),
     ("Ambitious\nside arms", "11-09 12:00", "11-10 12:00", "", VIOLET, None),
     ("Ambitious\nside arms", "11-12 12:00", "11-13 06:00", "", VIOLET, None),
     ("Ambitious\nside arms", "11-16 04:00", "11-16 15:00", "", VIOLET, None),
-    ("Ambitious\nside arms", "11-17", "11-18 00:30", "v4a", VIOLET, None),
+    ("Ambitious\nside arms", "11-17", "11-18 17:00", "v4a/c", VIOLET, None),
+    ("Ambitious\nside arms", "11-20 15:00", "11-21 06:00", "", VIOLET, None),
+    ("Ambitious\nside arms", "11-21 14:00", "11-22 22:00", "t21/t24", VIOLET, None),
+    ("Ambitious\nside arms", "11-26 17:30", "11-26 22:20", "", VIOLET, None),
 ]
 lanes = ["Ambitious\n(main run)", "Ambitious\nside arms", "Conservative\n(q35)", "Screens &\nexperiments"]
 y = {l: i for i, l in enumerate(lanes)}
@@ -54,11 +61,17 @@ decisions = [
     ("11-10", "Engram row-norm cap 13→7 + own clip, lr ×1 (25k)"),
     ("11-16", "V-layer insertion (v4a)"),
     ("11-17", "v4b copy-init + gates; v4c ramp"),
-    ("11-18", "sparse-attention audit"),
+    ("11-18", "v4b chosen as main run; sparse audit"),
+    ("11-19", "CSA2 rejected; per-token selection wanted"),
+    ("11-22", "cross-doc packing (51k) + per-token sparse (52k)"),
+    ("11-24", "MoonEP short-routing fix; pool incident"),
+    ("11-25", "bf16 expert-gradient comm (+20 % with fixes)"),
+    ("11-27", "Engram fork kept as main run; LDM parked"),
+    ("11-30", "NaN retry/skip; cns accounts expire 12-01"),
 ]
 
-fig = plt.figure(figsize=(13, 7.6))
-ax = fig.add_axes([0.09, 0.40, 0.89, 0.52])
+fig = plt.figure(figsize=(14, 8.6))
+ax = fig.add_axes([0.09, 0.44, 0.89, 0.49])
 H = 0.56
 CH = 0.21  # days per character at this scale
 for lane, s, e, lab, col, hatch in bars:
@@ -66,7 +79,7 @@ for lane, s, e, lab, col, hatch in bars:
     ax.broken_barh([(x0, x1 - x0)], (y[lane] - H / 2, H), facecolors=col, edgecolor=SURFACE,
                    linewidth=2, hatch=hatch, alpha=0.92)
     if lab:
-        dark = col in (BLUE, VIOLET, "#1c5cab")
+        dark = col in (BLUE, VIOLET, "#1c5cab", "#104281", "#0a2b5c")
         w = x1 - x0
         longest = max(len(t) for t in lab.split("\n"))
         if longest * CH + 0.25 < w and not hatch:
@@ -76,13 +89,10 @@ for lane, s, e, lab, col, hatch in bars:
             ax.text(x0 + w / 2, y[lane] + H / 2 + 0.05, lab.replace("\n", " "), va="bottom", ha="center",
                     fontsize=7.8, color=INK2)
 
-for s, lab in [("11-09 12:00", "ckda_branch"), ("11-12 12:00", "broad"), ("11-16 04:00", "DK03 (JUPITER)")]:
+for s, lab in [("11-09 12:00", "ckda_branch"), ("11-12 12:00", "broad"), ("11-16 04:00", "DK03"),
+               ("11-20 06:00", "Engram"), ("11-26 17:30", "fork 128n")]:
     ax.text(mdates.date2num(d(s)), y["Ambitious\nside arms"] - H / 2 - 0.05, lab, va="top", ha="left",
             fontsize=7.5, color=INK2)
-ax.text(mdates.date2num(d("11-17")), y["Ambitious\n(main run)"] - H / 2 - 0.05, "v4b · v4c · v4_cont",
-        va="top", ha="left", fontsize=7.8, color=INK2)
-ax.text(mdates.date2num(d("11-18")), y["Screens &\nexperiments"] + H / 2 + 0.05, "t16", va="bottom",
-        ha="left", fontsize=7.8, color=INK2)
 
 top = len(lanes) - 0.5
 for i, (s, lab) in enumerate(decisions):
@@ -96,24 +106,25 @@ for i, (s, lab) in enumerate(decisions):
 ax.set_yticks(range(len(lanes)))
 ax.set_yticklabels(lanes)
 ax.set_ylim(-0.75, top + 0.95)
-ax.set_xlim(mdates.date2num(d("10-14")), mdates.date2num(d("11-21")))
-ax.xaxis.set_major_locator(mdates.DayLocator(bymonthday=[1, 4, 7, 10, 13, 16, 19, 22, 25, 28]))
+ax.set_xlim(mdates.date2num(d("10-14")), mdates.date2num(d("12-01")))
+ax.xaxis.set_major_locator(mdates.DayLocator(bymonthday=[1, 5, 9, 13, 17, 21, 25, 29]))
 ax.xaxis.set_major_formatter(mdates.DateFormatter("%b %d"))
 ax.grid(axis="y", visible=False)
 ax.spines["left"].set_visible(False)
 ax.tick_params(axis="y", length=0)
 ax.legend(handles=[Patch(facecolor=BLUE, label="ambitious main run (8k)"),
-                   Patch(facecolor="#1c5cab", label="ambitious main run (64k)"),
+                   Patch(facecolor="#1c5cab", label="main run (64k)"),
+                   Patch(facecolor="#0a2b5c", label="main run (packing + sparse / Engram fork)"),
                    Patch(facecolor=VIOLET, label="ambitious side arms (surgery / LDM)"),
                    Patch(facecolor=ORANGE, label="conservative q35"),
                    Patch(facecolor=AQUA, label="small-scale screens / tests"),
                    Patch(facecolor="white", edgecolor=INK2, hatch=LDM, label="LDM residual")],
-          loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=6, frameon=False, fontsize=8.0)
-ax.set_title("Nucleus hybrid campaign, 2026-10-14 → 11-18: runs and key decisions", loc="left",
+          loc="upper center", bbox_to_anchor=(0.5, -0.09), ncol=4, frameon=False, fontsize=8.0)
+ax.set_title("Nucleus hybrid campaign, 2026-10-14 → 11-30: runs and key decisions", loc="left",
              fontsize=11.5, color=INK, pad=8)
 
 # numbered key
-kx = fig.add_axes([0.09, 0.0, 0.89, 0.25]); kx.axis("off")
+kx = fig.add_axes([0.09, 0.0, 0.89, 0.28]); kx.axis("off")
 n = len(decisions); per = (n + 1) // 2
 for i, (s, lab) in enumerate(decisions):
     col, row = divmod(i, per)
