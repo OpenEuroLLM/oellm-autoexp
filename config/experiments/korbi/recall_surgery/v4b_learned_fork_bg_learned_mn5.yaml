@@ -55,6 +55,10 @@ backend:
     # Depth 1 (+ the layers' children) cost +2.4 % per step in the slice test (2946 vs 2878 ms), mostly reading
     # the 4-stream mHC outputs of every child.
     nan_watch_depth: 0
+    # 2026-11-30: step 79203 NaNs reproducibly on rank 864 (also in the in-place rerun; 21 restarts 06:51-10:02):
+    # nan_watch origin decoder.layers.46 (a CKDA 'L' layer; its input, layer 45, finite), non-finite from token
+    # ~34k to the row end. A data-triggered CKDA overflow on that batch: skip it (79204 as margin)
+    iterations_to_skip: [79203, 79204]
     engram_branch_gates: true
     engram_branch_query: learned
     engram_gate_logit_scale: true
