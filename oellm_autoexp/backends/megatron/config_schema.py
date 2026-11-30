@@ -4547,6 +4547,13 @@ class MegatronConfig(ConfigInterface):
     # trace it sees inside recomputed layers.
     nan_watch: bool = False
 
+    # With --nan-watch: after a NaN loss, the in-place rerun of the step (--rerun-mode
+    # retry_transient) saves the origin module's and its direct children's inputs, outputs and
+    # gathered parameters on the failing rank to this directory
+    # (nan_capture_r<rank>_f<forward>.pt, one per job), for an offline replay of the exact
+    # failing computation.
+    nan_watch_capture_dir: str | None = None
+
     # Module depth below a decoder layer that --nan-watch covers (0: the layers only; 1: also
     # their direct children; each level adds kernels).
     nan_watch_depth: int = 1

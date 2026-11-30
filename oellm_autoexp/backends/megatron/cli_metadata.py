@@ -6438,6 +6438,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=0,
         element_type=None,
     ),
+    "nan_watch_capture_dir": MegatronArgMetadata(
+        arg_type=str,
+        default=None,
+        help="With --nan-watch: after a NaN loss, the in-place rerun of the step (--rerun-mode retry_transient) saves the origin module's and its direct children's inputs, outputs and gathered parameters on the failing rank to this directory (nan_capture_r<rank>_f<forward>.pt, one per job), for an offline replay of the exact failing computation.",
+        choices=None,
+        nargs=None,
+        element_type=None,
+    ),
     "nan_watch_depth": MegatronArgMetadata(
         arg_type=int,
         default=1,
@@ -14925,6 +14933,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
         nargs=0,
         const=True,
         default=False,
+    ),
+    "nan_watch_capture_dir": MegatronActionSpec(
+        option_strings=("--nan-watch-capture-dir",),
+        action_type="store",
+        nargs=None,
+        const=None,
+        default=None,
     ),
     "nan_watch_depth": MegatronActionSpec(
         option_strings=("--nan-watch-depth",),
