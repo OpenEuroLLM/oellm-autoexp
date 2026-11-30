@@ -1,0 +1,28 @@
+# @package _global_
+# Capture the CKDA calls behind the fork's 79354 gradient blow-up (2026-11-30, p134c host021). From save 79301 with
+# no skips (as v4b_cudnn_nan_p134c_mn5, whose arms showed grad norm 13.96 at 79354 with cuDNN and 3.075 at 79355
+# with fla, against 0.11-0.39 otherwise; the 256-node fla main run NaN'd in CKDA layer 46 at 79354), with
+#   - kda_check (Megatron aa84f9ecd): every Complex KDA call's output and gradients checked; a non-finite value or a
+#     spike (> 50 x the process's warm-up maximum) saves the call (inputs, kwargs, upstream gradient, gradients)
+#     for scripts/korbi/hybrid_speed/kda_check_replay.py on one GPU;
+#   - --report-grads-above 1.0: rank 0 names the parameters with the largest gradient norms on spike steps;
+#   - the non-finite step skip (70db29376): a NaN gradient no longer reaches the weights.
+#
+#   ... --pool .../mn5_pool_p134c --config-name experiments/korbi/hybrid_speed/v4b_kda_capture_p134c_mn5 --yes
+defaults:
+  - v4b_cudnn_nan_p134c_mn5
+  - _self_
+
+aux:
+  test_root: /gpfs/scratch/ehpc533/hybrid_nucleus/speed/v4b_kda_capture
+
+backend:
+  megatron:
+    linear_fla_kda_check_dir: ${job.base_output_dir}/kda_check
+    linear_fla_kda_check_spike_factor: 50.0
+    report_grads_above: 1.0
+    exit_interval: 79357
+
+job:
+  name: v4b_kda_capture_${aux.arm}
+  est_steps: 56
