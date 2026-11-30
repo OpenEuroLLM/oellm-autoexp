@@ -67,7 +67,7 @@ at 11-30 14:19**; train loss 1.038 (last 100 steps, packed data), validation "al
 | Engram | [2,3,4]-grams × 8 hash heads × 25,973,845 rows × 64 dims × 2 layers = 79.8B params. Sign hash, row-norm cap 7, own grad clip 1.0, lr ×1. **Since 62,900:** a gate per mHC stream, learned query mix, scale-invariant query norm, learnable `logit_scale`. |
 | Size | **84B non-Engram total ("84B-A2.9B-E80B", ~164B with tables).** ~3.0B active per token (with the V layers). |
 | Optimizer | `muown_classical`, constant lr 8.5e-4, no warm-up, no weight decay on Muown parameters. Embedding and router WD 0. Output z-loss 1e-5. |
-| Data | option8_1 ("opt81"): v8ml, the 15T mix (80 % English v8 + 20 % multilingual flag), decontaminated, agent tokenizer (262,144 vocab). **Since 51,000** cross-document semantic packing (no masking inside a group of related documents); since 61,383 copy-pool plans with ~54k-token groups. Plans are built to the configured end. |
+| Data | option8_1 ("opt81"): v8ml, the 15T mix (80 % English v8 + 20 % multilingual flag), decontaminated, agent tokenizer (262,144 vocab). **Since 51,000** cross-document semantic packing (no masking inside a group of related documents); since 61,001 copy-pool plans with ~54k-token groups. Plans are built to the configured end. |
 | Schedule | phase 1 at 8k (gbs 8192) to step 23,691 (~1.59T tokens); phase 2 at 64k (gbs 1024), 67M tokens/step. Configured to 236,733 steps (~15.9T); ~6.5–7T look reachable on the remaining compute. No decay plan yet. |
 | Parallelism | Megatron-FSDP (ZeRO-3) + MoonEP EP4 (short-routing fix). FP8 expert-weight all-gather, **bf16 expert-gradient reduce-scatter** (fp32 main grads). Failure handling: in-place retry of single-rank NaN steps, NaN watch, skip of reproducible NaN batches. |
 
@@ -81,7 +81,8 @@ Since 11-18, by step (details in §4.13–§4.22, speed in [the v4b figure](#7-m
 | 54,400–55,021 | 11-23 | dense again while hunting illegal-address crashes |
 | 56,000 | 11-24 | MoonEP / Megatron short-routing fix (+2.9 % step) |
 | ~59,000 | 11-25 | bf16 expert-gradient reduce-scatter: 18.9 → 15.8 s/step |
-| 61,383 | 11-26 | copy-pool packing plans; code-only speed fixes (15.7 s) |
+| 61,001 | 11-26 | copy-pool packing plans (enqueued with the run started at 59,801, no restart) |
+| 61,383 | 11-26 | code-only speed fixes (15.7 s/step) |
 | 62,900 | 11-26 | Engram fork (128 nodes, then 256 from 63,377); v4b's own tree stops at 64,083 |
 | 79,203 | 11-30 | first reproducible NaN (CKDA layer 46); batches skipped |
 
@@ -694,8 +695,8 @@ Midtraining / efficiency campaign ([`campaign_3b_hybrid_midtraining.md`](campaig
   segments ≥ 32k: near-duplicate copies were scattered as one-document groups. **(user):** "change the plan
   from there on - so B". Rebuilt as copy pools + groups up to 131,072 tokens (`q3e128p2_g<start>`,
   61,000 → 236,733): 2.2–2.4 segments per sequence, token-weighted 53.5k, 84 % of tokens in segments
-  ≥ 32k, coherence 0.63, 0 conflicts. Used from the 11-26 restart at 61,383 (graceful save 61,382),
-  which also carried code-only speed fixes (15.83 → 15.72 s/step). Window 121k still has 2,814 copy clashes (code fixed in 98f4edad) and must be
+  ≥ 32k, coherence 0.63, 0 conflicts. Live from step 61,001 without a restart: the run started 11-26 at
+  59,801 already carried the new plan list (**(user)** "I'd like to reach 60k steps first"). Window 121k still has 2,814 copy clashes (code fixed in 98f4edad) and must be
   rebuilt before step 121,000.
 - **Index bundle** (user: "for cache generation, we should always use a one node job ahead"): one mapped
   file for all 3,211 cached indices; dataset build 37 s vs 86 s at 128 nodes, same data order. The
@@ -970,7 +971,7 @@ Notes on the table:
   | 38.9k (v4_cont) | | 1.1015 | 1.2041 |
   | 51k (v4b) | end of masked data | 1.0825 | 1.1855 |
   | 51.1k | cross-document packing (−5 mnat train, no learning) | 1.0778 | |
-  | 61k → 61.4k | copy-pool plans (−11 mnat train) | 1.068 → 1.057 | 1.1761 |
+  | 61k → 61.1k | copy-pool plans (−11 mnat train, no learning) | 1.068 → 1.057 | 1.1761 |
   | 64k | fork vs v4b tree: paired eval-only tie (+0.00003) | | 1.1751 |
   | 79.6k (fork) | | 1.0387 | 1.1648 (79k) |
 
@@ -991,8 +992,8 @@ Notes on the table:
 | dense again (crash hunt) | 54,401–55,000 | 19.55 | 3,353 |
 | sparse, host010 | 55,022–56,000 | 17.77 | 3,688 |
 | + MoonEP short-routing fix | 56,001–58,950 | 18.92 | 3,464 |
-| + bf16 expert-gradient RS, host011 | 58,951–61,382 | 15.83 | 4,141 |
-| + copy-pool plans, code-only fixes | 61,383–64,083 | 15.72 | 4,170 |
+| + bf16 expert-gradient RS, host011 (copy-pool plans from 61,001) | 58,951–61,382 | 15.83 | 4,141 |
+| + code-only fixes | 61,383–64,083 | 15.72 | 4,170 |
 | Engram fork, host011 / host012 | 63,377–79,618 | 16.03–16.16 | 4,056–4,089 |
 
 **V-layer arms**: all branch from the 35,900 rolling save on identical batches, paired with v4_cont.

@@ -200,7 +200,7 @@ phases = [(36.0, 44.6, 19.4, "dense, host008\n19.4 s"), (44.6, 51.0, 20.8, "host
           (58.95, 62.9, 15.8, "bf16 expert\ngrad RS 15.8"), (63.4, 79.6, 16.05, "Engram fork 16.0–16.2 s")]
 for a, b, y, lab in phases:
     c2.text((a + b) / 2, 22.3, lab, fontsize=7.4, color=INK2, ha="center", va="top")
-ev = [(51.0, "packing", 0), (52.0, "sparse", 1), (54.4, "dense\n(crash hunt)", 0), (61.383, "q3e128p2\nplans", 0),
+ev = [(51.0, "packing", 0), (52.0, "sparse", 1), (54.4, "dense\n(crash hunt)", 0), (61.0, "q3e128p2\nplans", 0),
       (62.9, "Engram fork", 1), (79.2, "NaN skip", 0)]
 for x_, lab, lvl in ev:
     for ax_ in (c1, c2):
