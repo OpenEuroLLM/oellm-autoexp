@@ -32,23 +32,29 @@ def main():
                   state_v_first=True, cu_seqlens=cu)
         torch.autograd.grad((o.float() * w).sum(), leaves)
 
+    from fla.ops.kda.akk_precision import set_akk_dtype
+
     backends = {"fla": fla_chunk_kda}
     if cudnn_kda.is_available():
         backends["cudnn"] = cudnn_kda.chunk_kda
-    for name, fn in backends.items():
-        for exact in (False, True):
-            kda_exact_norm._ORIGINAL = fn
-            f = kda_exact_norm.exact_norm_chunk_kda if exact else fn
-            for _ in range(3):
-                step(f)
-            torch.cuda.synchronize()
-            start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
-            start.record()
-            for _ in range(10):
-                step(f)
-            end.record()
-            torch.cuda.synchronize()
-            print(f"{name:<6} exact_key_norm={exact!s:<5} fwd+bwd {start.elapsed_time(end) / 10:7.2f} ms", flush=True)
+    runs = [(name, fn, exact, False) for name, fn in backends.items() for exact in (False, True)]
+    runs.append(("fla", fla_chunk_kda, True, True))  # + --linear-fla-kda-akk-fp32
+    for name, fn, exact, akk in runs:
+        set_akk_dtype(torch.float32 if akk else None)
+        kda_exact_norm._ORIGINAL = fn
+        f = kda_exact_norm.exact_norm_chunk_kda if exact else fn
+        for _ in range(3):
+            step(f)
+        torch.cuda.synchronize()
+        start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+        start.record()
+        for _ in range(10):
+            step(f)
+        end.record()
+        torch.cuda.synchronize()
+        print(f"{name:<6} exact_key_norm={exact!s:<5} akk_fp32={akk!s:<5} fwd+bwd {start.elapsed_time(end) / 10:7.2f} ms",
+              flush=True)
+    set_akk_dtype(None)
 
 
 if __name__ == "__main__":
