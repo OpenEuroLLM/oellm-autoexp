@@ -126,3 +126,11 @@ sweep:
           backend.megatron.nan_watch_depth: 0
           backend.megatron.rerun_skip_reproducible_max: 2
           backend.env.NAN_WATCH_INJECT: "decoder.layers.5:5:25+26"
+        # skip + the capture of the origin layer in the rerun (gathered FSDP parameters, inputs, outputs)
+        - aux.variant: capture
+          backend.megatron.rerun_mode: retry_transient
+          backend.megatron.nan_watch: true
+          backend.megatron.nan_watch_depth: 0
+          backend.megatron.rerun_skip_reproducible_max: 2
+          backend.megatron.nan_watch_capture_dir: ${job.base_output_dir}/nan_captures
+          backend.env.NAN_WATCH_INJECT: "decoder.layers.5:5:25+26"
