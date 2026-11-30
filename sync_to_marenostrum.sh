@@ -16,7 +16,7 @@ DEST=$R/autoexp${1:+_$1}
 cd "$(dirname "$0")"
 
 stamp() {
-    for repo in . submodules/Megatron-LM flash-linear-attention submodules/cute_kernels submodules/MoonEP submodules/vllm submodules/oellm-eval; do
+    for repo in . submodules/Megatron-LM flash-linear-attention submodules/cute_kernels submodules/MoonEP submodules/vllm submodules/oellm-eval submodules/cudnn-frontend; do
         printf '%-28s %s %s dirty=%s\n' "$repo" \
             "$(git -C "$repo" rev-parse --abbrev-ref HEAD)" \
             "$(git -C "$repo" rev-parse --short HEAD)" \
@@ -33,6 +33,12 @@ rsync -a --delete --stats \
     --exclude dump/ --exclude outputs/ --exclude monitor_state --exclude '*.sif' \
     --exclude 'build/' --exclude '*.egg-info' --exclude .venv --exclude .local_pydeps \
     --exclude 'helpers_cpp*.so' \
+    --include '/submodules/cudnn-frontend/' --include '/submodules/cudnn-frontend/LICENSE.txt' \
+    --include '/submodules/cudnn-frontend/python/' --include '/submodules/cudnn-frontend/python/cudnn/' \
+    --include '/submodules/cudnn-frontend/python/cudnn/*.py' \
+    --include '/submodules/cudnn-frontend/python/cudnn/frost/***' \
+    --include '/submodules/cudnn-frontend/python/cudnn/linear_attention/***' \
+    --exclude '/submodules/cudnn-frontend/**' \
     --exclude '/sitecustomize.py' --exclude '/.sitecustomize.*.tmp' \
     ./ "$HOST:$DEST/" 2>&1 | grep -E '^(Number of (created|deleted|regular) files|Total transferred file size)' || true
 
