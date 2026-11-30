@@ -4167,6 +4167,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=None,
         element_type=None,
     ),
+    "linear_fla_kda_backend": MegatronArgMetadata(
+        arg_type=str,
+        default="fla",
+        help="complex_kda only: the kernels of the KDA recurrence. \"fla\" (default): fla's Triton chunk kernels. \"cudnn\": cuDNN Frontend's Hopper (sm90) fused KDA forward / backward (submodules/cudnn-frontend, megatron/core/ssm/cudnn_kda.py) with Complex KDA's sign as a q / k gauge; calls outside its scope (other GPUs, head dim != 128, initial / final state, context parallelism) keep fla's kernels.",
+        choices=None,
+        nargs=None,
+        element_type=None,
+    ),
     "linear_fla_lower_bound": MegatronArgMetadata(
         arg_type=float,
         default=-5.0,
@@ -12997,6 +13005,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
         nargs=None,
         const=None,
         default=None,
+    ),
+    "linear_fla_kda_backend": MegatronActionSpec(
+        option_strings=("--linear-fla-kda-backend",),
+        action_type="store",
+        nargs=None,
+        const=None,
+        default="fla",
     ),
     "linear_fla_lower_bound": MegatronActionSpec(
         option_strings=("--linear-fla-lower-bound",),

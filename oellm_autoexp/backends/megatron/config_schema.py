@@ -1013,6 +1013,13 @@ class MegatronConfig(ConfigInterface):
     # stay reproducible.
     linear_fla_megatron_init: bool = False
 
+    # complex_kda only: the kernels of the KDA recurrence. "fla" (default): fla's Triton chunk
+    # kernels. "cudnn": cuDNN Frontend's Hopper (sm90) fused KDA forward / backward
+    # (submodules/cudnn-frontend, megatron/core/ssm/cudnn_kda.py) with Complex KDA's sign as a
+    # q / k gauge; calls outside its scope (other GPUs, head dim != 128, initial / final
+    # state, context parallelism) keep fla's kernels.
+    linear_fla_kda_backend: str = "fla"
+
     # Wrap the FLA layer's forward in torch.compile to fuse the gate/projection epilogues that
     # sit around the Triton kernel. CUDA graphs (cuda_graph_impl) already remove launch
     # overhead but do not fuse, so every elementwise gate op still round-trips HBM. Measured
