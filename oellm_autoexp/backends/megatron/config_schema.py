@@ -1023,8 +1023,16 @@ class MegatronConfig(ConfigInterface):
     # linear_fla_kda_backend "cudnn" only, a debugging aid: check every cuDNN KDA forward /
     # backward output for non-finite values (one host sync per call) and, on the first ones of
     # a rank, save the kernel's exact operands to this directory
-    # (cudnn_kda_<fwd|bwd>_r<rank>_<n>.pt) for an offline replay against fla's kernels.
+    # (cudnn_kda_<fwd|bwd>_r<rank>_<n>.pt) for an offline replay against fla's kernels. Either
+    # backend: megatron/core/ssm/kda_check.py captures the Complex KDA calls whose output or
+    # gradients are non-finite or spike (linear_fla_kda_check_spike_factor) at the chunk_kda
+    # boundary.
     linear_fla_kda_check_dir: str | None = None
+
+    # With linear_fla_kda_check_dir: a Complex KDA call also triggers a capture when the
+    # absolute maximum of its output or of a gradient exceeds this factor times the largest
+    # one of the process's first 400 calls (0: only non-finite values trigger).
+    linear_fla_kda_check_spike_factor: float = 0.0
 
     # Wrap the FLA layer's forward in torch.compile to fuse the gate/projection epilogues that
     # sit around the Triton kernel. CUDA graphs (cuda_graph_impl) already remove launch
@@ -2893,6 +2901,11 @@ class MegatronConfig(ConfigInterface):
 
     # Check for unexpectedly large grads
     check_for_large_grads: bool = False
+
+    # When the global grad norm exceeds this value, rank 0 logs the parameters with the
+    # largest gradient norms (local shards summed over all ranks, one all-reduce on such steps
+    # only). A non-finite grad norm always names the non-finite parameters.
+    report_grads_above: float | None = None
 
     # Optional name of file tracking `result_rejected` events.
     result_rejected_tracker_filename: str | None = None
