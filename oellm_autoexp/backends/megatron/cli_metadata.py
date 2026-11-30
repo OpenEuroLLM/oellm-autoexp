@@ -4167,6 +4167,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=None,
         element_type=None,
     ),
+    "linear_fla_kda_akk_fp32": MegatronArgMetadata(
+        arg_type=bool,
+        default=False,
+        help="complex_kda, fla backend: store the chunk kernels' within-chunk inverse Akk in fp32 (fla.ops.kda.akk_precision; products with Akk split into two bf16 dots). With the bf16 Akk an exactly marginal head (beta = 2, unit key, no decay) explodes although its recurrence is bounded; fp32 Akk keeps it finite (+~12 % CKDA kernel time). The cuDNN kernels have no fp32 Akk: with this set their calls fall back to fla.",
+        choices=None,
+        nargs=0,
+        element_type=None,
+    ),
     "linear_fla_kda_backend": MegatronArgMetadata(
         arg_type=str,
         default="fla",
@@ -13045,6 +13053,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
         nargs=None,
         const=None,
         default=None,
+    ),
+    "linear_fla_kda_akk_fp32": MegatronActionSpec(
+        option_strings=("--linear-fla-kda-akk-fp32",),
+        action_type="store_true",
+        nargs=0,
+        const=True,
+        default=False,
     ),
     "linear_fla_kda_backend": MegatronActionSpec(
         option_strings=("--linear-fla-kda-backend",),
