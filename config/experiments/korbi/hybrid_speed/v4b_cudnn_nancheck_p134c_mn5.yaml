@@ -1,0 +1,29 @@
+# @package _global_
+# Where does cuDNN CKDA's NaN gradient come from? (2026-11-30, p134c host021.) The 64-node A/B's cuDNN arm
+# (v4b_cudnn64_p134c_mn5, from save 79501) had grad norm NaN at 79527 with a finite loss (fla on the same batch 0.138);
+# the NaN update then left the word embeddings NaN. The same run again (cuDNN only, same save, same settings) with
+#   - Megatron 70db29376: a non-finite grad norm skips the optimizer step (the weights stay finite, the run goes on)
+#     and names the parameters with non-finite local gradients on every rank;
+#   - --linear-fla-kda-check-dir: every cuDNN KDA forward / backward output checked; the first non-finite ones per
+#     rank save the kernel's exact operands (offline replay vs fla, scripts/korbi/hybrid_speed/cudnn_kda_nan_replay.py).
+# 79501 -> 79532: past 79527.
+#
+#   ... --pool .../mn5_pool_p134c --config-name experiments/korbi/hybrid_speed/v4b_cudnn_nancheck_p134c_mn5 --yes
+defaults:
+  - v4b_cudnn64_p134c_mn5
+  - _self_
+
+aux:
+  only: [cudnn]
+  test_root: /gpfs/scratch/ehpc533/hybrid_nucleus/speed/v4b_cudnn_nancheck
+
+backend:
+  megatron:
+    linear_fla_kda_check_dir: ${job.base_output_dir}/kda_check
+    exit_interval: 79532
+    profile: false
+    use_pytorch_profiler: false
+
+job:
+  name: v4b_cudnn_nancheck_${aux.arm}
+  est_steps: 31
