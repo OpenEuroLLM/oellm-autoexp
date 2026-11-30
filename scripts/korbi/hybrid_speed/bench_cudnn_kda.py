@@ -58,3 +58,24 @@ for name, cu in (("one 64k sequence", torch.tensor([0, T], dtype=torch.long, dev
             tf = timed(f)
         tfb = timed(fb)
         print(f"{name:18s} {label:6s} forward {tf:7.2f} ms   forward+backward {tfb:7.2f} ms", flush=True)
+
+# --- decode: B sequences of one token with a cached state, fla's fused_recurrent_kda vs the cuDNN forward ---------
+from fla.ops.kda import fused_recurrent_kda as fla_recurrent  # noqa: E402
+
+cudnn_kda._ORIGINAL_FUSED_RECURRENT_KDA = fla_recurrent
+for B in (1, 16, 64, 256):
+    g = torch.Generator(device="cuda").manual_seed(1)
+    r = lambda *s: torch.randn(*s, device="cuda", generator=g)  # noqa: E731
+    q, k, v = (r(B, 1, H, D).to(torch.bfloat16) for _ in range(3))
+    gate = (-5.0 * torch.sigmoid(r(B, 1, H, D))).float()
+    beta = r(B, 1, H).to(torch.bfloat16)
+    sign = torch.where(torch.rand(B, 1, H, D, device="cuda", generator=g) < 0.25, -1, 1).to(torch.int8)
+    h0 = 0.1 * r(B, H, D, D)
+    for label, fn in (("fla", fla_recurrent), ("cudnn", cudnn_kda.fused_recurrent_kda)):
+        f = lambda: fn(q=q, k=k, v=v, g=gate, beta=beta, sign=sign, scale=None, initial_state=h0,  # noqa: E731
+                       output_final_state=True, use_qk_l2norm_in_kernel=True, use_gate_in_kernel=False,
+                       use_beta_sigmoid_in_kernel=True, allow_neg_eigval=True, lower_bound=-5.0,
+                       state_v_first=True)
+        with torch.no_grad():
+            t = timed(f, n=50)
+        print(f"decode B={B:4d} {label:6s} {t * 1000:8.1f} us per step", flush=True)
