@@ -4199,6 +4199,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=None,
         element_type=None,
     ),
+    "linear_fla_kda_exact_key_norm": MegatronArgMetadata(
+        arg_type=bool,
+        default=False,
+        help="complex_kda: fold the key normalization into fp32 scalars (megatron/core/ssm/kda_exact_norm.py): the chunk kernels get the raw bf16 key, beta / d and sqrt(d) v with d = k^T k in fp32, so the erase term's eigenvalue is exactly 1 - beta for the key they hold. The kernels' fp32-normalized, bf16-stored unit keys have |k|^2 = 1 + ~1e-3: with beta at 2 and no decay a head's state then grows ~0.25 % per token (1e34 / inf outputs, v4b layer 46). Same function and states in exact arithmetic; either backend.",
+        choices=None,
+        nargs=0,
+        element_type=None,
+    ),
     "linear_fla_lower_bound": MegatronArgMetadata(
         arg_type=float,
         default=-5.0,
@@ -13065,6 +13073,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
         nargs=None,
         const=None,
         default=0.0,
+    ),
+    "linear_fla_kda_exact_key_norm": MegatronActionSpec(
+        option_strings=("--linear-fla-kda-exact-key-norm",),
+        action_type="store_true",
+        nargs=0,
+        const=True,
+        default=False,
     ),
     "linear_fla_lower_bound": MegatronActionSpec(
         option_strings=("--linear-fla-lower-bound",),
