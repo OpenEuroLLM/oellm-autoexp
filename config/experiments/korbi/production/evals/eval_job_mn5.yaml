@@ -15,7 +15,11 @@ aux:
   runtime: worker     # scripts/evals/job.sh: worker | plain
   log_root: ${oc.env:OUTPUT_DIR,'./output'}/flag_evals_oellm/logs  # the launch sets <paths.out>/logs
   name: ${aux.job}
-  bench: bash scripts/evals/job.sh ${aux.runtime} ${aux.spec} ${aux.unit}
+  # ABSOLUTE path on purpose: a pool step runs with the cwd of its host job's WorkDir, and a host job
+  # may run another snapshot (host014 runs autoexp_poolmon_20261113). With a relative path the step
+  # executes THAT snapshot's job.sh and setup_vllm_uv.sh, which builds a different vLLM runtime and
+  # dies silently (exit 1, no output) -- the 2026-12-01 host014 failures.
+  bench: bash ${aux.hybrid_env}/autoexp/scripts/evals/job.sh ${aux.runtime} ${aux.spec} ${aux.unit}
   # the export job's libraries (Megatron's checkpoint reader, the HF exporter's extras)
   export_pythonpath: ".:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:${aux.images.${aux.image}.libs}:${aux.hybrid_env}/pylibs_hfx"
 
