@@ -31,7 +31,14 @@ backend:
     # on an abort (a CUDA fault's core dump ends in SIGABRT) every rank prints its Python stack: which module /
     # phase was launching kernels (2026-11-27: an MMU fault in a bf16 abs kernel left no host-side trace)
     PYTHONFAULTHANDLER: "1"
+    # cubin cache of the cuDNN KDA kernels (NVRTC builds them once per variant)
+    CUDNN_FRONTEND_CAKE_CACHE_DIR: /gpfs/scratch/ehpc533/hybrid_nucleus/cache/cudnn_cake
   megatron:
+    # CKDA on cuDNN's sm90 kernels with both fixes (2026-12-01, user: switch the main run): 21.4 ms per layer fwd+bwd
+    # vs fla's 30.9 (no fix) / 45.7 (fixed); needs the cudnn-frontend inverse-split patch (oellm/kda-sm90-inverse-split)
+    # and CUDNN_FRONTEND_CAKE_CACHE_DIR (env above). 4-node s3 check (ckda_fix_s3 cudnn_fix): the original curve to
+    # +-0.001 over 300-700 steps, validation 2.9599 vs 2.9603 at 500.
+    linear_fla_kda_backend: cudnn
     # CKDA NaN fix (2026-12-01; applies at the next enqueue from a new snapshot): the single-rank NaNs / silent 1e34
     # outputs (layer 46, 79203 / 79354) were heads with beta pinned at 2 (exact reflections) + bf16-rounded unit keys
     # (|k|^2 = 1 + ~1e-3) -> ~0.25 %/token state growth. exact key norm: raw bf16 key, beta / d, sqrt(d) v (Megatron
