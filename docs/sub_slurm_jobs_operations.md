@@ -113,6 +113,27 @@ cancel of a job that has already ended is refused, and nothing is written.
   `open` undoes it.
 * `pool_ctl drain` finishes the current runs, then releases the hosts.
 
+**Before an announced login shutdown (usually 15 min of notice), park every host that could start
+within the next two hours.** A login shutdown kills the monitor with its login node, so no
+successor can be assigned and no keepalive can run. A host that starts during the shutdown holds
+516 nodes for nothing and then releases itself (`no monitor tick for ...`). Park first, so nothing
+starts while the control plane is down:
+```bash
+now=$(date +%s)
+for row in $(squeue -u $USER -h -t PENDING -o "%i %S"); do
+    id=${row%% *}; est=${row#* }
+    [ "$est" = "N/A" ] && continue
+    if [ $(( $(date -d "$est" +%s) - now )) -lt 7200 ]; then
+        scontrol update JobId=$id Nice=300000
+    fi
+done
+```
+Parking uses `Nice`, so it is reversible and resets no priority or age. Leave the live run alone: it
+keeps training until its wall clock. When login returns, unpark one host again. Expect the pool to
+be blind until then: it cannot requeue, exclude, or hand over. Observed 2026-12-01: login tier down
+14:16-16:02, handover gate stopped `.0152` at 14:50, successor host261 started at 14:53 and released
+516 nodes at 15:16 unused, restart waited on a fresh host until 16:03.
+
 **Change pool settings live.** `pool_ctl set key=value ...`: the monitor and the supervisors
 re-read them every poll. A new host DEFINITION (nodes, time, account) means re-running the host
 config with `run_autoexp.py`. It applies to hosts created from then on.
@@ -171,7 +192,7 @@ releases the allocation as usual. Config: `experiments/korbi/pool/mn5_pool_pack3
 | Bad node found after a successor was queued | the queued host's `ExcNodeList` is updated (`scontrol update`) | monitor log `queued host ... more node(s) excluded` |
 | Supervisor hangs | heartbeat older than `host_stale_s` → host cancelled → run requeued | host `exited`: `stale heartbeat` |
 | Host never starts (sbatch fails) | backoff 30 s, doubling to 10 min; one loud error per attempt | monitor log `ended without ever starting` |
-| Monitor dies | runs continue; nothing is requeued or handed over until it is back. Idle hosts release themselves after `monitor_dead_exit_s`. | `pool_ctl status`: `monitor tick N s ago` |
+| Monitor dies | runs continue; nothing is requeued or handed over until it is back. Idle hosts release themselves after `monitor_dead_exit_s`. If the login tier itself is down, park the hosts that could start within two hours (section 3). | `pool_ctl status`: `monitor tick N s ago` |
 
 ## 5. Watching a pool
 
