@@ -42,6 +42,7 @@ job:
   name: ckda_fix_s3_${aux.fix}
   base_output_dir: ${aux.test_root}/${aux.fix}
   est_steps: 2000
+  array_group: null  # pool runs, not a slurm array
   log_events: []
   state_events:
     - name: give_up_node_fail
