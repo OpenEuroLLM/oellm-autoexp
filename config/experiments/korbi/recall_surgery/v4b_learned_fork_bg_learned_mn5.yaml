@@ -32,6 +32,15 @@ backend:
     # phase was launching kernels (2026-11-27: an MMU fault in a bf16 abs kernel left no host-side trace)
     PYTHONFAULTHANDLER: "1"
   megatron:
+    # CKDA NaN fix (2026-12-01; applies at the next enqueue from a new snapshot): the single-rank NaNs / silent 1e34
+    # outputs (layer 46, 79203 / 79354) were heads with beta pinned at 2 (exact reflections) + bf16-rounded unit keys
+    # (|k|^2 = 1 + ~1e-3) -> ~0.25 %/token state growth. exact key norm: raw bf16 key, beta / d, sqrt(d) v (Megatron
+    # 80eaa303a); fp32 Akk: fla's within-chunk inverse in fp32 (fla 8776566), needed for exactly marginal heads and the
+    # 40k-token capture. Both real captures exact again (worst head 0.43 / 0.14 vs fp64, others unchanged); CKDA
+    # fwd+bwd 30.9 -> 45.7 ms per layer on an H100 (~4-5 % of the step). cuDNN + exact norm is faster (21.3 ms) but
+    # not robust for exactly marginal heads until its kernels get fp32 Akk.
+    linear_fla_kda_exact_key_norm: true
+    linear_fla_kda_akk_fp32: true
     # as the main run: the run's own ckpt and the newer rolling save in ckpt_rolling
     load: ${job.base_output_dir}/ckpt
     ckpt_step: null
