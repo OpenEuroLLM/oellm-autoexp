@@ -33,5 +33,6 @@
 	branch = oellm/main
 [submodule "submodules/cudnn-frontend"]
 	path = submodules/cudnn-frontend
-	url = https://github.com/NVIDIA/cudnn-frontend.git
+	url = git@github.com:OpenEuroLLM/cudnn-frontend.git
 	shallow = true
+	branch = oellm/kda-sm90-inverse-split
