@@ -47,7 +47,8 @@ def main(paths):
                     ("fla exact-norm + fp32 Akk", fla_chunk_kda, True, True)]
         if cudnn_kda.is_available():
             variants += [("cudnn", cudnn_kda.chunk_kda, False, False),
-                         ("cudnn exact-norm", cudnn_kda.chunk_kda, True, False)]
+                         ("cudnn exact-norm", cudnn_kda.chunk_kda, True, False),
+                         ("cudnn exact-norm + fp32 Akk", cudnn_kda.chunk_kda, True, True)]
         for name, fn, exact, akk in variants:
             set_akk_dtype(torch.float32 if akk else None)
             kda_exact_norm._ORIGINAL = fn

@@ -38,7 +38,7 @@ def main():
     if cudnn_kda.is_available():
         backends["cudnn"] = cudnn_kda.chunk_kda
     runs = [(name, fn, exact, False) for name, fn in backends.items() for exact in (False, True)]
-    runs.append(("fla", fla_chunk_kda, True, True))  # + --linear-fla-kda-akk-fp32
+    runs += [(name, fn, True, True) for name, fn in backends.items()]  # + --linear-fla-kda-akk-fp32
     for name, fn, exact, akk in runs:
         set_akk_dtype(torch.float32 if akk else None)
         kda_exact_norm._ORIGINAL = fn
