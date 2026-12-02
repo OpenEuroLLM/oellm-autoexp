@@ -203,6 +203,15 @@ class PoolHostConfig:
     # existing job (squeue --start N/A, StartTime unknown) and the peek can start the host early
     # (probe 2026-11-20 14:02: 590 idle nodes, priority 56k -> 356k and back, no estimate).
     successor_probe_interval_s: float = 1800.0
+    # A promoted successor whose SETTLED start still lies more than this before the block end
+    # would start mid-run and be released as a standby, so the next probe parks it again
+    # (JUPITER 2026-12-02 14:12: host264 unparked, start estimated 22:45, block end 02:51).
+    # 0 disables the re-park.
+    successor_early_window_s: float = 7200.0
+    # After a promotion, ignore the start estimate for this long: SLURM needs several
+    # scheduler cycles to publish a usable value, and a single poll is not a measurement
+    # (JUPITER 2026-12-02: 22:45 at the first poll, 16:51 an hour later).
+    successor_settle_s: float = 300.0
     # A SLURM requeue (prologue health check failure, node failure) rewrites the job's
     # SubmitTime and therefore RESETS its queue age -- the asset a parked successor is meant to
     # build (JUPITER 2026-11-21: host216 at 04:23, host219 at 18:06, both after a prologue
@@ -2444,6 +2453,18 @@ class PoolManager:
             cfg.successor_nice,
         )
 
+    def _park_host(self, layout: PoolLayout, cfg: PoolHostConfig, host: HostView) -> None:
+        """Park a promoted successor again: nice back to the parked value."""
+        jid = host.record.runtime.runtime_job_id
+        if not jid or self._slurm_nice is None:
+            return
+        try:
+            self._slurm_nice(jid, int(cfg.successor_nice))
+        except Exception as exc:  # pragma: no cover - best effort
+            LOGGER.warning("[pool] could not park host %s (job %s): %s", host.hid, jid, exc)
+            return
+        (layout.host_dir(host.hid) / "promoted").unlink(missing_ok=True)
+
     # set by tests; defaults: sprio / squeue calls for this pool's hosts
     _sprio_map = None
     _submit_time = None
@@ -2659,8 +2680,28 @@ class PoolManager:
         """
         if cfg.successor_nice <= 0 or not queued:
             return
-        if any((layout.host_dir(h.hid) / "promoted").exists() for h in queued):
-            return  # a candidate is already unparked
+        marked = [h for h in queued if (layout.host_dir(h.hid) / "promoted").exists()]
+        if marked:
+            # Trust the marker only while the host is really unparked. A park done outside the
+            # pool (`scontrol update Nice`, JUPITER 2026-12-01 23:33 host263) leaves the marker
+            # behind, and it then suppressed every later promotion: the run waited 52 min for a
+            # host after the wall-clock stop of 2026-12-02 10:14.
+            prio = self._live_priorities(marked)
+            live = [
+                h
+                for h in marked
+                if str(h.record.runtime.runtime_job_id) not in prio
+                or prio[str(h.record.runtime.runtime_job_id)][1] == 0
+            ]
+            if live:
+                return  # a candidate is already unparked
+            for host in marked:
+                (layout.host_dir(host.hid) / "promoted").unlink(missing_ok=True)
+                LOGGER.info(
+                    "[pool %s] cleared the promoted marker of %s: it is parked outside the pool",
+                    cfg.name,
+                    host.hid,
+                )
         best = self._best_candidate(layout, queued)
         if best is None:
             return
@@ -2678,6 +2719,51 @@ class PoolManager:
         promotes another.
         """
         self._promote_one(layout, cfg, queued, "the run has no host")
+
+    def _repark_if_too_early(
+        self,
+        layout: PoolLayout,
+        cfg: PoolHostConfig,
+        queued: list[HostView],
+        block_end: float,
+        est: float | None,
+        now: float,
+    ) -> bool:
+        """Park a promoted successor again when its settled start is too early.
+
+        A host that starts hours before the block end holds 516 nodes until the pool gives
+        the allocation back, so it is a standby, not a successor (JUPITER 2026-12-02 14:12:
+        host264, start estimated 22:45, block end 02:51). The estimate is read only after
+        ``successor_settle_s``: SLURM needs several scheduler cycles to publish a usable
+        value.
+        """
+        if cfg.successor_early_window_s <= 0 or est is None:
+            return False
+        if est >= block_end - cfg.successor_early_window_s:
+            return False
+        reparked = False
+        for host in queued:
+            marker = layout.host_dir(host.hid) / "promoted"
+            if not marker.exists():
+                continue
+            try:
+                promoted_at = float(marker.read_text().strip() or 0.0)
+            except (OSError, ValueError):
+                promoted_at = 0.0
+            if now - promoted_at < cfg.successor_settle_s:
+                continue  # not settled: one poll is not a measurement
+            self._park_host(layout, cfg, host)
+            LOGGER.info(
+                "[pool %s] re-parked %s: start estimated %s is more than %d min before "
+                "the block end %s",
+                cfg.name,
+                host.hid,
+                time.strftime("%H:%M", time.localtime(est)),
+                int(cfg.successor_early_window_s // 60),
+                time.strftime("%H:%M", time.localtime(block_end)),
+            )
+            reparked = True
+        return reparked
 
     def _admission_manage_queued(
         self,
@@ -2707,7 +2793,9 @@ class PoolManager:
                 transition_at = now + remaining - cfg.successor_promote_lead_s
                 if cfg.handover:
                     transition_at = min(transition_at, block_end)
-                if est is not None and est >= transition_at:
+                if self._repark_if_too_early(layout, cfg, queued, block_end, est, now):
+                    pass  # a promoted successor was a standby: nothing to unpark this cycle
+                elif est is not None and est >= transition_at:
                     self._promote_one(
                         layout,
                         cfg,

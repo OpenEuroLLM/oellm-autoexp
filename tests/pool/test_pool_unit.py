@@ -1585,6 +1585,77 @@ def test_probe_leaves_successors_parked_when_the_estimate_is_too_early(env, monk
     assert not promoted, "a successor was unparked although it would start inside the block"
 
 
+def test_a_promoted_successor_is_parked_again_when_its_settled_start_is_too_early(env, monkeypatch):
+    """A promotion whose start settles hours before the block end is a standby.
+
+    JUPITER 2026-12-02: host264 was unparked, its start estimated 22:45 while the block ended
+    02:51. The host would have held 516 nodes until the pool gave the allocation back.
+    """
+    estimate = [time.time() + 5000]
+    parked = _probe_env(env, monkeypatch, estimate)
+    state = env.layout.load_state()
+    state.setdefault("admission", {})["probe_ts"] = 0
+    env.layout.write_state(state)
+    env.poll()
+    promoted = [h for h in parked if env.fake._nice.get(h.runtime.runtime_job_id) == 0]
+    assert len(promoted) == 1, "the probe did not unpark exactly one successor"
+    host = promoted[0]
+    # settled, but the estimate moved to "starts at once": far inside the block
+    meta = env.layout.load_meta()
+    meta["config"].update(successor_early_window_s=600)  # block is 1 h: 10 min window
+    env.layout.write_meta(meta)
+    marker = env.layout.host_dir(host.definition.metadata["pool_host_id"]) / "promoted"
+    marker.write_text(f"{time.time() - 3600:.0f}\n")
+    estimate[0] = time.time() + 60
+    state = env.layout.load_state()
+    state.setdefault("admission", {})["probe_ts"] = 0
+    env.layout.write_state(state)
+    env.poll()
+    assert env.fake._nice.get(host.runtime.runtime_job_id) == 100000, (
+        "a promoted successor whose start is too early was not parked again"
+    )
+    assert not marker.exists(), "the promoted marker survived the re-park"
+
+
+def test_a_promoted_marker_left_by_an_outside_park_does_not_block_promotion(env, monkeypatch):
+    """A park done with `scontrol update Nice` leaves the pool's marker behind.
+
+    Trusting it suppressed every later promotion and the run waited for
+    a host after the wall-clock stop (JUPITER 2026-12-02 10:14, host263
+    parked at 23:33 the day before).
+    """
+    parked = _probe_env(env, monkeypatch, [time.time() + 5000])
+    state = env.layout.load_state()
+    state.setdefault("admission", {})["probe_ts"] = 0
+    env.layout.write_state(state)
+    env.poll()
+    first = [h for h in parked if env.fake._nice.get(h.runtime.runtime_job_id) == 0]
+    assert len(first) == 1, "the probe did not unpark exactly one successor"
+    parked_host = first[0]
+    # an operator parks it outside the pool: nice back, marker stays
+    env.fake._nice[parked_host.runtime.runtime_job_id] = 100000
+    marker = env.layout.host_dir(parked_host.definition.metadata["pool_host_id"]) / "promoted"
+    assert marker.exists(), "the marker was not written by the promotion"
+    prio = {
+        str(h.runtime.runtime_job_id): (1000.0, 100000 if h is parked_host else 0) for h in parked
+    }
+    # another candidate is clearly better, so the promotion goes elsewhere and the stale
+    # marker of the parked host must be cleared, not re-created
+    other = [h for h in parked if h is not parked_host][0]
+    prio[str(other.runtime.runtime_job_id)] = (200000.0, 0)
+    monkeypatch.setattr(PoolManager, "_sprio_map", staticmethod(lambda ids: prio))
+    state = env.layout.load_state()
+    state.setdefault("admission", {})["probe_ts"] = 0
+    env.layout.write_state(state)
+    env.poll()
+    unparked = [h for h in parked if env.fake._nice.get(h.runtime.runtime_job_id) == 0]
+    assert unparked, "a stale promoted marker blocked the promotion"
+    assert env.fake._nice.get(other.runtime.runtime_job_id) == 0, (
+        "the promotion did not go to the better parked candidate"
+    )
+    assert not marker.exists(), "the stale marker was not cleared"
+
+
 def test_candidate_is_chosen_by_live_priority_not_pool_submit_time(env, monkeypatch):
     """A SLURM requeue rewrites SubmitTime and resets queue age, so the host
     created first may carry the least age (JUPITER 2026-11-21: host216,

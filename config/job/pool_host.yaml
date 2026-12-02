@@ -56,6 +56,13 @@ pool_host:
   successor_debounce: 2
   successor_min_pending_s: 300
   successor_est_ttl_s: 240
+  # A promoted successor whose SETTLED start still lies more than this before the block end
+  # would start mid-run and be released as a standby: the next probe parks it again
+  # (JUPITER 2026-12-02: host264 unparked, start estimated 22:45, block end 02:51). 0 = off.
+  successor_early_window_s: 7200
+  # After a promotion, ignore the start estimate for this long: SLURM needs several scheduler
+  # cycles to publish a usable value, and a single poll is not a measurement.
+  successor_settle_s: 300
   hold_runs: false
   stop_grace_s: 120
   preempt_grace_s: 900
