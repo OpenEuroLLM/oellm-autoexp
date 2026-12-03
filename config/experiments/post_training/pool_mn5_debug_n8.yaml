@@ -1,0 +1,55 @@
+# @package _global_
+# A small test pool on MareNostrum 5: one 8-node host at a time on the debug queue (acc_debug:
+# at most 8 nodes, 2 h, ONE submitted job per user). For a quick test of the pool mechanics with a
+# post-training job (docs/sub_slurm_jobs.md); the model is experiments/korbi/pool/mn5_pool_n2.
+#
+# Because acc_debug allows one job per user, the pool keeps no successor (keep_pending 0) and
+# submits a host only while a job waits (min_hosts 0). Any other acc_debug job of the same user
+# blocks the host, and the host blocks it.
+#
+# Create the pool (writes the pool directory, submits nothing):
+#   python scripts/run_autoexp.py --no-monitor --monitor-state-dir <state> \
+#       --config-name experiments/post_training/pool_mn5_debug_n8
+# Enqueue a job; its qos must be the host's:
+#   python scripts/run_autoexp.py --no-monitor --pool <pool_dir> \
+#       --config-name experiments/post_training/launch_mn5 ... slurm.sbatch.qos=acc_debug
+# Start the monitor (<session_dir> is in <pool_dir>/pool.json); it submits the host:
+#   python scripts/monitor_autoexp.py --session-dir <session_dir> --poll-interval 30
+defaults:
+  - /backend: pool_host
+  - /slurm: marenostrum_autoexclude_pool_host
+  - /job: pool_host
+  - /sweep: none
+  - _self_
+
+job:
+  name: pt_pool_debug_n8
+  base_output_dir: ${oc.env:POST_TRAINING_POOL_BASE,/gpfs/scratch/ehpc533/users/frei322049/pools}/${job.name}
+  pool_host:
+    max_hosts_running: 1
+    # acc_debug: one submitted job per user, so no successor and no host without work
+    keep_pending: 0
+    min_hosts: 0
+    handover: false
+    # one 8-node run fills the host
+    max_runs_per_host: 1
+    # an idle host is released after 10 min; when the monitor is silent, after 20 min
+    idle_exit_s: 600
+    monitor_dead_exit_s: 1200
+    # no run starts on a host with less than 15 min left
+    min_remaining_s: 900
+    stop_grace_s: 300
+    preempt_grace_s: 600
+    poll_s: 10
+
+slurm:
+  sbatch:
+    nodes: 8
+    time: "02:00:00"
+    account: ehpc533
+    qos: acc_debug
+    # the supervisor stops the run 10 min before the wall clock
+    signal: "B:USR1@600"
+
+index: 0
+stage: ""
