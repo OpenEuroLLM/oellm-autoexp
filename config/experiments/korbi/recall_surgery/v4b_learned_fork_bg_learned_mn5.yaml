@@ -48,6 +48,13 @@ backend:
     # not robust for exactly marginal heads until its kernels get fp32 Akk.
     linear_fla_kda_exact_key_norm: true
     linear_fla_kda_akk_fp32: true
+    # packing plans from 91,000 (the base list ends there; packing_plan_at_end exit stopped p264.2975's predecessor
+    # at its 91,000 save, 2026-12-03): three windows to 121,000, all checkplan 0 failures. 121k (copy clashes, to be
+    # rebuilt) and later go in only when the run gets close: each plan's lookup table costs host memory per process.
+    packing_plan_path:
+      - /gpfs/projects/ehpc533/users/korbip/data/cross_doc_seqs/v4b_p2/plan/q3e128p2_g91000
+      - /gpfs/projects/ehpc533/users/korbip/data/cross_doc_seqs/v4b_p2/plan/q3e128p2_g101000
+      - /gpfs/projects/ehpc533/users/korbip/data/cross_doc_seqs/v4b_p2/plan/q3e128p2_g111000
     # as the main run: the run's own ckpt and the newer rolling save in ckpt_rolling
     load: ${job.base_output_dir}/ckpt
     ckpt_step: null
