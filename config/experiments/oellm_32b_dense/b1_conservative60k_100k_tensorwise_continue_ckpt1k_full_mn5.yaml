@@ -1,0 +1,1514 @@
+# @package _global_
+#
+# MN5: composed (Hydra) from b1_conservative60k_100k_tensorwise_continue_ckpt1k_non-defaults_mn5.yaml,
+# whose header lists what must exist on MN5 before the first submission. Interpolations unresolved.
+backend:
+  megatron:
+    account_for_embedding_in_pipeline_split: false
+    account_for_loss_in_pipeline_split: false
+    accumulate_allreduce_grads_in_fp32: false
+    activation_func_clamp_value: null
+    activation_offload_fraction: 1.0
+    adam_beta1: 0.9
+    adam_beta2: 0.95
+    adam_eps: 1.0e-08
+    add_bias_linear: false
+    add_position_embedding: true
+    add_qkv_bias: false
+    adlr_autoresume: false
+    adlr_autoresume_interval: 1000
+    align_grad_reduce: true
+    align_param_gather: true
+    allow_ambiguous_pad_tokens: false
+    allow_new_param_groups_on_load: true
+    app_tag_run_name: null
+    app_tag_run_version: 0.0.0
+    apply_query_key_layer_scaling: false
+    apply_residual_connection_post_layernorm: false
+    apply_rope_fusion: true
+    apply_wd_to_qk_layernorm: false
+    async_ckpt_cpu_priority: 10
+    async_ckpt_io_priority: 3
+    async_ckpt_use_cpu_shm: false
+    async_save: true
+    async_strategy: nvrx
+    attention_backend: flash
+    attention_dropout: 0.0
+    attention_output_gate: false
+    attention_softmax_in_fp32: true
+    auto_detect_ckpt_format: false
+    barrier_with_L1_time: true
+    batch_invariant_mode: false
+    batch_size: null
+    bert_binary_head: true
+    bert_embedder_type: megatron
+    bert_load: null
+    bf16: true
+    bias_dropout_fusion: true
+    bias_gelu_fusion: true
+    bias_swiglu_fusion: true
+    biencoder_projection_dim: 0
+    biencoder_shared_query_context_model: false
+    block_data_path: null
+    cache_mla_latents: false
+    calc_ft_timeouts: false
+    calculate_per_token_loss: false
+    chat_template: null
+    check_for_large_grads: false
+    check_for_nan_in_loss_and_grad: true
+    check_for_spiky_loss: false
+    check_weight_hash_across_dp_replicas_interval: null
+    checkpoint_activations: false
+    ckpt_assume_constant_structure: true
+    ckpt_convert_format: null
+    ckpt_convert_save: null
+    ckpt_convert_update_legacy_dist_opt_format: false
+    ckpt_format: torch_dist
+    ckpt_fully_parallel_load: false
+    ckpt_fully_parallel_load_exchange_algo: broadcast
+    ckpt_fully_parallel_load_process_group: dp
+    ckpt_fully_parallel_save: true
+    ckpt_fully_parallel_save_deprecated: false
+    ckpt_fully_parallel_save_process_group: dp
+    ckpt_load_validate_sharding_integrity: true
+    ckpt_step: null
+    classes_fraction: 1.0
+    clip_grad: 1.0
+    clone_scatter_output_in_embedding: true
+    config_logger_dir: ''
+    context_parallel_size: 1
+    cp_comm_type:
+    - p2p
+    cpu_offloading_num_layers: 0
+    cpu_offloading_retain_pinned_cpu_buffers: false
+    create_all_gather_group: false
+    create_attention_mask_in_dataloader: false
+    cross_entropy_fusion_impl: native
+    cross_entropy_loss_fusion: true
+    cuda_graph_impl: none
+    cuda_graph_modules: []
+    cuda_graph_scope_deprecated: null
+    cuda_graph_warmup_steps: 3
+    data_args_path: ${aux.datamix}
+    data_cache_path: ${aux.b1_root}/data_cache_agenttrove_pure_mn5
+    data_parallel_random_init: false
+    data_parallel_sharding_strategy: optim_grads_params
+    data_path: null
+    data_per_class_fraction: 1.0
+    data_sharding: true
+    dataloader_defer_npy_index_mmap: false
+    dataloader_fast_cache_load: false
+    dataloader_inter_document_masking: true
+    dataloader_prefetch_factor: 8
+    dataloader_type: single
+    ddp_average_in_collective: false
+    ddp_bucket_size: null
+    ddp_num_buckets: null
+    ddp_pad_buckets_for_high_nccl_busbw: false
+    ddp_param_name_patterns_for_fp32_local_accumulation: []
+    ddp_reduce_scatter_with_fp32_accumulation: false
+    decode_only_cuda_graphs: false
+    decoder_first_pipeline_num_layers: null
+    decoder_last_pipeline_num_layers: null
+    decoder_num_layers: null
+    decoder_seq_length: null
+    decoupled_lr: null
+    decoupled_min_lr: null
+    decrease_batch_size_if_needed: false
+    defer_embedding_wgrad_compute: true
+    delay_offload_until_cuda_graph: false
+    delay_wgrad_compute: false
+    delta_offload_bytes_across_pp_ranks: 0
+    deprecated_use_mcore_models: false
+    deterministic_mode: false
+    diag_activations: true
+    diag_clip_events: true
+    diag_consumed_train_samples: null
+    diag_fp8_meta: true
+    diag_layer_grad_norms: true
+    diag_logit_stats: true
+    diag_nonfinite: true
+    diag_norm_gains: true
+    diag_swap_checkpoint: null
+    diag_swap_keys: null
+    diag_token_loss_dir: null
+    diag_weight_stats: true
+    diagnostics_interval: 100
+    dino_bottleneck_size: 256
+    dino_freeze_last_layer: 1
+    dino_head_hidden_size: 2048
+    dino_local_crops_number: 10
+    dino_local_img_size: 96
+    dino_norm_last_layer: false
+    dino_teacher_temp: 0.07
+    dino_warmup_teacher_temp: 0.04
+    dino_warmup_teacher_temp_epochs: 30
+    disable_bf16_reduced_precision_matmul: false
+    disable_jit_fuser: false
+    disable_msc_deprecated: false
+    disable_straggler_on_startup: false
+    disable_symmetric_registration: false
+    dist_ckpt_format_deprecated: null
+    dist_ckpt_optim_fully_reshardable: false
+    dist_ckpt_save_pre_mcore_014: false
+    dist_ckpt_strictness: assume_ok_unexpected
+    dist_ckpt_workers: 1
+    distrib_optim_fully_reshardable_mem_efficient: false
+    distribute_saved_activations: false
+    distributed_backend: nccl
+    distributed_timeout_minutes: 60
+    distributed_timeout_seconds_after_init: null
+    dsa_indexer_head_dim: null
+    dsa_indexer_k_norm_epsilon: null
+    dsa_indexer_k_norm_fp32: false
+    dsa_indexer_loss_coeff: null
+    dsa_indexer_n_heads: null
+    dsa_indexer_rope_interleaved: false
+    dsa_indexer_rotate_activation: true
+    dsa_indexer_scoring_relu: true
+    dsa_indexer_skip_topk_offset: 0
+    dsa_indexer_topk: null
+    dsa_indexer_topk_freq: 1
+    dsa_indexer_use_sparse_loss: false
+    dsa_kernel_backend: none
+    dump_param_to_param_group_map: null
+    embedding_init_method_std: null
+    embedding_path: null
+    embedding_wd_mult: 0.0
+    empty_unused_memory_level: 0
+    enable_chunked_prefill: false
+    enable_cuda_graph: false
+    enable_experimental: false
+    enable_ft_package: false
+    enable_full_sharding_in_hsdp: false
+    enable_msc: false
+    enable_one_logger: true
+    encoder_num_layers: null
+    encoder_seq_length: null
+    end_weight_decay: null
+    eod_mask_loss: false
+    ep_overlap_early_attn_memory_release: false
+    error_injection_rate: 0
+    error_injection_type: transient_error
+    eval_global_batch_size: null
+    eval_interval: 10000
+    eval_iters: 10
+    eval_micro_batch_size: null
+    evidence_data_path: null
+    exit_duration_in_mins: 690
+    exit_interval: 894000
+    exit_on_missing_checkpoint: true
+    exit_signal: '15'
+    exit_signal_handler: true
+    exit_signal_handler_for_dataloader: false
+    exit_signal_handler_for_training: false
+    exp_avg_dtype: fp32
+    exp_avg_sq_dtype: fp32
+    experimental_attention_variant: null
+    expert_model_parallel_size: 1
+    expert_tensor_parallel_num_weight_shards: null
+    expert_tensor_parallel_size: null
+    external_cuda_graph: false
+    fake_process_group: false
+    fault_injector_delay_start_iteration: null
+    fault_injector_fault_delay: null
+    fault_injector_fault_probabilities: null
+    fault_injector_fault_types: null
+    fault_injector_mtti_seconds: null
+    fault_injector_num_ranks: null
+    fault_injector_offset_seconds: null
+    fault_injector_ranks: null
+    fault_injector_seed: null
+    ffn_hidden_size: 25600
+    fim_data: false
+    fim_eod_token: <|endoftext|>
+    fim_fragment_rate: null
+    fim_middle_token: <fim_middle>
+    fim_no_prefix: null
+    fim_pad_token: <fim_pad>
+    fim_prefix_token: <fim_prefix>
+    fim_rate: 0.5
+    fim_split_sample: null
+    fim_spm_rate: 0.5
+    fim_suffix_token: <fim_suffix>
+    final_logit_softcapping: null
+    final_norm_wd_mult: 1.0
+    fine_grained_activation_offloading: false
+    fine_grained_offloading_max_inflight_offloads: null
+    finetune: false
+    first_last_layers_bf16: true
+    flash_attention_version: null
+    flash_decode: false
+    flight_recorder_dump_on_timeout: true
+    flight_recorder_dump_path: null
+    flight_recorder_extra_dump_on_exec: true
+    flight_recorder_include_only_active: true
+    flight_recorder_include_stack_trace: false
+    flight_recorder_trace_buffer_size: 2000
+    fp16: false
+    fp16_lm_cross_entropy: false
+    fp32_residual_connection: false
+    fp4: null
+    fp4_param_gather: false
+    fp4_quantizer_factory: null
+    fp4_recipe: nvfp4
+    fp8: hybrid
+    fp8_amax_compute_algo: max
+    fp8_amax_history_len: 1024
+    fp8_interval: 1
+    fp8_margin: 0
+    fp8_output_proj: false
+    fp8_param_gather: false
+    fp8_quantizer_factory: null
+    fp8_recipe: tensorwise
+    fp8_wgrad: true
+    freeze_all_layers: false
+    fsdp_db_use_persist_buf_on_alloc_fail: false
+    fsdp_double_buffer: false
+    fsdp_manual_registration: false
+    ft_num_warmup_iters: 5
+    full_validation: false
+    fused_residual_rmsnorm: false
+    global_batch_size: 4096
+    glu_linear_offset: 0.0
+    gpu_sniff_test_interval: null
+    grad_reduce_in_bf16: false
+    gradient_accumulation_fusion: true
+    gradient_reduce_div_fusion: true
+    group_query_attention: true
+    grpo_clamp_eps_lower: 0.01
+    grpo_clamp_eps_upper: 0.01
+    grpo_entropy_term_weight: 0.0
+    grpo_filter_groups_with_same_reward: false
+    grpo_group_size: 2
+    grpo_iterations: 2
+    grpo_kl_beta: 0.001
+    grpo_prompts_per_step: 32
+    head_lr_mult: 1.0
+    heterogeneous_layers_config_encoded_json: null
+    heterogeneous_layers_config_path: null
+    hidden_dropout: 0.0
+    hidden_size: 5120
+    hierarchical_context_parallel_sizes: null
+    high_priority_a2a_comm_stream: false
+    high_priority_stream_groups: []
+    hybrid_context_parallel: false
+    hybrid_layer_pattern: null
+    hybrid_override_pattern: null
+    hysteresis: 2
+    ict_head_size: null
+    ict_load: null
+    img_h: 224
+    img_w: 224
+    indexer_batch_size: 128
+    indexer_log_interval: 1000
+    inference_batch_times_seqlen_threshold: -1
+    inference_coordinator_port: null
+    inference_cuda_graph_all_prefills: false
+    inference_cuda_graph_max_tokens: 512
+    inference_cuda_graph_scope: null
+    inference_disable_ep_consensus: false
+    inference_disable_triton_nvls_kernels: false
+    inference_dynamic_batching: false
+    inference_dynamic_batching_async_sched_mode: legacy
+    inference_dynamic_batching_block_size: 256
+    inference_dynamic_batching_buffer_size_gb: 40.0
+    inference_dynamic_batching_cuda_graph_mixed_prefill_count: 16
+    inference_dynamic_batching_cuda_graph_sizing_distribution: exponential
+    inference_dynamic_batching_enable_prefix_caching: false
+    inference_dynamic_batching_logprobs_mode: raw_logprobs
+    inference_dynamic_batching_mamba_memory_ratio: null
+    inference_dynamic_batching_max_requests: null
+    inference_dynamic_batching_max_tokens: null
+    inference_dynamic_batching_num_cuda_graphs: 16
+    inference_dynamic_batching_paused_buffer_size_gb: null
+    inference_dynamic_batching_prefix_caching_coordinator_policy: load_balanced
+    inference_dynamic_batching_prefix_caching_eviction_policy: ref_zero
+    inference_dynamic_batching_prefix_caching_mamba_gb: null
+    inference_dynamic_batching_prefix_caching_routing_alpha: 0.5
+    inference_dynamic_batching_sampling_backend: torch
+    inference_dynamic_batching_track_generated_token_events: false
+    inference_dynamic_batching_track_paused_request_events: false
+    inference_dynamic_batching_unified_memory_level: 0
+    inference_fuse_tp_communication: false
+    inference_grouped_gemm_backend: vllm
+    inference_logging_step_interval: 0
+    inference_max_requests: 8
+    inference_max_seq_length: 2560
+    inference_moe_disable_fused_quant_kernels: false
+    inference_moe_token_dispatcher_type: nvls
+    inference_rng_tracker: false
+    inference_shards: null
+    inference_text_gen_server_logging: false
+    inference_use_synchronous_zmq_collectives: false
+    inference_wandb_logging: false
+    init_method_std: 0.02
+    init_method_xavier_uniform: false
+    init_model_with_meta_device: false
+    initial_loss_scale: 4294967296
+    inprocess_active_world_size: 1
+    inprocess_barrier_timeout: 120
+    inprocess_completion_timeout: 120
+    inprocess_empty_cuda_cache: false
+    inprocess_granularity: node
+    inprocess_hard_timeout: 90
+    inprocess_heartbeat_interval: 30
+    inprocess_heartbeat_timeout: 60
+    inprocess_last_call_wait: 1
+    inprocess_max_iterations: null
+    inprocess_monitor_process_interval: 1.0
+    inprocess_monitor_thread_interval: 1.0
+    inprocess_progress_watchdog_interval: 1.0
+    inprocess_restart: false
+    inprocess_soft_timeout: 60
+    inprocess_termination_grace_time: 1
+    is_hybrid_model: false
+    iter_per_epoch: 1250
+    iterations_to_skip: []
+    keep_fp8_transpose_cache: false
+    kitchen_attention_backend: sdpa
+    kv_channels: 128
+    kv_lora_rank: 32
+    langrl_env_config: null
+    layernorm_epsilon: 1.0e-05
+    layernorm_zero_centered_gamma: false
+    lazy_mpu_init: false
+    linear_attention_freq: null
+    linear_conv_kernel_dim: 4
+    linear_key_head_dim: 128
+    linear_num_key_heads: 16
+    linear_num_value_heads: 32
+    linear_value_head_dim: 128
+    lion_beta1: 0.95
+    lion_beta2: 0.98
+    load: ${aux.run_root}/training_ckpts/checkpoints
+    load_main_params_from_ckpt: false
+    local_rank: 0
+    log_device_memory_used: false
+    log_energy: false
+    log_interval: 5
+    log_loss_scale_to_tensorboard: true
+    log_max_attention_logit: false
+    log_memory_interval: null
+    log_memory_to_tensorboard: true
+    log_num_zeros_in_grad: true
+    log_params_norm: true
+    log_params_norm_and_zeros_interval: 100
+    log_progress: true
+    log_straggler: false
+    log_throughput: true
+    log_timers_to_tensorboard: true
+    log_validation_ppl_to_tensorboard: false
+    log_world_size_to_tensorboard: false
+    logging_level: null
+    logits_load_decode_threads: 4
+    logits_load_dir: null
+    logits_load_ignore_errors: false
+    logits_load_kd_loss_alpha: 1.0
+    logits_load_msc_prefetch_depth: 2
+    logits_load_prefetch_factor: 3
+    logits_save_dir: null
+    logits_save_dtype: fp16
+    logits_save_top_k: null
+    logits_save_top_p: null
+    logits_save_top_p_min_k: 1
+    loss_scale: null
+    loss_scale_window: 1000
+    lr: 0.0003
+    lr_decay_iters: null
+    lr_decay_samples: null
+    lr_decay_style: WSD
+    lr_warmup_fraction: null
+    lr_warmup_init: 0.0
+    lr_warmup_iters: 0
+    lr_warmup_samples: ${oc.muli:${backend.aux.warmup_steps},${backend.megatron.global_batch_size}}
+    lr_wsd_decay_iters: null
+    lr_wsd_decay_samples: 366182400
+    lr_wsd_decay_style: linear
+    main_grads_dtype: fp32
+    main_params_dtype: fp32
+    make_vocab_size_divisible_by: 128
+    mamba_head_dim: 64
+    mamba_inference_conv_states_dtype: bf16
+    mamba_inference_ssm_states_dtype: bf16
+    mamba_num_groups: 8
+    mamba_num_heads: null
+    mamba_state_dim: 128
+    mamba_training_ssm_states_dtype: null
+    manual_gc: true
+    manual_gc_eval: true
+    manual_gc_interval: 137
+    mask_factor: 1.0
+    mask_prob: 0.15
+    mask_type: random
+    masked_softmax_fusion: true
+    max_position_embeddings: ${.seq_length}
+    max_seqlen_per_dp_cp_rank: null
+    max_tokens_to_oom: 12000
+    megatron_fsdp_enable_fine_grained_param_gather: false
+    megatron_fsdp_grad_comm_dtype: auto
+    megatron_fsdp_main_grads_dtype: auto
+    megatron_fsdp_main_params_dtype: fp32
+    megatron_fsdp_max_pool_double_buffer: false
+    memory_snapshot_path: snapshot.pickle
+    merge_file: null
+    metadata_path: null
+    micro_batch_size: 2
+    microbatch_group_size_per_vp_stage: null
+    mid_level_dataset_surplus: 0.005
+    min_loss_scale: 1.0
+    min_lr: 0.0
+    min_offloaded_tensor_size: 1048576
+    mla_down_proj_fusion: false
+    mlp_chunks_for_prefill: 1
+    mlp_chunks_for_training: 1
+    mmap_bin_files: true
+    mock_data: false
+    model_parallel_size: null
+    moe_apply_probs_on_input: false
+    moe_aux_loss_coeff: 0.0
+    moe_deepep_num_sms: null
+    moe_enable_deepep: false
+    moe_enable_routing_replay: false
+    moe_expert_capacity_factor: null
+    moe_expert_rank_capacity_factor: null
+    moe_ffn_hidden_size: null
+    moe_flex_dispatcher_backend: deepep
+    moe_flex_dispatcher_num_sms: null
+    moe_grouped_gemm: false
+    moe_hybridep_num_blocks_permute: null
+    moe_hybridep_num_blocks_unpermute: null
+    moe_hybridep_num_sms: null
+    moe_hybridep_num_sms_preprocessing: 108
+    moe_hybridep_pad_uneven_dispatch_inputs: false
+    moe_input_jitter_eps: null
+    moe_latent_size: null
+    moe_layer_freq: 1
+    moe_layer_recompute: false
+    moe_mlp_glu_interleave_size: null
+    moe_ncclep_static_shape: false
+    moe_ncclep_zero_copy: false
+    moe_pad_expert_input_to_capacity: false
+    moe_pad_experts_for_cuda_graph_inference: false
+    moe_paged_stash: false
+    moe_paged_stash_buffer_size_factor_cpu: 0.0
+    moe_paged_stash_buffer_size_factor_cuda: 1.1
+    moe_paged_stash_page_size: 64
+    moe_per_layer_logging: false
+    moe_permute_fusion: false
+    moe_permute_fusion_into_hybridep: false
+    moe_router_bias_update_rate: 0.001
+    moe_router_dtype: null
+    moe_router_enable_expert_bias: false
+    moe_router_force_biased: null
+    moe_router_force_load_balancing: false
+    moe_router_fusion: false
+    moe_router_group_topk: null
+    moe_router_load_balancing_type: aux_loss
+    moe_router_num_groups: null
+    moe_router_padding_for_fp8: false
+    moe_router_padding_for_quantization: false
+    moe_router_pre_softmax: false
+    moe_router_quantile_balancing_ema: 0.0
+    moe_router_score_function: softmax
+    moe_router_topk: 2
+    moe_router_topk_scaling_factor: null
+    moe_routing_trace_capture_hidden_states: false
+    moe_routing_trace_capture_logits: false
+    moe_routing_trace_dump_weights: false
+    moe_routing_trace_max_training_iters: null
+    moe_routing_trace_path: null
+    moe_shared_expert_gate: false
+    moe_shared_expert_glu_interleave_size: null
+    moe_shared_expert_intermediate_size: null
+    moe_shared_expert_overlap: false
+    moe_single_grouped_bias: false
+    moe_single_grouped_weight: false
+    moe_token_dispatcher_type: allgather
+    moe_token_drop_policy: probs
+    moe_upcycling_granularity: 1
+    moe_use_upcycling: false
+    moe_z_loss_coeff: null
+    mrope_section: null
+    mscale: 1.0
+    mscale_all_dim: 0.0
+    mtp_detach_heads: false
+    mtp_hybrid_override_pattern: null
+    mtp_loss_scaling_factor: 0.1
+    mtp_num_layers: null
+    mtp_standalone: false
+    mtp_use_repeated_layer: false
+    multi_latent_attention: false
+    multiple_validation_sets: false
+    muon_coefficient_type: quintic
+    muon_extra_scale_factor: 1.0
+    muon_fp32_matmul_prec: medium
+    muon_momentum: 0.9
+    muon_nesterov: false
+    muon_num_ns_steps: 5
+    muon_scalar_optimizer: adam
+    muon_scale_mode: spectral
+    muon_split_qkv: true
+    muon_tp_mode: blockwise
+    mup_attn_scale_power: 1.0
+    mup_base_head_dim: null
+    mup_base_hidden_size: null
+    mup_embedding_mult: 1.0
+    mup_output_mult: 1.0
+    mup_width_mult: 1.0
+    nccl_all_reduce_for_prefill: false
+    nccl_communicator_config_path: null
+    nccl_ub: false
+    no_load_optim: false
+    no_load_rng: false
+    no_persist_layer_norm: false
+    no_rope_freq: null
+    no_save_optim: null
+    no_save_rng: null
+    no_weight_decay_cond_type: null
+    non_persistent_ckpt_type: global
+    non_persistent_global_ckpt_dir: ${aux.run_root}/training_ckpts/checkpoints_rolling_20261112
+    non_persistent_local_ckpt_algo: fully_parallel
+    non_persistent_local_ckpt_dir: null
+    non_persistent_save_interval: 125
+    normalization: RMSNorm
+    null_tokenizer_eod_id: null
+    null_tokenizer_pad_id: -1
+    num_attention_heads: 64
+    num_channels: 3
+    num_classes: 1000
+    num_dataset_builder_threads: 64
+    num_distributed_optimizer_instances: 1
+    num_experts: null
+    num_layers: 64
+    num_layers_at_end_in_bf16: 1
+    num_layers_at_start_in_bf16: 1
+    num_layers_per_virtual_pipeline_stage: null
+    num_query_groups: 8
+    num_speculative_tokens: 0
+    num_virtual_stages_per_pipeline_rank: null
+    num_workers: 16
+    nvtx_ranges: false
+    object_storage_cache_path: null
+    offload_modules: []
+    offset_sampling_seed_by_dp_rank: true
+    one_logger_async: false
+    one_logger_project: megatron-lm
+    one_logger_run_name: null
+    onnx_safe: null
+    openai_gelu: false
+    optimizer: adam
+    optimizer_cpu_offload: false
+    optimizer_cuda_graph: false
+    optimizer_offload_fraction: 1.0
+    outer_dp_sharding_strategy: no_shard
+    output_bert_embeddings: false
+    output_z_loss_coeff: 1.0e-05
+    overlap_cpu_optimizer_d2h_h2d: false
+    overlap_dispatch_backward_with_experts_wgrad: false
+    overlap_grad_reduce: true
+    overlap_moe_expert_parallel_comm: false
+    overlap_p2p_comm: true
+    overlap_p2p_comm_warmup_flush: false
+    overlap_param_gather: true
+    overlap_param_gather_with_optimizer_step: false
+    override_ckpt_iteration: null
+    override_opt_param_scheduler: true
+    packed_doc_attention_log_cu_seqlens: 0
+    pad_vocab_size: true
+    padded_vocab_size: 262144
+    patch_dim: 16
+    per_dataset_sequences_path: null
+    per_split_data_args_path: null
+    perform_initialization: true
+    perform_rl_step: false
+    phase_transition_iterations: null
+    pin_cpu_grads: true
+    pin_cpu_params: true
+    pipeline_model_parallel_comm_backend: null
+    pipeline_model_parallel_layout: Et\*5\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*3L
+    pipeline_model_parallel_size: 4
+    position_embedding_type: rope
+    pretrained_checkpoint: null
+    profile: false
+    profile_ranks:
+    - 0
+    profile_step_end: 12
+    profile_step_start: 5
+    pytorch_profiler_collect_callstack: false
+    pytorch_profiler_collect_chakra: false
+    pytorch_profiler_collect_shapes: false
+    q_lora_rank: null
+    qk_clip: false
+    qk_clip_alpha: 0.5
+    qk_clip_threshold: 100
+    qk_head_dim: 128
+    qk_l2_norm: false
+    qk_layernorm: true
+    qk_layernorm_wd_mult: 1.0
+    qk_pos_emb_head_dim: 64
+    query_in_block_prob: 0.1
+    quick_geglu: false
+    rampup_batch_size: null
+    recompute_activations: false
+    recompute_granularity: null
+    recompute_method: null
+    recompute_modules: null
+    recompute_num_layers: null
+    record_memory_history: false
+    record_shapes: false
+    refit_method: gloo
+    relative_attention_max_distance: 128
+    relative_attention_num_buckets: 32
+    replication: false
+    replication_factor: 2
+    replication_jump: null
+    rerun_mode: disabled
+    reset_attention_mask: false
+    reset_position_ids: false
+    residual_norm_wd_mult: 0.0
+    result_rejected_tracker_filename: null
+    retriever_report_topk_accuracies: []
+    retriever_score_scaling: false
+    reuse_grad_buf_for_mxfp8_param_ag: false
+    rl_consumption_granularity: B
+    rl_default_temperature: 1.0
+    rl_default_top_k: -1
+    rl_default_top_p: 0
+    rl_generation_lag: 0
+    rl_importance_sampling_truncation_coef: null
+    rl_inference_expert_model_parallel_size: null
+    rl_inference_expert_tensor_model_parallel_size: null
+    rl_inference_logprobs_is_correction: false
+    rl_inference_model_unified_memory_level: 0
+    rl_inference_parsers: []
+    rl_inference_pipeline_model_parallel_size: null
+    rl_inference_tensor_model_parallel_size: null
+    rl_kv_cache_management_mode: persist
+    rl_offload_inference_model_weights_when_idle: false
+    rl_offload_optimizer_during_inference: false
+    rl_partial_rollouts: false
+    rl_persist_cuda_graphs: false
+    rl_profile: false
+    rl_profile_dir: null
+    rl_prompts_per_eval: 32
+    rl_sequence_packing_algo: fifo
+    rl_sequence_packing_max_sequences_per_bin: 50
+    rl_skip_bos_token: false
+    rl_submission_granularity: B
+    rl_training_cuda_graphs: false
+    rl_use_sequence_packing: false
+    rl_verify_model_weights_swap: false
+    rope_scaling_factor: 8.0
+    rope_type: null
+    rotary_base: 100000
+    rotary_interleaved: false
+    rotary_percent: 1.0
+    rotary_scaling_factor: 1.0
+    rotary_seq_len_interpolation_factor: null
+    run_workload_inspector_server: false
+    sample_rate: 1.0
+    save: ${aux.run_root}/training_ckpts/checkpoints
+    save_activations_interval: null
+    save_dgrads_interval: null
+    save_extra_steps: []
+    save_interval: 1000
+    save_params_interval: null
+    save_retain_interval: 1000
+    save_tokens_per_expert_interval: null
+    save_wgrads_interval: null
+    seed: 1234
+    seq_length: 4096
+    sequence_parallel: true
+    sft: false
+    sft_tokenizer_prompt_format: nemotron-h-aligned
+    sgd_momentum: 0.9
+    sharp_enabled_group: null
+    short_seq_prob: 0.1
+    skip_train: false
+    softmax_type: vanilla
+    spec: null
+    special_tokens: null
+    split: 998,2,0
+    squared_relu: false
+    start_eval_at_iter: null
+    start_weight_decay: null
+    step_batch_size_schedule: null
+    straggler_ctrlr_port: 65535
+    straggler_minmax_count: 1
+    stream_ckpt_dequant: false
+    strict_fsdp_dtensor_load: true
+    suggested_communication_unit_size: null
+    swiglu: true
+    swin_backbone_type: tiny
+    symmetric_ar_type: null
+    te_debug_config: null
+    te_debug_log_dir: null
+    te_precision_config_file: null
+    te_rng_tracker: false
+    tensor_model_parallel_size: 4
+    tensor_parallel_num_weight_shards: null
+    tensorboard_dir: ${job.base_output_dir}/tensorboard
+    tensorboard_log_interval: 1
+    tensorboard_queue_size: 5
+    test_data_path: null
+    test_mode: false
+    tiktoken_num_special_tokens: 1000
+    tiktoken_pattern: null
+    timing_log_level: 0
+    timing_log_option: minmax
+    titles_data_path: null
+    tokenizer_hf_no_include_special_tokens: false
+    tokenizer_hf_no_use_fast: false
+    tokenizer_model: /gpfs/projects/ehpc533/tokenizers/tokenizer-256k
+    tokenizer_sentencepiece_ignore_extra_whitespaces: true
+    tokenizer_sentencepiece_legacy: false
+    tokenizer_type: HuggingFaceTokenizer
+    torch_fsdp2_reshard_after_forward: true
+    tp_comm_bootstrap_backend: nccl
+    tp_comm_bulk_dgrad: true
+    tp_comm_bulk_wgrad: true
+    tp_comm_overlap: true
+    tp_comm_overlap_ag: true
+    tp_comm_overlap_cfg: null
+    tp_comm_overlap_rs: true
+    tp_comm_overlap_rs_dgrad: false
+    tp_comm_split_ag: true
+    tp_comm_split_rs: true
+    train_data_path: null
+    train_iters: null
+    train_samples: 3661824000
+    train_sync_interval: null
+    transformer_impl: transformer_engine
+    trust_remote_code: false
+    tweo_diagnostics_interval: 100
+    tweo_implementation: fused
+    tweo_loss_coeff: 0.0
+    tweo_start_step: 0
+    tweo_tau: 3.0
+    tweo_warmup_steps: 0
+    untie_embeddings_and_output_weights: true
+    use_checkpoint_args: false
+    use_checkpoint_opt_param_scheduler: false
+    use_cpu_initialization: null
+    use_dist_ckpt_deprecated: false
+    use_distributed_optimizer: true
+    use_flash_attn: true
+    use_fused_weighted_squared_relu: false
+    use_gloo_process_groups: true
+    use_grouped_gemm_for_dense_mlp: false
+    use_grouped_gemm_for_shared_expert: false
+    use_kitchen_attention: false
+    use_layer_wise_param_layout: true
+    use_legacy_static_engine: false
+    use_mamba_mem_eff_path: true
+    use_megatron_fsdp: false
+    use_mp_args_from_checkpoint_args: false
+    use_mup: false
+    use_one_sent_docs: false
+    use_persistent_ckpt_worker: true
+    use_precision_aware_optimizer: false
+    use_pytorch_profiler: false
+    use_ring_exchange_p2p: false
+    use_rope_scaling: false
+    use_rotary_position_embeddings: false
+    use_sharp: false
+    use_te_activation_func: false
+    use_tokenizer_model_from_checkpoint_args: true
+    use_torch_fsdp2: false
+    use_torch_optimizer_for_cpu_offload: false
+    use_tp_pp_dp_mapping: false
+    use_transformer_engine_op_fuser: false
+    v_head_dim: 128
+    valid_data_path: null
+    validation_set_names: null
+    verify_integrity: false
+    vision_backbone_type: vit
+    vision_pretraining: false
+    vision_pretraining_type: classify
+    vocab_extra_ids: 0
+    vocab_file: null
+    vocab_size: null
+    wandb_entity: openeurollm-project
+    wandb_exp_name: ${job.name}_$SLURM_JOB_ID
+    wandb_project: oellm_32b_dense
+    wandb_save_dir: ${job.base_output_dir}
+    warmup: null
+    weight_decay: 0.1
+    weight_decay_incr_style: constant
+    wgrad_deferral_limit: 0
+    window_attn_skip_freq: null
+    window_size: null
+    yaml_cfg: null
+    yarn_beta_fast: null
+    yarn_beta_slow: null
+    yarn_correction_range_round_to_int: null
+    yarn_original_max_position_embeddings: null
+    aux:
+      model_name: ''
+  class_name: MegatronBackend
+  python_cmd: ${container.python}
+  full_schema_validation: false
+  launcher_script: ./submodules/Megatron-LM/pretrain_gpt.py
+  dist_cmd: "${.python_cmd} ${oc.join:'',${oc.mapcondtmpl:'\\-\\-.*','\\\n  %',' %',${oc.concat:['-u',\
+    \ '-m', 'torch.distributed.run'],${oc.cliargs:${.torchrun_args}}}}}\\\n   ${.launcher_script}"
+  torchrun_args:
+    nproc_per_node: ${slurm.sbatch.gpus_per_node}
+    nnodes: ${backend.aux.active_nodes}:${oc.addi:${backend.aux.active_nodes},${backend.aux.spare_nodes}}
+    max_restarts: '0'
+    tee: 3
+    rdzv_endpoint: $MASTER_ADDR:$MASTER_PORT
+    rdzv_backend: static
+    node_rank: $SLURM_NODEID
+    master_addr: $MASTER_ADDR
+    master_port: $MASTER_PORT
+    local_addr: $LOCAL_ADDR
+    numa_binding: node
+  env:
+    PYTHONPATH: .:submodules/Megatron-LM:/opt/
+    RUN_DIR: ${.PROJECT_DIR}/submodules/Megatron-LM
+    PROJECT_DIR: ${oc.env:PROJECT_DIR,.}
+    NVTE_ALLOW_UNSAFE_PICKLE_EXTRA_STATE: '1'
+    TORCH_NCCL_ASYNC_ERROR_HANDLING: '1'
+    TORCH_CPP_LOG_LEVEL: error
+    PATH: /opt/venv/bin:/usr/local/bin:/usr/bin:/bin
+    HF_HUB_OFFLINE: '1'
+    PYTHONUNBUFFERED: '1'
+    OMP_NUM_THREADS: '1'
+  full_cmd: "${.dist_cmd} ${oc.join:'',${oc.mapcondtmpl:'\\-\\-.*','\\\n   %',' %',${oc.argsmegatron:${backend.megatron}}}}"
+  aux:
+    active_nodes: 512
+    spare_nodes: 0
+    variant: b1_conservative60k_100k_tensorwise
+    lr_tag: '3e-4'
+    warmup_steps: 10000
+    parent_ckpts: ${aux.run_root}/training_ckpts/checkpoints
+    fork_iter: 112000
+    fork_iter_dir: iter_0112000
+    run_end_iter: 894000
+container:
+  class_name: Container
+  image: ${oc.env:CONTAINER_CACHE_DIR,/gpfs/projects/ehpc533/singularity_images}/nemo_26.08.01.sif
+  runtime: singularity
+  bind:
+  - /gpfs
+  - /dev/shm:$TMPDIR
+  - /apps
+  - /usr/lib64/libcuda.so.1:/opt/nvidia/lib/libcuda.so.1:ro
+  - /usr/lib64/libcuda.so:/opt/nvidia/lib/libcuda.so:ro
+  env:
+    WANDB_MODE: offline
+    PYTHONPATH: .:submodules/Megatron-LM
+    MACHINE_NAME: MARENOSTRUM
+  python: /opt/venv/bin/python
+slurm:
+  template_path: templates/marenostrum.sbatch
+  script_dir: ${job.base_output_dir}
+  log_dir: ${job.base_output_dir}
+  array: false
+  array_concurrency: null
+  launcher_cmd: 'module load singularity ; \
+
+    ${oc.join:'' '',${oc.maptmpl:''export %=\''$%\'' ; \
+
+    '',${oc.dict.keys:.env}}} \
+
+    export LOCAL_ADDR=$(nslookup $(hostname) | grep "Address: " | sed "s/Address:
+    //" | tail) ; ${oc.select:container.runtime,apptainer} exec ${oc.join:'' '',${oc.maptmpl:''--env
+    %=$% \
+
+    '',${oc.dict.keys:.env}}} ${oc.join:'' '',${oc.mapkeyvaltmpl:''--env %k=%v \
+
+    '',${backend.env}}} --nv ${oc.join:'' '',${oc.maptmpl:''--bind % \
+
+    '',${container.bind}}} ${oc.select:container.image,container.sif}'
+  launcher_env_passthrough: false
+  env:
+    HF_HOME: ${aux.run_root}/hf_cache
+    WANDB_MODE: offline
+    MACHINE_NAME: MARENOSTRUM
+    HF_ALLOW_CODE_EVAL: '1'
+    HF_DATASETS_OFFLINE: '1'
+    TRANSFORMERS_OFFLINE: '1'
+    MASTER_ADDR: '$(nslookup $(scontrol show hostnames "$SLURM_JOB_NODELIST" | head
+      -n 1) | grep "Address: " | sed "s/Address: //" | tail) '
+    MASTER_PORT: '20074'
+    NUM_NODES: $SLURM_JOB_NUM_NODES
+    GPUS_PER_NODE: '4'
+    NUM_GPUS_PER_NODE: '4'
+    NUM_GPUS: $((NUM_GPUS_PER_NODE*SLURM_NNODES))
+    ARCH: $(uname -m)
+    SLURM_CPUS_PER_TASK: '160'
+    SLURM_ARRAY_TASK_ID: $SLURM_ARRAY_TASK_ID
+    CUDA_DEVICE_MAX_CONNECTIONS: '1'
+    CXX: g++-13
+    CC: gcc-13
+    NCCL_NCHANNELS_PER_PEER: '32'
+    NCCL_MIN_NCHANNELS: '32'
+    NCCL_NET: IB
+    NCCL_SOCKET_IFNAME: ib0,ib1,ib2,ib3
+    NCCL_IB_HCA: mlx5_0,mlx5_1,mlx5_4,mlx5_5
+    NCCL_NVLS_ENABLE: '0'
+    NCCL_IB_DISABLE: 0
+    NCCL_DEBUG: WARN
+    NUMEXPR_MAX_THREADS: 256
+    WANDB_DIR: $TMPDIR
+    WANDB_CACHE_DIR: $TMPDIR
+    WANDB_INIT_TIMEOUT: '120'
+    TORCHINDUCTOR_CACHE_DIR: /dev/shm/${oc.env:USER}/inductor_cache
+    TORCHINDUCTOR_FX_GRAPH_CACHE: 1
+    TORCH_AVOID_RECORD_STREAMS: '1'
+    TORCH_NCCL_SHOW_EAGER_INIT_P2P_SERIALIZATION_WARNING: 'FALSE'
+    TRITON_LIBCUDA_PATH: /opt/nvidia/lib
+    TOKENIZERS_PARALLELISM: 'false'
+    TQDM_DISABLE: '1'
+    PYTHONWARNINGS: ignore::UserWarning
+    NCCL_DEBUG_SUBSYS: ALL
+    NCCL_DEBUG_FILE: ${job.base_output_dir}/nccl-%h.log
+    UB_SKIPMC: '1'
+    TRITON_CACHE_DIR: /dev/shm/${oc.env:USER}/triton_cache
+    TORCH_EXTENSIONS_DIR: /dev/shm/${oc.env:USER}/torch_extensions
+    CUDA_CACHE_PATH: /dev/shm/${oc.env:USER}/nv_compute_cache
+    PYTHONDONTWRITEBYTECODE: '1'
+    PYTORCH_CUDA_ALLOC_CONF: garbage_collection_threshold:0.8
+    PYTORCH_ALLOC_CONF: garbage_collection_threshold:0.8
+    SLURM_MPI_TYPE: none
+  srun:
+    exclusive: true
+    wait: 60
+    cpus_per_task: 160
+    threads_per_core: 2
+    cpu_bind: none
+    gpu_bind: none
+    kill_on_bad_exit: 1
+    gpus_per_node: ${..sbatch.gpus_per_node}
+    ntasks_per_node: ${..sbatch.ntasks_per_node}
+  sbatch:
+    nodes: ${oc.addi:${backend.aux.active_nodes},${backend.aux.spare_nodes}}
+    ntasks_per_node: 1
+    cpus_per_task: 160
+    time: '12:00:00'
+    account: cns144
+    partition: ${oc.env:SLURM_PARTITION,acc}
+    gres: gpu:4
+    gpus_per_node: 4
+    output: ${job.log_path}
+    ntasks: ${.nodes}
+    threads_per_core: 2
+    gpu_bind: none
+    qos: acc_resa
+    wait_all_nodes: 1
+    exclusive: true
+    exclude: ${oc.exclude_nodes:${aux.exclude_file}}
+    signal: null
+    comment: null
+  srun_opts: --kill-on-bad-exit=1 --mpi=none --cpus-per-task=160
+  exclude_file: ${aux.exclude_file}
+  name: job_${oc.timestring:}
+job:
+  name: oellm_32b_dense_${backend.aux.variant}
+  log_path: ${.base_output_dir}/logs/slurm-%j.log
+  log_path_current: ${.base_output_dir}/logs/current.log
+  config_path: ${.base_output_dir}/logs/config-%j.yaml
+  config_path_current: ${.base_output_dir}/logs/current.yaml
+  base_output_dir: ${aux.b1_root}/${job.name}
+  slurm: ${slurm}
+  start_condition: null
+  cancel_condition: null
+  local: false
+  array_group: null
+  pool_dir: null
+  pool_host: null
+  est_step_time_s: 4.35
+  est_steps: ${oc.coalesce:${backend.megatron.exit_interval},${backend.megatron.train_iters},${oc.divi:${backend.megatron.train_samples},${backend.megatron.global_batch_size}}}
+  est_startup_min: 15
+  log_events:
+  - name: ckpt_corrupt_quarantine
+    pattern: 'No such file or directory: ''[^'']*/iter_(\d+)/__\d+_\d+\.distcp'''
+    pattern_type: regex
+    extract_groups:
+      iteration: 1
+    match_once: true
+    action:
+      class_name: QuarantineCheckpointAction
+      checkpoint_dir: ${backend.megatron.save}
+      iteration: '{iteration}'
+      quarantine_prefix: failed_
+      max_rollbacks: 2
+  - name: ckpt_corrupt_restart
+    pattern: 'No such file or directory: ''[^'']*/iter_(\d+)/__\d+_\d+\.distcp'''
+    pattern_type: regex
+    match_once: true
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 5
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: checkpoint quarantined; resuming from last loadable checkpoint
+  - name: err_ckpt_world_size_mismatch
+    pattern: 'Missing key in checkpoint state_dict: rerun_state_machine_state/shard_\d+_(\d+)'
+    pattern_type: regex
+    extract_groups:
+      ckpt_world: 1
+    match_once: true
+    action:
+      class_name: CancelAction
+      reason: Checkpoint written at a different world size — resume at the node count
+        that wrote it
+  - name: err_ckpt_unloadable
+    pattern: 'CheckpointingException: Checkpoint directory .* does not exist|CheckpointingException:
+      .* is not a distributed checkpoint'
+    pattern_type: regex
+    match_once: true
+    action:
+      class_name: CancelAction
+      reason: Checkpoint exists but cannot be opened (missing .metadata / unresolvable
+        dir) — a restart re-reads the same broken tree
+  - name: finished_training
+    pattern: '[after training is done]'
+    pattern_type: substring
+    action:
+      class_name: FinishAction
+      reason: Training finished
+  - name: finish
+    pattern: .*validation loss.*on test set.*
+    pattern_type: regex
+    action:
+      class_name: FinishAction
+      reason: Test Evaluation Finished
+  - name: operator_cancel
+    pattern: \*\*\* JOB [0-9]+ ON \S+ CANCELLED AT [0-9T:.-]+ \*\*\*
+    pattern_type: regex
+    action:
+      class_name: CancelAction
+      reason: Job cancelled with scancel (SLURM cancel line without DUE TO TIME LIMIT)
+        — not restarting
+  - name: sigterm_rollover
+    pattern: exiting program after receiving SIGTERM.
+    pattern_type: substring
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 150
+    action:
+      class_name: RestartAction
+      wait_for_job_end: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: 'SIGTERM before the wall-clock limit: checkpoint saved by the signal
+        handler — resuming the next segment'
+  - name: time_limit_rollover
+    pattern: CANCELLED AT [0-9T:.-]+ DUE TO TIME LIMIT
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 20
+    action:
+      class_name: RestartAction
+      wait_for_job_end: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: Wall-clock limit hit before the exit checkpoint — resuming from the
+        last complete checkpoint
+  - name: checkpoint_saved
+    pattern: 'successfully saved checkpoint from iteration\s+(?P<iteration>\d+) to
+      (?P<ckpt_dir>\S+/checkpoints) '
+    pattern_type: regex
+    extract_groups:
+      iteration: iteration
+      ckpt_dir: ckpt_dir
+    condition:
+      class_name: IterationMultipleCondition
+      key: iteration
+      every: ${job.checkpoint_hook_every}
+    action:
+      class_name: RunCommandAction
+      command: ${job.checkpoint_hook_command}
+      timeout_s: 120
+  - name: exit_duration_rollover
+    pattern: exiting program after [0-9.]+ minutes
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 150
+    action:
+      class_name: RestartAction
+      wait_for_job_end: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: exit_duration_in_mins reached mid-schedule — resuming the next segment
+        from the last checkpoint
+  - name: err_unrecognized_argument
+    pattern: unrecognized arguments
+    pattern_type: substring
+    action:
+      class_name: CancelAction
+      reason: Launcher rejected an argument (check torchrun_args/ft args)
+  - name: err_ft_package_without_ft_launcher
+    pattern: RankMonitorClientError|FT_RANK_MONITOR_IPC_SOCKET env variable should
+      be set
+    pattern_type: regex
+    action:
+      class_name: CancelAction
+      reason: enable_ft_package/calc_ft_timeouts are on but the launcher is not ft_launcher
+  - name: err_disk_quota
+    pattern: Disk quota exceeded|Errno 122
+    pattern_type: regex
+    action:
+      class_name: CancelAction
+      reason: Disk quota exceeded — free space or move checkpoints to scratch
+  - name: err_fp8_metadata
+    pattern: Saved FP8 metadata does not match
+    pattern_type: substring
+    action:
+      class_name: CancelAction
+      reason: 'FP8 recipe/CUDA-graph mismatch — set cuda_graph_impl: none'
+  - name: err_dataset_cache_corrupt
+    pattern: 'mmap length is greater than file size|ValueError: cannot reshape array'
+    pattern_type: regex
+    action:
+      class_name: CancelAction
+      reason: Corrupt dataset cache — run scripts/check_data_cache.py --repair
+  - name: err_attention_backend_env
+    pattern: NVTE_(FUSED|FLASH|UNFUSED)_ATTN set to [0-9]+, but expected [0-9]+ for
+      attention backend
+    pattern_type: regex
+    action:
+      class_name: CancelAction
+      reason: NVTE_*_ATTN env contradicts attention_backend — unset the env vars or
+        set attention_backend explicitly
+  - name: err_te_pickled_extra_state
+    pattern: Refusing to load pickled Transformer Engine extra state
+    pattern_type: substring
+    action:
+      class_name: CancelAction
+      reason: TE will not unpickle FP8 extra state from this checkpoint — decide explicitly
+        whether to enable unsafe loading
+  - name: err_infra_rank
+    pattern: Invalid infrastructure rank
+    pattern_type: substring
+    action:
+      class_name: CancelAction
+      reason: NVRx infrastructure rank invalid — check use_infra_group_rank
+  - name: err_torch_oom
+    pattern: torch\.cuda\.OutOfMemoryError|CUDA out of memory\. Tried to allocate
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 3
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: OOM (leftover processes after a crash, or the model) — retrying
+  - name: err_cuda_alloc_init
+    pattern: 'Failed to CUDA calloc|AcceleratorError: CUDA error: out of memory|cudaErrorMemoryAllocation'
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: GPU occupied at init (leftover process) — retrying on new nodes
+  - name: err_rendezvous
+    pattern: RendezvousConnectionError|DistNetworkError|DistBackendError
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: Rendezvous failure — retrying (consider static rdzv for torchrun)
+  - name: err_gloo_mesh
+    pattern: Gloo connectFullMesh failed
+    pattern_type: substring
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: Gloo mesh collapsed after a rank died — retrying on a fresh allocation
+  - name: err_userbuffers_stall
+    pattern: userbuffers\.cu.*expecting [0-9]+ got [0-9]+
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: userbuffers TP-overlap stall — peer rank unresponsive, retrying
+  - name: err_nccl_timeout
+    pattern: Watchdog caught collective operation timeout|unhandled cuda error|NCCL
+      error
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: NCCL collective timeout/abort — retrying
+  - name: err_nan_grad_norm
+    pattern: found NaN in local grad norm|Unexpected result (nan|inf)
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 3
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: NaN/Inf rejected by rerun validation — retrying (bad node vs real divergence)
+  - name: err_cuda_illegal_access
+    pattern: illegal memory access|cudaErrorIllegalAddress
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: CUDA illegal memory access — GPU needs reset, not a relaunch
+  - name: err_cpp_terminate
+    pattern: terminate called after throwing an instance of
+    pattern_type: substring
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: Unhandled C++ exception — worker aborted
+  - name: node_failure_append
+    pattern: Node failure on ([\w-]+)
+    pattern_type: regex
+    extract_groups:
+      node: 1
+    match_once: true
+    action:
+      class_name: AppendToFileAction
+      path: ${oc.env:JUPITER_EXCLUDE_NODES,/e/project1/e-sta-openeurollm/production_training/jupiter_exclude_nodes.txt}
+      content: '{node}'
+  - name: node_failure_propagate
+    pattern: Node failure on ([\w-]+)
+    pattern_type: regex
+    match_once: true
+    action:
+      class_name: UpdateChainExcludesAction
+      exclude_file: ${oc.env:JUPITER_EXCLUDE_NODES,/e/project1/e-sta-openeurollm/production_training/jupiter_exclude_nodes.txt}
+  - name: err_node_failure
+    pattern: DUE TO NODE FAILURE|Node failure on
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: SLURM node failure in the allocation
+  - name: err_child_failed
+    pattern: ChildFailedError
+    pattern_type: substring
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: Worker process failed — retrying
+  - name: error
+    pattern: Exited with exit code 1
+    pattern_type: substring
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: ''
+  - name: err_task_killed
+    pattern: 'srun: error: \S+: task [0-9]+: (Killed|Segmentation fault|Aborted|Bus
+      error)'
+    pattern_type: regex
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: A task was killed by a signal — retrying
+  - name: slow_throughput_release
+    pattern: 'Tok/s/GPU\): ([0-9.]+)'
+    pattern_type: threshold
+    threshold_below: ${oc.select:job.metadata.min_tokens_per_gpu_s,0}
+    threshold_consecutive: 5
+    threshold_skip_first: 3
+    action:
+      class_name: ReleaseHostAction
+      reason: throughput below job.metadata.min_tokens_per_gpu_s 5 log points in a
+        row
+      node_check_first: true
+      node_check_window_s: 7200
+  - name: iteration_counter_frozen
+    pattern: iteration +([0-9]+)/
+    pattern_type: progress
+    progress_mode: any_change
+    progress_polls: 20
+    progress_timeout_s: 1200
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 3
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: No iteration progress for 20 min — stuck, not slow
+  - name: stuck_below_furthest_iteration
+    pattern: iteration +([0-9]+)/
+    pattern_type: progress
+    progress_mode: furthest
+    progress_polls: 40
+    progress_timeout_s: 2400
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 3
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: No net iteration progress for 40 min of running — restart loop, not
+        recovery
+  - name: stuck_below_furthest_iteration_cancel
+    pattern: iteration +([0-9]+)/
+    pattern_type: progress
+    progress_mode: furthest
+    progress_polls: 130
+    progress_timeout_s: 7800
+    action:
+      class_name: CancelAction
+      reason: Still not progressing after 3 stall restarts — stopping so a human can
+        look instead of burning the allocation
+  - name: inactive
+    pattern_type: inactivity
+    inactivity_polls: 5
+    inactivity_timeout_s: 1200
+    condition:
+      class_name: MaxActionFiresCondition
+      max_fires: 25
+    action:
+      class_name: RestartAction
+      cancel_first: true
+      pre_command: ${job.restart_pre_command}
+      exclude_file: ${job.restart_exclude_file}
+      nccl_peer_scan: true
+      reason: Inactive Log
+  chain_repeat: 1
+  restart_pre_command: ''
+  restart_exclude_file: ${aux.exclude_file}
+  checkpoint_hook_every: 2000
+  checkpoint_hook_command: ''
+  metadata:
+    min_tokens_per_gpu_s: 0
+sweep:
+  type: list
+  groups:
+  - type: list
+    configs:
+    - stage: seed
+      backend: bash
+      job: auto_cancel
+      job.name: oellm_32b_dense_seed_${backend.aux.variant}
+      job.est_steps: 1
+      job.est_step_time_s: 600
+      job.est_startup_min: 1
+      job.local: true
+      backend.command: "set -eu\nSEED_DIR=\"${aux.b1_root}/oellm_32b_dense_seed_${backend.aux.variant}\"\
+        \nMARKER=\"$SEED_DIR/SEED_FAILED\"\nmkdir -p \"$SEED_DIR\"\nrm -f \"$MARKER\"\
+        \non_exit() { rc=$?; if [ $rc -ne 0 ]; then touch \"$MARKER\"; fi; }\ntrap\
+        \ on_exit EXIT\nSRC=$(readlink -f \"${backend.aux.parent_ckpts}/${backend.aux.fork_iter_dir}\"\
+        )\nDST=\"${backend.megatron.save}\"\nPART=\"$DST/${backend.aux.fork_iter_dir}.partial\"\
+        \nTRACKER=\"$DST/latest_checkpointed_iteration.txt\"\nif [ -e \"$TRACKER\"\
+        \ ]; then\n  echo \"[seed] $TRACKER exists -- already seeded, skipping\"\n\
+        \  exit 0\nfi\nPARENT_ITER=$(cat \"${backend.aux.parent_ckpts}/latest_checkpointed_iteration.txt\"\
+        )\nif [ \"$PARENT_ITER\" -lt ${backend.aux.fork_iter} ] || [ ! -d \"$SRC\"\
+        \ ] || [ ! -f \"$SRC/.metadata\" ]; then\n  echo \"[seed] FATAL: parent tracker\
+        \ at $PARENT_ITER, or $SRC is no checkpoint (.metadata) -- refusing to seed\"\
+        \n  exit 1\nfi\nmkdir -p \"$PART\"\necho \"[seed] copying $SRC -> $PART\"\n\
+        (cd \"$SRC\" && find . -type f -print0 | xargs -0 -n 16 -P 16 cp --preserve=mode,timestamps\
+        \ --parents -t \"$PART\")\nN_SRC=$(find \"$SRC\" -type f | wc -l)\nN_DST=$(find\
+        \ \"$PART\" -type f | wc -l)\nB_SRC=$(du -sb --apparent-size \"$SRC\" | cut\
+        \ -f1)\nB_DST=$(du -sb --apparent-size \"$PART\" | cut -f1)\nif [ \"$N_SRC\"\
+        \ -eq 0 ] || [ \"$N_SRC\" -ne \"$N_DST\" ] || [ \"$B_SRC\" -ne \"$B_DST\"\
+        \ ]; then\n  echo \"[seed] FATAL: $SRC has $N_SRC files / $B_SRC bytes, the\
+        \ copy $N_DST / $B_DST\"\n  exit 1\nfi\nmv \"$PART\" \"$DST/${backend.aux.fork_iter_dir}\"\
+        \necho \"${backend.aux.fork_iter}\" > \"$TRACKER\"\necho \"[seed] copied and\
+        \ verified $N_DST files / $B_DST bytes of $SRC into $DST/${backend.aux.fork_iter_dir}\"\
+        \necho \"[seed] wrote $TRACKER = ${backend.aux.fork_iter}\"\n"
+    - stage: run
+      job.name: oellm_32b_dense_${backend.aux.variant}
+      job.est_steps: ${oc.subi:${backend.aux.run_end_iter},${backend.aux.fork_iter}}
+      backend.megatron.exit_interval: ${backend.aux.run_end_iter}
+      job.start_condition:
+        class_name: FileExistsCondition
+        path: ${backend.megatron.save}/latest_checkpointed_iteration.txt
+      job.cancel_condition:
+        class_name: FileExistsCondition
+        path: ${aux.b1_root}/oellm_32b_dense_seed_${backend.aux.variant}/SEED_FAILED
+  store_sweep_json: true
+aux:
+  run_root: ${aux.b1_root}/${backend.aux.variant}
+  head_lr: 0.0002
+  datamix: ${aux.b1_root}/flagship_datamix_option5_mn5.txt
+  exclude_file: ${oc.env:JUPITER_EXCLUDE_NODES,${aux.b1_root}/mn5_exclude_nodes.txt}
+  b1_root: /gpfs/scratch/ehpc533/users/alekshve/oellm_output/oellm_32b_dense_b1

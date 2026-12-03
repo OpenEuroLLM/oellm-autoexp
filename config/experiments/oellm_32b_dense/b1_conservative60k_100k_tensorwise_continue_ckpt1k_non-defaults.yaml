@@ -1,0 +1,243 @@
+# @package _global_
+#
+# ============================================================================
+# b1_conservative60k_100k_tensorwise_continue_ckpt1k -- NON-DEFAULTS, hand-composed
+# ============================================================================
+# The experiment-level inheritance chain is flattened into this one file; only
+# the config-group defaults below are still pulled in by Hydra. Bodies merged in
+# order (later wins, dicts deep-merged, lists replaced -- Hydra's own rules):
+#   1. oellm_32b_dense_production
+#   2. oellm_32b_dense_revival_1          (overrides /job and /slurm, see below)
+#   3. oellm_32b_dense_revival_1_ce_fp32_production
+#   4. b1_reborn_base
+#   5. b1_conservative60k_100k_tensorwise_continue
+#   6. b1_conservative60k_100k_tensorwise_continue_ckpt1k
+# Interpolations are left unresolved. Composes to the same config as
+# b1_conservative60k_100k_tensorwise_continue_ckpt1k(_full).
+defaults:
+  - /backend: megatron_torchdist_localaddr
+  - /container: jupiter
+  - /slurm: jupiter_autoexclude_relay       # revival_1 override (production: jupiter_autoexclude)
+  - /job: auto_restart_ckptreset_faultscan  # revival_1 override (production: auto_restart_ckptreset)
+  - /sweep: none
+  - /backend/megatron: base
+  - /backend/megatron/oellm_32b_dense/models: qwen3_dense_32b
+  - /backend/megatron/oellm_32b_dense/data: oellm_256k_15TT_jupiter_train
+  - /backend/megatron/oellm_32b_dense/schedule: prod_15TT
+  - _self_
+
+job:
+  name: oellm_32b_dense_${backend.aux.variant}
+  base_output_dir: ${aux.b1_root}/${job.name}
+  log_path: ${.base_output_dir}/logs/slurm-%j.log
+  log_path_current: ${.base_output_dir}/logs/current.log
+  config_path: ${.base_output_dir}/logs/config-%j.yaml
+  config_path_current: ${.base_output_dir}/logs/current.yaml
+  est_step_time_s: 4.35
+  est_steps: ${oc.coalesce:${backend.megatron.exit_interval},${backend.megatron.train_iters},${oc.divi:${backend.megatron.train_samples},${backend.megatron.global_batch_size}}}
+  est_startup_min: 15
+  chain_repeat: 1
+  restart_pre_command: ''
+  restart_exclude_file: ${aux.exclude_file}
+  checkpoint_hook_every: 2000
+  checkpoint_hook_command: ''
+  metadata:
+    min_tokens_per_gpu_s: 1500
+backend:
+  aux:
+    active_nodes: 512
+    spare_nodes: 0
+    variant: b1_conservative60k_100k_tensorwise
+    lr_tag: '3e-4'
+    warmup_steps: 10000
+    parent_ckpts: /e/fscratch/e-sta-openeurollm/oellm_32b_dense_b1/b1_conservative60k_100k_tensorwise/training_ckpts/checkpoints
+    fork_iter: 112000
+    fork_iter_dir: iter_0112000
+    run_end_iter: 894000
+  torchrun_args:
+    nnodes: ${backend.aux.active_nodes}:${oc.addi:${backend.aux.active_nodes},${backend.aux.spare_nodes}}
+    max_restarts: '0'
+  megatron:
+    dataloader_inter_document_masking: true
+    attention_backend: flash
+    enable_ft_package: false
+    calc_ft_timeouts: false
+    inprocess_restart: false
+    wandb_project: oellm_32b_dense
+    wandb_exp_name: ${job.name}_$SLURM_JOB_ID
+    exit_signal_handler: true
+    exit_duration_in_mins: null
+    micro_batch_size: 2
+    manual_gc_interval: 137
+    manual_gc: true
+    dataloader_type: single
+    padded_vocab_size: 262144
+    num_workers: 32
+    dataloader_prefetch_factor: 8
+    log_interval: 5
+    pipeline_model_parallel_size: 4
+    pipeline_model_parallel_layout: Et\*5\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*3L
+    tensor_model_parallel_size: 4
+    sequence_parallel: true
+    use_distributed_optimizer: true
+    num_distributed_optimizer_instances: 1
+    overlap_grad_reduce: true
+    overlap_param_gather: true
+    tp_comm_overlap: true
+    defer_embedding_wgrad_compute: true
+    cuda_graph_impl: none
+    cross_entropy_loss_fusion: true
+    cross_entropy_fusion_impl: native
+    async_save: true
+    use_persistent_ckpt_worker: true
+    ckpt_assume_constant_structure: true
+    rerun_mode: disabled
+    non_persistent_save_interval: 125
+    save_interval: 1000
+    global_batch_size: 4096
+    lr_warmup_samples: ${oc.muli:${backend.aux.warmup_steps},${backend.megatron.global_batch_size}}
+    save: ${aux.run_root}/training_ckpts/checkpoints
+    non_persistent_global_ckpt_dir: ${aux.run_root}/training_ckpts/checkpoints_rolling_20261112
+    grad_reduce_in_bf16: false
+    ddp_reduce_scatter_with_fp32_accumulation: false
+    output_z_loss_coeff: 1.0e-05
+    fp8: hybrid
+    fp8_recipe: tensorwise
+    fp8_param_gather: false
+    first_last_layers_bf16: true
+    fp8_amax_history_len: 1024
+    fp8_amax_compute_algo: max
+    lr: 0.0003
+    decoupled_lr: null
+    decoupled_min_lr: null
+    override_opt_param_scheduler: true
+    allow_new_param_groups_on_load: true
+    load: ${aux.run_root}/training_ckpts/checkpoints
+    exit_on_missing_checkpoint: true
+    data_args_path: ${aux.datamix}
+    data_cache_path: /e/scratch/e-ext-2025e02-108/oellm_32b_dense_b1/data_cache_agenttrove_pure
+    timing_log_level: 0
+    log_params_norm: true
+    log_num_zeros_in_grad: true
+    log_memory_to_tensorboard: true
+    diagnostics_interval: 100
+    diag_norm_gains: true
+    diag_layer_grad_norms: true
+    diag_activations: true
+    diag_clip_events: true
+    diag_nonfinite: true
+    diag_weight_stats: true
+    diag_fp8_meta: true
+    diag_logit_stats: true
+    no_load_optim: false
+    no_load_rng: false
+    weight_decay: 0.1
+    adam_beta1: 0.9
+    adam_beta2: 0.95
+    clip_grad: 1.0
+    embedding_wd_mult: 0.0
+    residual_norm_wd_mult: 0.0
+    qk_layernorm_wd_mult: 1.0
+    final_norm_wd_mult: 1.0
+    apply_wd_to_qk_layernorm: false
+    no_weight_decay_cond_type: null
+    layernorm_zero_centered_gamma: false
+    exit_interval: 894000
+    num_layers_at_start_in_bf16: 1
+    num_layers_at_end_in_bf16: 1
+    stream_ckpt_dequant: false
+    log_params_norm_and_zeros_interval: 100
+    save_retain_interval: 1000
+  env:
+    NVTE_ALLOW_UNSAFE_PICKLE_EXTRA_STATE: '1'
+    TORCH_NCCL_ASYNC_ERROR_HANDLING: '1'
+    TORCH_CPP_LOG_LEVEL: error
+container:
+  image: /e/project1/e-sta-openeurollm/container/MegatronTraining-JUPITER-te218-fa3_aarch64_202608280932.sif
+  python: /opt/venv/bin/python
+slurm:
+  env:
+    HF_HOME: ${aux.run_root}/hf_cache
+    NCCL_NVLS_ENABLE: '0'
+    SHARP_SMX_SOCK_ADDR_FAMILY: ipv4
+    TORCH_AVOID_RECORD_STREAMS: '1'
+    TORCH_NCCL_SHOW_EAGER_INIT_P2P_SERIALIZATION_WARNING: 'FALSE'
+    TRITON_LIBCUDA_PATH: /usr/local/cuda/compat/lib.real
+    TOKENIZERS_PARALLELISM: 'false'
+    TQDM_DISABLE: '1'
+    PYTHONWARNINGS: ignore::UserWarning
+    NCCL_DEBUG: WARN
+    NCCL_DEBUG_SUBSYS: ALL
+    NCCL_DEBUG_FILE: ${job.base_output_dir}/nccl-%h.log
+    CUDA_DEVICE_MAX_CONNECTIONS: '1'
+    UB_SKIPMC: '1'
+    TRITON_CACHE_DIR: /dev/shm/${oc.env:USER}/triton_cache
+    TORCHINDUCTOR_CACHE_DIR: /dev/shm/${oc.env:USER}/inductor_cache
+    TORCH_EXTENSIONS_DIR: /dev/shm/${oc.env:USER}/torch_extensions
+    CUDA_CACHE_PATH: /dev/shm/${oc.env:USER}/nv_compute_cache
+    PYTHONDONTWRITEBYTECODE: '1'
+    PYTORCH_CUDA_ALLOC_CONF: garbage_collection_threshold:0.8
+    PYTORCH_ALLOC_CONF: garbage_collection_threshold:0.8
+    SLURM_MPI_TYPE: none
+  srun_opts: --kill-on-bad-exit=1 --mpi=none --cpus-per-task=288
+  sbatch:
+    nodes: ${oc.addi:${backend.aux.active_nodes},${backend.aux.spare_nodes}}
+    time: '12:00:00'
+    account: e-ext-2025e02-108
+    signal: B:USR1@240
+    comment: NVIDIA_GPU_CLOCKS=1980
+  name: job_${oc.timestring:}
+aux:
+  run_root: ${aux.b1_root}/${backend.aux.variant}
+  head_lr: 0.0002
+  datamix: /e/project1/e-sta-openeurollm/production_training/oellm_32b_dense/flagship_datamix_option5_fscratch.txt
+  fscratch_cache: /e/fscratch/e-sta-openeurollm/production_training/oellm_32b_dense/cache
+  campaign: /e/project1/laionize/jitsev1_jupiter/workloads/oellm-workflows/oellm_32B_loss-increase_debug
+  exclude_file: ${oc.env:JUPITER_EXCLUDE_NODES,/e/project1/e-sta-openeurollm/production_training/jupiter_exclude_nodes.txt}
+  b1_root: /e/scratch/e-ext-2025e02-108/oellm_32b_dense_b1
+sweep:
+  type: list
+  store_sweep_json: true
+  groups:
+  - type: list
+    configs:
+    - stage: seed
+      backend: bash
+      job: auto_cancel
+      job.name: oellm_32b_dense_seed_${backend.aux.variant}
+      job.est_steps: 1
+      job.est_step_time_s: 600
+      job.est_startup_min: 1
+      job.local: true
+      backend.command: "set -eu\nSEED_DIR=\"${aux.b1_root}/oellm_32b_dense_seed_${backend.aux.variant}\"\
+        \nMARKER=\"$SEED_DIR/SEED_FAILED\"\nmkdir -p \"$SEED_DIR\"\nrm -f \"$MARKER\"\
+        \non_exit() { rc=$?; if [ $rc -ne 0 ]; then touch \"$MARKER\"; fi; }\ntrap\
+        \ on_exit EXIT\nSRC=$(readlink -f \"${backend.aux.parent_ckpts}/${backend.aux.fork_iter_dir}\"\
+        )\nDST=\"${backend.megatron.save}\"\nPART=\"$DST/${backend.aux.fork_iter_dir}.partial\"\
+        \nTRACKER=\"$DST/latest_checkpointed_iteration.txt\"\nif [ -e \"$TRACKER\"\
+        \ ]; then\n  echo \"[seed] $TRACKER exists -- already seeded, skipping\"\n\
+        \  exit 0\nfi\nPARENT_ITER=$(cat \"${backend.aux.parent_ckpts}/latest_checkpointed_iteration.txt\"\
+        )\nif [ \"$PARENT_ITER\" -lt ${backend.aux.fork_iter} ] || [ ! -d \"$SRC\"\
+        \ ] || [ ! -f \"$SRC/.metadata\" ]; then\n  echo \"[seed] FATAL: parent tracker\
+        \ at $PARENT_ITER, or $SRC is no checkpoint (.metadata) -- refusing to seed\"\
+        \n  exit 1\nfi\nmkdir -p \"$PART\"\necho \"[seed] copying $SRC -> $PART\"\n\
+        (cd \"$SRC\" && find . -type f -print0 | xargs -0 -n 16 -P 16 cp --preserve=mode,timestamps\
+        \ --parents -t \"$PART\")\nN_SRC=$(find \"$SRC\" -type f | wc -l)\nN_DST=$(find\
+        \ \"$PART\" -type f | wc -l)\nB_SRC=$(du -sb --apparent-size \"$SRC\" | cut\
+        \ -f1)\nB_DST=$(du -sb --apparent-size \"$PART\" | cut -f1)\nif [ \"$N_SRC\"\
+        \ -eq 0 ] || [ \"$N_SRC\" -ne \"$N_DST\" ] || [ \"$B_SRC\" -ne \"$B_DST\"\
+        \ ]; then\n  echo \"[seed] FATAL: $SRC has $N_SRC files / $B_SRC bytes, the\
+        \ copy $N_DST / $B_DST\"\n  exit 1\nfi\nmv \"$PART\" \"$DST/${backend.aux.fork_iter_dir}\"\
+        \necho \"${backend.aux.fork_iter}\" > \"$TRACKER\"\necho \"[seed] copied and\
+        \ verified $N_DST files / $B_DST bytes of $SRC into $DST/${backend.aux.fork_iter_dir}\"\
+        \necho \"[seed] wrote $TRACKER = ${backend.aux.fork_iter}\"\n"
+    - stage: run
+      job.name: oellm_32b_dense_${backend.aux.variant}
+      job.est_steps: ${oc.subi:${backend.aux.run_end_iter},${backend.aux.fork_iter}}
+      backend.megatron.exit_interval: ${backend.aux.run_end_iter}
+      job.start_condition:
+        class_name: FileExistsCondition
+        path: ${backend.megatron.save}/latest_checkpointed_iteration.txt
+      job.cancel_condition:
+        class_name: FileExistsCondition
+        path: ${aux.b1_root}/oellm_32b_dense_seed_${backend.aux.variant}/SEED_FAILED
