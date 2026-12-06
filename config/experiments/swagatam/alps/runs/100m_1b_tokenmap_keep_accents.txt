@@ -1,0 +1,28 @@
+# Run from oellm-autoexp. Reuses 100m_1b_tokenmap (two Engram layers, same table
+# sizes and 2,526,543,872-token budget). The map is the keep-accents file:
+# NFKC and lowercase, accents kept. Rho 100 is omitted.
+
+export PROJECT_DIR=$PWD
+
+CFG=experiments/swagatam/alps/engram_scaling/100m_1b_tokenmap
+PATTERN='LENLELE*ELELELE*ENLELELE*ELELELE*E'
+MAP=/capstor/scratch/cscs/$USER/engram_token_map_256k_keep_accents.npy
+
+for spec in \
+  "rho90 88 38328" \
+  "rho80 76 95988" \
+  "rho70 68 134402" \
+  "rho55 56 192104" \
+  "rho40 40 268994"
+do
+  set -- $spec
+  stage=$1 experts=$2 table=$3
+  uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+    stage=$stage \
+    backend.megatron.num_experts=$experts \
+    backend.megatron.engram_table_size=$table \
+    "backend.megatron.hybrid_layer_pattern=${PATTERN}" \
+    backend.megatron.engram_token_map=$MAP \
+    'job.name=engram_100m_1b_tok_acc_E${backend.megatron.num_experts}_${stage}_N${slurm.sbatch.nodes}_clariden' \
+    "backend.env.WANDB_TAGS='clariden,engram,100M,1B,hybrid,GDN,muown,tokenmap,keep_accents'"
+done

@@ -1,0 +1,22 @@
+# Run from oellm-autoexp. One leading Engram layer, keep-accents token map,
+# same enlarged table sizes and 5,684,330,496-token budget as 230m_2b3_consolidated.
+# Rho 100 is omitted.
+
+export PROJECT_DIR=$PWD
+
+CFG=experiments/swagatam/alps/engram_scaling/230m_2b3_consolidated_keep_accents
+PATTERN='LENLELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*E'
+
+for spec in \
+  "rho90 88 172860" \
+  "rho80 76 432374" \
+  "rho70 68 605310"
+do
+  set -- $spec
+  stage=$1 experts=$2 table=$3
+  uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+    stage=$stage \
+    backend.megatron.num_experts=$experts \
+    backend.megatron.engram_table_size=$table \
+    "backend.megatron.hybrid_layer_pattern=${PATTERN}"
+done

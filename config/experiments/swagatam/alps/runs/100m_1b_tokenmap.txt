@@ -1,0 +1,23 @@
+# Run from oellm-autoexp. Two Engram layers, compressed token map, same table
+# sizes and 2,526,543,872-token budget as 100m_1b. Rho 100 is omitted.
+
+export PROJECT_DIR=$PWD
+
+CFG=experiments/swagatam/alps/engram_scaling/100m_1b_tokenmap
+PATTERN='LENLELE*ELELELE*ENLELELE*ELELELE*E'
+
+for spec in \
+  "rho90 88 38328" \
+  "rho80 76 95988" \
+  "rho70 68 134402" \
+  "rho55 56 192104" \
+  "rho40 40 268994"
+do
+  set -- $spec
+  stage=$1 experts=$2 table=$3
+  uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+    stage=$stage \
+    backend.megatron.num_experts=$experts \
+    backend.megatron.engram_table_size=$table \
+    "backend.megatron.hybrid_layer_pattern=${PATTERN}"
+done

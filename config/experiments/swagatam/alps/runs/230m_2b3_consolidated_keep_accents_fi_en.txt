@@ -1,0 +1,27 @@
+# Run from oellm-autoexp. Keep-accents consolidated model on the Finnish-dominant
+# mix (datamix4-fi-en-swap-per-split.json). Rho 70, 80, and 90 use one leading N
+# and the consolidated table sizes. Rho 100 is the pure MoE in the config file:
+# no N in the pattern, 96 experts, no table-size override.
+
+export PROJECT_DIR=$PWD
+
+CFG=experiments/swagatam/alps/engram_scaling/230m_2b3_consolidated_keep_accents_fi_en
+PATTERN='LENLELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*E'
+
+uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+  stage=rho100 \
+  backend.megatron.num_experts=96
+
+for spec in \
+  "rho90 88 172860" \
+  "rho80 76 432374" \
+  "rho70 68 605310"
+do
+  set -- $spec
+  stage=$1 experts=$2 table=$3
+  uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+    stage=$stage \
+    backend.megatron.num_experts=$experts \
+    backend.megatron.engram_table_size=$table \
+    "backend.megatron.hybrid_layer_pattern=${PATTERN}"
+done
