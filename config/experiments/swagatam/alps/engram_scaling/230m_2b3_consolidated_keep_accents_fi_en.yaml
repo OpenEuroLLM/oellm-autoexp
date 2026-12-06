@@ -1,0 +1,27 @@
+# @package _global_
+#
+# 230m_2b3_consolidated_keep_accents on the Finnish-dominant training mix.
+# Same model: one leading N, keep-accents token map, enlarged consolidated table
+# sizes. The file itself is still the pure MoE (no N, 96 experts). The run file
+# turns on the N layer for rho 70, 80, and 90.
+#
+# Training data is datamix4-fi-en-swap-per-split.json: Finnish is 72.8% and
+# English is 0.354%, and every other weight matches datamix4. Validation is the
+# original datamix4 validation string.
+#
+#   uv run python scripts/run_autoexp.py \
+#     --config-name experiments/swagatam/alps/engram_scaling/230m_2b3_consolidated_keep_accents_fi_en \
+#     --dry-run
+
+defaults:
+  - 230m_2b3_consolidated_keep_accents
+  - _self_
+
+job:
+  name: "engram_230m_2b3_cons_acc_fien_E${backend.megatron.num_experts}_${stage}_N${slurm.sbatch.nodes}_clariden"
+
+backend:
+  megatron:
+    per_split_data_args_path: /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/config/experiments/swagatam/alps/engram_scaling/data/datamix4-fi-en-swap-per-split.json
+  env:
+    WANDB_TAGS: "clariden,engram,230M,2.3B,hybrid,GDN,muown,consolidated,tokenmap,keep_accents,fi_en_swap"
