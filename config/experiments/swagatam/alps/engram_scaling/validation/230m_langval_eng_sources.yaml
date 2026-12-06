@@ -1,0 +1,23 @@
+# @package _global_
+#
+# Same 230m language-eval job as 230m_langval, on two separate English sources.
+# arXiv is a fixed-seed (1234) sample of 8,128 documents, 50,004,578 tokens
+# (12,208 packed sequences). Wiki is the entire validation set: 61,707 documents,
+# 38,866,525 tokens (9,488 packed sequences). There is no 50M Wikipedia slice.
+#
+# Job names end in _langval_engsrc_s<step>.
+
+defaults:
+  - 230m_langval
+  - _self_
+
+job:
+  name: ${aux.train_job}_langval_engsrc_s${aux.ckpt_step}
+
+backend:
+  megatron:
+    fixed_valid_data_path:
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/eng_50m/arxiv
+      - /capstor/store/cscs/swissai/a0248/datasets/multilingual_oellm/val/Wiki
+    validation_set_names: [eng_arxiv, eng_wiki]
+    fixed_valid_seq_lengths: [4096, 4096]

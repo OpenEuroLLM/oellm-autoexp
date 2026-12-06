@@ -1,0 +1,24 @@
+# @package _global_
+#
+# Same 230m language-eval job as 230m_langval, on two separate Finnish sources
+# instead of FinePDFs-edu. Each prefix is a fixed-seed (1234) document sample of
+# just over 50,000,000 tokens: 75,059 MultiSynth documents and 65,060 Nemotron
+# documents, 12,207 packed sequences of 4096 each.
+#
+# Job names end in _langval_fin50m_s<step> so these logs stay separate from the
+# FinePDFs-edu evals of the same checkpoints.
+
+defaults:
+  - 230m_langval
+  - _self_
+
+job:
+  name: ${aux.train_job}_langval_fin50m_s${aux.ckpt_step}
+
+backend:
+  megatron:
+    fixed_valid_data_path:
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/fin_50m/multisynth_tower72b
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/fin_50m/nemotron_cc_opus
+    validation_set_names: [fin_multisynth, fin_nemotron]
+    fixed_valid_seq_lengths: [4096, 4096]

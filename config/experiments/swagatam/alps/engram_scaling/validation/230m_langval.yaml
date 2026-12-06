@@ -1,0 +1,63 @@
+# @package _global_
+#
+# Language loss for one 230m/2.3B checkpoint. Same three FinePDFs-edu prefixes as the
+# 100m evals (English, Finnish, French). Defaults are the consolidated rho40 arm:
+# one Engram layer, compressed token map, table size 1210794. validation/run_230m.sh
+# overrides the arm, rho, and checkpoint. Logs and WandB files go under
+# output/validation/, not next to the training run.
+#
+# train_iters is 1 on purpose. Skip-train still builds a train index of
+# train_iters x global batch samples and never reads it; the two-table yaml's
+# 21685-step budget was a multi-hour build. The three language prefixes are unchanged.
+#
+#   uv run python scripts/run_autoexp.py \
+#     --config-name experiments/swagatam/alps/engram_scaling/validation/230m_langval \
+#     --dry-run
+
+defaults:
+  - /experiments/swagatam/alps/engram_scaling/230m_2b3_consolidated
+  - _self_
+
+stage: rho40
+
+aux:
+  experts: 40
+  table: 1210794
+  ckpt_step: 10842
+  train_iters: 1
+  train_job: engram_230m_2b3_cons_E${aux.experts}_${stage}_N1_clariden
+
+job:
+  name: ${aux.train_job}_langval_s${aux.ckpt_step}
+  base_output_dir: ${oc.concat:${oc.env:OUTPUT_DIR,"./output"}/validation/,${job.name}}
+
+backend:
+  env:
+    WANDB_MODE: offline
+  megatron:
+    num_experts: ${aux.experts}
+    engram_table_size: ${aux.table}
+    hybrid_layer_pattern: "LENLELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*E"
+
+    # The training blend's cache stays with the training job. Only the fixed sets are scored.
+    data_cache_path: /capstor/scratch/cscs/swagatam/cache/MEGATRON_262k/${aux.train_job}
+    load: /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/${aux.train_job}/ckpt
+    save: null
+    ckpt_step: ${aux.ckpt_step}
+    skip_train: true
+    no_load_optim: true
+    no_load_rng: true
+
+    fixed_valid_data_path:
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/finepdfs_edu_4096/eng
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/finepdfs_edu_4096/fin
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/finepdfs_edu_4096/fra
+    validation_set_names: [eng, fin, fra]
+    fixed_valid_seq_lengths: [4096, 4096, 4096]
+
+    moe_masked_layer_validation: false
+    wandb_exp_name: ${job.name}
+
+slurm:
+  sbatch:
+    time: "02:00:00"

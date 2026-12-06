@@ -1,0 +1,71 @@
+# @package _global_
+#
+# Language loss for one 100m checkpoint. Skips training and scores the same three
+# FinePDFs-edu sets (English, Finnish, French) for every arm and every checkpoint,
+# so the losses are comparable across variants, rhos, and steps.
+#
+# Defaults are consolidated rho40, no token map, one Engram layer. validation/run_all.sh
+# overrides stage, aux.experts, aux.table, aux.ckpt_step, aux.train_job, the layer
+# pattern, and the token map for the other arms. The job name is the training directory
+# plus _langval_s<step>, so five checkpoints of one rho do not share an output directory.
+#
+# The prefixes are a fixed-seed (1234) document sample of finepdfs-edu/{eng,fin,fra}_Latn,
+# each just over 4096 x 4096 tokens. Full validation reads the whole prefix. Packed
+# sequence counts are 4102, 4101, and 4099 because the last document is kept whole.
+#
+#   uv run python scripts/run_autoexp.py \
+#     --config-name experiments/swagatam/alps/engram_scaling/validation/rho40_langval \
+#     --dry-run
+#
+# One other point: aux.ckpt_step=1000 and aux.train_job=<training directory>
+
+defaults:
+  - /experiments/swagatam/alps/engram_scaling/100m_1b_consolidated
+  - _self_
+
+stage: rho40
+
+aux:
+  experts: 40
+  table: 538074
+  ckpt_step: 4819
+  train_job: engram_100m_1b_cons_E${aux.experts}_${stage}_N1_clariden
+
+job:
+  name: ${aux.train_job}_langval_s${aux.ckpt_step}
+  base_output_dir: ${oc.concat:${oc.env:OUTPUT_DIR,"./output"}/validation/,${job.name}}
+
+backend:
+  env:
+    WANDB_MODE: offline
+  megatron:
+    # The parent file is the 96-expert rho100 model. These match the training launch.
+    num_experts: ${aux.experts}
+    engram_table_size: ${aux.table}
+    hybrid_layer_pattern: "LENLELE*ELELELE*ELELELE*ELELELE*E"
+
+    # Training blend stays, so the dataset cache key matches the training run.
+    # Only the fixed sets below are evaluated.
+    data_cache_path: /capstor/scratch/cscs/swagatam/cache/MEGATRON_262k/${aux.train_job}
+    load: /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/${aux.train_job}/ckpt
+    save: null
+    ckpt_step: ${aux.ckpt_step}
+    skip_train: true
+    no_load_optim: true
+    no_load_rng: true
+
+    fixed_valid_data_path:
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/finepdfs_edu_4096/eng
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/finepdfs_edu_4096/fin
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/finepdfs_edu_4096/fra
+    validation_set_names: [eng, fin, fra]
+    fixed_valid_seq_lengths: [4096, 4096, 4096]
+
+    # The training config would run masked-layer probes on these sets after the loss.
+    moe_masked_layer_validation: false
+
+    wandb_exp_name: ${job.name}
+
+slurm:
+  sbatch:
+    time: "02:00:00"

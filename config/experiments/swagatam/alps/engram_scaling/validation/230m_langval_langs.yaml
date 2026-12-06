@@ -1,0 +1,129 @@
+# @package _global_
+#
+# One 230m checkpoint, scored on every extra language set. Each set except
+# Norwegian Nynorsk is three sources of about 50M tokens (HPLT, FinePDFs, and
+# MultiSynth; Greek and Hungarian use Nemotron where MultiSynth is not the
+# large source). Nynorsk is MultiSynth only. The finished FinePDFs-edu runs
+# scored about 50M tokens in 15 minutes, so 34 sets is on the order of 9 hours.
+# The wall is 12 hours, the maximum on the normal partition.
+#
+# Job names end in _langval_langs_s<step>.
+
+defaults:
+  - 230m_langval
+  - _self_
+
+job:
+  name: ${aux.train_job}_langval_langs_s${aux.ckpt_step}
+
+backend:
+  megatron:
+    fixed_valid_data_path:
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/spa_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/spa_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/spa_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/por_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/por_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/por_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/deu_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/deu_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/deu_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/ita_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/ita_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/ita_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/pol_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/pol_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/pol_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/ell_nemotron
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/ell_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/ell_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/nld_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/nld_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/nld_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/dan_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/dan_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/dan_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/hun_nemotron
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/hun_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/hun_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/ron_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/ron_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/ron_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/nob_hplt
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/nob_finepdfs
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/nob_multisynth
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/lang50m/nno_multisynth
+    validation_set_names:
+      - spa_hplt
+      - spa_finepdfs
+      - spa_multisynth
+      - por_hplt
+      - por_finepdfs
+      - por_multisynth
+      - deu_hplt
+      - deu_finepdfs
+      - deu_multisynth
+      - ita_hplt
+      - ita_finepdfs
+      - ita_multisynth
+      - pol_hplt
+      - pol_finepdfs
+      - pol_multisynth
+      - ell_nemotron
+      - ell_hplt
+      - ell_finepdfs
+      - nld_hplt
+      - nld_finepdfs
+      - nld_multisynth
+      - dan_hplt
+      - dan_finepdfs
+      - dan_multisynth
+      - hun_nemotron
+      - hun_hplt
+      - hun_multisynth
+      - ron_hplt
+      - ron_finepdfs
+      - ron_multisynth
+      - nob_hplt
+      - nob_finepdfs
+      - nob_multisynth
+      - nno_multisynth
+    fixed_valid_seq_lengths:
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+      - 4096
+
+slurm:
+  sbatch:
+    time: "12:00:00"
