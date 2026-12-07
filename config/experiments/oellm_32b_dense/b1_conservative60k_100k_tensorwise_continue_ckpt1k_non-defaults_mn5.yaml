@@ -38,7 +38,7 @@ defaults:
   - /sweep: none
   - /backend/megatron: base
   - /backend/megatron/oellm_32b_dense/models: qwen3_dense_32b
-  - /backend/megatron/oellm_32b_dense/data: oellm_256k_15TT_jupiter_train   # MN5: data_args_path / tokenizer overridden below
+  - /backend/megatron/oellm_32b_dense/data: oellm_256k_datamix_mn5_multilingual4_dominant0_train   # MN5: data_args_path / tokenizer overridden below
   - /backend/megatron/oellm_32b_dense/schedule: prod_15TT
   - _self_
 
@@ -63,11 +63,11 @@ job:
     min_tokens_per_gpu_s: 0
 backend:
   aux:
-    active_nodes: 512
+    active_nodes: 8 # 512
     spare_nodes: 0
-    variant: b1_conservative60k_100k_tensorwise
+    variant: multilingual4_dominant0_mn5
     lr_tag: '3e-4'
-    warmup_steps: 10000
+    warmup_steps: 150 # 10000
     # MN5: was the JUPITER fscratch tree. Only the seed stage reads it, and it exits 0 once
     # the copied tree's tracker exists (step 1 above); with no tracker it refuses to seed.
     parent_ckpts: ${aux.run_root}/training_ckpts/checkpoints
@@ -228,9 +228,9 @@ slurm:
   exclude_file: ${aux.exclude_file}
   sbatch:
     nodes: ${oc.addi:${backend.aux.active_nodes},${backend.aux.spare_nodes}}
-    time: '12:00:00'
-    account: cns144      # MN5: was e-ext-2025e02-108 (as the MN5 reference)
-    qos: acc_resa        # MN5: added (MN5 picks the queue by QoS)
+    time: '02:00:00'
+    account: ehpc533      # MN5: was e-ext-2025e02-108 (as the MN5 reference)
+    qos: acc_debug        # MN5: added (MN5 picks the queue by QoS)
     partition: ${oc.env:SLURM_PARTITION,acc}   # MN5: was booster (slurm/base falls back to "default")
     exclude: ${oc.exclude_nodes:${aux.exclude_file}}
     signal: null         # MN5: was B:USR1@240 for the JUPITER relay template; see exit_duration_in_mins
@@ -241,7 +241,7 @@ aux:
   head_lr: 0.0002
   # MN5: was the JUPITER option5_fscratch mix. DOES NOT EXIST YET (header, step 2): Megatron
   # fails on the missing file instead of training on another mix.
-  datamix: ${aux.b1_root}/flagship_datamix_option5_mn5.txt
+  datamix: ${aux.b1_root}/datamix_mn5_multilingual4_dominant0_bsc-edu_30plus_merged.txt
   # MN5: fscratch_cache and campaign (JUPITER paths, read by nothing in this config) dropped
   # MN5: was the JUPITER list. Same variable on purpose: the job group's node_failure_append /
   # node_failure_propagate events read ONLY $JUPITER_EXCLUDE_NODES (default: a /e/project1 path,

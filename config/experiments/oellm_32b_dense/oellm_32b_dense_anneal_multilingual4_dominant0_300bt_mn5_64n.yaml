@@ -1,0 +1,282 @@
+# @package _global_
+#
+# ============================================================================
+# OELLM 32B dense -- 300 BT continual training (anneal data) from the B1 checkpoint, MN5, 64 nodes
+# ============================================================================
+# Standalone: built from b1_conservative60k_100k_tensorwise_continue_ckpt1k_non-defaults_mn5.yaml
+# (not inherited -- every setting that differs from the config groups below is in this file).
+# Lines marked "# ANNEAL:" differ from that file; everything else is copied unchanged.
+#
+# WHAT IT RUNS
+#   * model / step recipe of B1: 64-layer Qwen3-style 32B, TP4 x PP4 with the B1 PP layout,
+#     GBS 4096 x seq 4096 = 16,777,216 tokens/iter, mbs 2, FP8 hybrid tensorwise, z-loss
+#   * data: config group oellm_256k_datamix_mn5_multilingual4_dominant0_train
+#     (config/experiments/alex/datamix_mn5_multilingual4_dominant0_bsc-edu_30plus_merged.txt,
+#     split 99,1,0), read from its FIRST sample (phase_transition_iterations = start_iter)
+#   * iterations continue from the B1 checkpoint: start_iter -> start_iter + 17,882,
+#     checkpoints named iter_<start_iter + n> (300 BT = 300e9 / 16,777,216 = 17,881.4 -> 17,882)
+#   * LR: 150-iteration warmup 0 -> 3e-4 from start_iter, then CONSTANT 3e-4 to the end
+#   * 64 nodes = 256 GPUs -> DP16 -> 128 micro-batches of 2 per step
+#
+# HOW THE CHECKPOINT IS LOADED
+#   * first segment: B1 weights only (fresh Adam state and scheduler -> the warmup), at
+#     B1's iteration; the 2048-GPU checkpoint is resharded to 256 GPUs
+#   * every later segment: a plain resume of this run's own checkpoints (see load below)
+#
+# BEFORE THE FIRST SUBMISSION
+#   1. copy the B1 checkpoint (tracker + its iter_* dir, ~442 GiB) to aux.init_ckpt
+#   2. source use_env.sh (PROJECT_DIR = this checkout: the data group's mix path uses it)
+#   3. export JUPITER_EXCLUDE_NODES=<MN5 exclusion list> (see aux.exclude_file)
+#   4. pass aux.start_iter=$(cat <aux.init_ckpt>/latest_checkpointed_iteration.txt)
+#
+# NOT VERIFIED ON MN5: memory of the 64-layer model on H100-64GB (B1 ran on 96 GB GH200).
+# If it OOMs, in this order (neither changes the math of a step):
+#     backend.megatron.micro_batch_size=1   then   backend.megatron.recompute_granularity=selective
+#
+#   PYTHONPATH=. python scripts/run_autoexp.py \
+#       --config-name experiments/oellm_32b_dense/oellm_32b_dense_anneal_multilingual4_dominant0_300bt_mn5_64n --dry-run
+defaults:
+  - /backend: megatron_torchdist_localaddr  # LOCAL_ADDR is exported by slurm/marenostrum's launcher_cmd too
+  - /container: marenostrum                 # image etc. overridden below
+  - /slurm: marenostrum
+  - /job: auto_restart_ckptreset_faultscan
+  - /sweep: none                            # ANNEAL: no seed stage (the base file's sweep is dropped)
+  - /backend/megatron: base
+  - /backend/megatron/oellm_32b_dense/models: qwen3_dense_32b
+  - /backend/megatron/oellm_32b_dense/data: oellm_256k_datamix_mn5_multilingual4_dominant0_train   # ANNEAL: the anneal data
+  # ANNEAL: /backend/megatron/oellm_32b_dense/schedule: prod_15TT dropped; the schedule is set below
+  - _self_
+
+job:
+  name: oellm_32b_dense_anneal_multilingual4_dominant0_300bt_mn5_64n   # ANNEAL
+  base_output_dir: ${aux.run_root}                                       # ANNEAL
+  log_path: ${.base_output_dir}/logs/slurm-%j.log
+  log_path_current: ${.base_output_dir}/logs/current.log
+  config_path: ${.base_output_dir}/logs/config-%j.yaml
+  config_path_current: ${.base_output_dir}/logs/current.yaml
+  # ANNEAL: was 4.35 (512 JUPITER nodes). The 1-node debug run measured ~337 TFLOP/s/GPU;
+  # at ~200 GFLOP/token for the 64-layer model that is ~1680 tok/s/GPU -> 65,536 / 1680 = 39 s.
+  # Only feeds the plan's estimate: replace with the measured value.
+  est_step_time_s: 39
+  est_steps: ${backend.aux.cont_iters}      # ANNEAL: the steps this run makes, not its end iteration
+  est_startup_min: 15
+  chain_repeat: 1
+  restart_pre_command: ''
+  restart_exclude_file: ${aux.exclude_file}
+  checkpoint_hook_every: 2000
+  checkpoint_hook_command: ''
+  metadata:
+    # throughput floor off until the MN5 rate is measured (then ~80% of it)
+    min_tokens_per_gpu_s: 0
+
+backend:
+  aux:
+    active_nodes: 64                        # ANNEAL: was 512
+    spare_nodes: 0
+    # ANNEAL: base's lr_tag / warmup_steps / parent_ckpts / fork_iter* / run_end_iter dropped
+    # (seed stage and the B1 schedule are not used)
+    # ANNEAL: 300 BT = 300e9 / 16,777,216 tokens/iter = 17,881.4 -> 17,882 iterations
+    cont_iters: 17882
+    warmup_iters: 150
+  torchrun_args:
+    nnodes: ${backend.aux.active_nodes}:${oc.addi:${backend.aux.active_nodes},${backend.aux.spare_nodes}}
+    max_restarts: '0'
+    numa_binding: node
+  megatron:
+    # --- schedule ------------------------------------------------------------------------
+    # ANNEAL: iterations CONTINUE from the B1 checkpoint: it runs from start_iter to
+    # start_iter + 17,882 and checkpoints are named iter_<start_iter + n>.
+    # Sample-based because phase_transition_iterations (below) reads train_samples.
+    global_batch_size: 4096
+    train_samples: ${oc.muli:${oc.addi:${aux.start_iter},${backend.aux.cont_iters}},${backend.megatron.global_batch_size}}
+    train_iters: null
+    lr: 0.0003
+    lr_warmup_init: 0.0
+    # The scheduler is NOT loaded on the first segment (--no-load-optim, see load below), so
+    # it counts from 0 at start_iter: 150 iterations of warmup 0 -> 3e-4, then constant.
+    lr_warmup_samples: ${oc.muli:${backend.aux.warmup_iters},${backend.megatron.global_batch_size}}
+    lr_warmup_iters: 0
+    lr_decay_style: constant
+    lr_decay_iters: null
+    lr_decay_samples: null
+    lr_wsd_decay_iters: null
+    lr_wsd_decay_samples: null
+    exit_interval: null
+    override_opt_param_scheduler: true
+    # ANNEAL: start_iter is a phase transition: the anneal data is read from its FIRST sample
+    # (dataloader position = (iteration - start_iter) x GBS) and its index is built for this
+    # phase only ((train_samples - start_iter x GBS) samples), while the iteration counter,
+    # consumed_train_samples and checkpoint names keep counting from B1.
+    phase_transition_iterations: ${aux.start_iter}
+    # --- checkpoints -----------------------------------------------------------------------
+    # ANNEAL: decided at launch by the job's shell, on every node. "This run's checkpoint" =
+    # a tracker in the persistent save dir OR in the rolling dir (Megatron resumes from the
+    # newer of the two; checking only one would reload a rolling save without its optimizer):
+    #   none yet -> --load <B1> --no-load-optim --no-load-rng: B1 weights at iteration start_iter,
+    #       fresh Adam state and scheduler (-> the warmup); RNG skipped because DP16 != the
+    #       DP128 that wrote it; Megatron skips the rerun state on a sharding change
+    #   otherwise -> --load <own save dir> with optimizer, scheduler and RNG: a plain resume
+    # The value is word-split by that shell; the later --load wins in argparse.
+    save: ${aux.run_root}/checkpoints
+    load: ${backend.megatron.save} $(test -f ${backend.megatron.save}/latest_checkpointed_iteration.txt || test -f ${backend.megatron.non_persistent_global_ckpt_dir}/latest_checkpointed_iteration.txt || echo --no-load-optim --no-load-rng --load ${aux.init_ckpt})
+    non_persistent_global_ckpt_dir: ${aux.run_root}/checkpoints_rolling
+    exit_on_missing_checkpoint: true
+    no_load_optim: false
+    no_load_rng: false
+    allow_new_param_groups_on_load: true
+    save_interval: 1000
+    # keeps every 1k save: ~18 x 442 GiB (~8 TB) over the run; scratch had ~11 TB headroom
+    save_retain_interval: 1000
+    non_persistent_save_interval: 125
+    async_save: true
+    use_persistent_ckpt_worker: true
+    ckpt_assume_constant_structure: true
+    # 24 h segments: Megatron saves and exits 30 min before the walltime; the job's
+    # exit_duration_rollover event resubmits
+    exit_duration_in_mins: 1410             # ANNEAL: was 690 (12 h segments)
+    exit_signal_handler: true
+    # --- data ------------------------------------------------------------------------------
+    # ANNEAL: data_args_path and split come from the data group; base's aux.datamix dropped
+    data_cache_path: ${aux.run_root}/data_cache   # ANNEAL: own index cache
+    # same tokenizer.model / tokenizer_config.json as the data group's oellm-262k
+    tokenizer_model: /gpfs/projects/ehpc533/tokenizers/tokenizer-256k
+    padded_vocab_size: 262144
+    dataloader_type: single
+    dataloader_inter_document_masking: true
+    num_workers: 16
+    dataloader_prefetch_factor: 8
+    # --- model / parallelism (B1) ----------------------------------------------------------
+    micro_batch_size: 2
+    pipeline_model_parallel_size: 4
+    pipeline_model_parallel_layout: Et\*5\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*4\|t\*3L
+    tensor_model_parallel_size: 4
+    sequence_parallel: true
+    use_distributed_optimizer: true
+    num_distributed_optimizer_instances: 1
+    overlap_grad_reduce: true
+    overlap_param_gather: true
+    tp_comm_overlap: true
+    defer_embedding_wgrad_compute: true
+    cuda_graph_impl: none
+    attention_backend: flash
+    cross_entropy_loss_fusion: true
+    cross_entropy_fusion_impl: native
+    grad_reduce_in_bf16: false
+    ddp_reduce_scatter_with_fp32_accumulation: false
+    output_z_loss_coeff: 1.0e-05
+    fp8: hybrid
+    fp8_recipe: tensorwise
+    fp8_param_gather: false
+    first_last_layers_bf16: true
+    num_layers_at_start_in_bf16: 1
+    num_layers_at_end_in_bf16: 1
+    fp8_amax_history_len: 1024
+    fp8_amax_compute_algo: max
+    stream_ckpt_dequant: false
+    layernorm_zero_centered_gamma: false
+    # --- optimizer (B1) --------------------------------------------------------------------
+    weight_decay: 0.1
+    adam_beta1: 0.9
+    adam_beta2: 0.95
+    clip_grad: 1.0
+    decoupled_lr: null
+    decoupled_min_lr: null
+    embedding_wd_mult: 0.0
+    residual_norm_wd_mult: 0.0
+    qk_layernorm_wd_mult: 1.0
+    final_norm_wd_mult: 1.0
+    apply_wd_to_qk_layernorm: false
+    no_weight_decay_cond_type: null
+    # --- runtime / logging (B1) ------------------------------------------------------------
+    enable_ft_package: false
+    calc_ft_timeouts: false
+    inprocess_restart: false
+    rerun_mode: disabled
+    manual_gc: true
+    manual_gc_interval: 137
+    log_interval: 5
+    timing_log_level: 0
+    log_params_norm: true
+    log_num_zeros_in_grad: true
+    log_memory_to_tensorboard: true
+    log_params_norm_and_zeros_interval: 100
+    diagnostics_interval: 100
+    diag_norm_gains: true
+    diag_layer_grad_norms: true
+    diag_activations: true
+    diag_clip_events: true
+    diag_nonfinite: true
+    diag_weight_stats: true
+    diag_fp8_meta: true
+    diag_logit_stats: true
+    wandb_project: oellm_32b_dense
+    wandb_exp_name: ${job.name}_$SLURM_JOB_ID
+  env:
+    NVTE_ALLOW_UNSAFE_PICKLE_EXTRA_STATE: '1'
+    TORCH_NCCL_ASYNC_ERROR_HANDLING: '1'
+    TORCH_CPP_LOG_LEVEL: error
+    # NeMo 26.08.01 environment (TE 2.18)
+    PATH: /opt/venv/bin:/usr/local/bin:/usr/bin:/bin
+    PYTHONPATH: .:submodules/Megatron-LM:/opt/
+    HF_HUB_OFFLINE: '1'
+    PYTHONUNBUFFERED: '1'
+    OMP_NUM_THREADS: '1'
+
+# NeMo 26.08.01: TE 2.18, FlashAttention 2.7.4 (no FA3)
+container:
+  image: ${oc.env:CONTAINER_CACHE_DIR,/gpfs/projects/ehpc533/singularity_images}/nemo_26.08.01.sif
+  bind:
+  - /gpfs
+  - /dev/shm:$TMPDIR
+  - /apps
+  - /usr/lib64/libcuda.so.1:/opt/nvidia/lib/libcuda.so.1:ro
+  - /usr/lib64/libcuda.so:/opt/nvidia/lib/libcuda.so:ro
+  python: /opt/venv/bin/python
+
+slurm:
+  env:
+    HF_HOME: ${aux.run_root}/hf_cache
+    NCCL_NVLS_ENABLE: '0'
+    TORCH_AVOID_RECORD_STREAMS: '1'
+    TORCH_NCCL_SHOW_EAGER_INIT_P2P_SERIALIZATION_WARNING: 'FALSE'
+    TRITON_LIBCUDA_PATH: /opt/nvidia/lib
+    TOKENIZERS_PARALLELISM: 'false'
+    TQDM_DISABLE: '1'
+    PYTHONWARNINGS: ignore::UserWarning
+    NCCL_DEBUG: WARN
+    NCCL_DEBUG_SUBSYS: ALL
+    NCCL_DEBUG_FILE: ${job.base_output_dir}/nccl-%h.log
+    CUDA_DEVICE_MAX_CONNECTIONS: '1'
+    UB_SKIPMC: '1'
+    TRITON_CACHE_DIR: /dev/shm/${oc.env:USER}/triton_cache
+    TORCHINDUCTOR_CACHE_DIR: /dev/shm/${oc.env:USER}/inductor_cache
+    TORCH_EXTENSIONS_DIR: /dev/shm/${oc.env:USER}/torch_extensions
+    CUDA_CACHE_PATH: /dev/shm/${oc.env:USER}/nv_compute_cache
+    PYTHONDONTWRITEBYTECODE: '1'
+    PYTORCH_CUDA_ALLOC_CONF: garbage_collection_threshold:0.8
+    PYTORCH_ALLOC_CONF: garbage_collection_threshold:0.8
+    SLURM_MPI_TYPE: none
+  srun_opts: --kill-on-bad-exit=1 --mpi=none --cpus-per-task=160
+  exclude_file: ${aux.exclude_file}
+  sbatch:
+    nodes: ${oc.addi:${backend.aux.active_nodes},${backend.aux.spare_nodes}}
+    time: '24:00:00'                        # ANNEAL: was 02:00:00 (acc_debug)
+    account: ehpc533
+    qos: acc_ehpc                           # ANNEAL: was acc_debug; acc_ehpc: <= 100 nodes, <= 3 days
+    partition: ${oc.env:SLURM_PARTITION,acc}
+    exclude: ${oc.exclude_nodes:${aux.exclude_file}}
+    signal: null                            # Megatron stops itself (exit_duration_in_mins)
+    comment: null
+  name: job_${oc.timestring:}
+
+aux:
+  b1_root: /gpfs/scratch/ehpc533/users/alekshve/oellm_output/oellm_32b_dense_b1
+  run_root: ${aux.b1_root}/${job.name}      # ANNEAL
+  # ANNEAL: the B1 checkpoint tree copied from JUPITER (tracker + iter_* dir); Megatron
+  # loads the iteration its latest_checkpointed_iteration.txt names
+  init_ckpt: ${aux.b1_root}/b1_conservative60k_100k_tensorwise/training_ckpts/checkpoints
+  # ANNEAL: REQUIRED, the iteration in ${aux.init_ckpt}/latest_checkpointed_iteration.txt;
+  # pass it on the command line:  aux.start_iter=$(cat <init_ckpt>/latest_checkpointed_iteration.txt)
+  start_iter: ???
+  # the job group's node_failure_* events read only $JUPITER_EXCLUDE_NODES: export it on MN5
+  exclude_file: ${oc.env:JUPITER_EXCLUDE_NODES,${aux.b1_root}/mn5_exclude_nodes.txt}

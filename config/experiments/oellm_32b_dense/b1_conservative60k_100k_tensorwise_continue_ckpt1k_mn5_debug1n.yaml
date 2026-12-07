@@ -1,0 +1,70 @@
+# @package _global_
+#
+# ============================================================================
+# 1-node acc_debug SMOKE TEST of b1_conservative60k_100k_tensorwise_continue_ckpt1k_non-defaults_mn5
+# ============================================================================
+# Tests the MN5 stack (container, sbatch, launcher, torchrun, data loading, FP8 + TP
+# overlap, checkpoint save) on 4 GPUs. It is NOT the 32B run:
+#   * the 32B model needs ~16 B/param for weights + fp32 grads + Adam states = ~0.5 TB,
+#     a node has 4 x 64 GB -> the model is cut to 4 layers (same width, vocab, FP8 recipe)
+#   * PP4 -> PP1 (one node = 4 GPUs = TP4 only), so the 64-layer PP layout is dropped
+#   * no checkpoint load: the B1 checkpoint is 64 layers at 2048 GPUs
+#   * fresh tiny schedule (100 iters at GBS 16), no seed stage (sweep cleared)
+#   * acc_debug: max 2 h wall, max 8 nodes, 1 job per user
+#
+#   PYTHONPATH=. python scripts/run_autoexp.py \
+#       --config-name experiments/oellm_32b_dense/b1_conservative60k_100k_tensorwise_continue_ckpt1k_mn5_debug1n --dry-run
+defaults:
+  - b1_conservative60k_100k_tensorwise_continue_ckpt1k_non-defaults_mn5
+  - _self_
+
+job:
+  name: oellm_32b_dense_mn5_debug1n
+  est_step_time_s: 5
+
+backend:
+  aux:
+    active_nodes: 1
+    spare_nodes: 0
+    warmup_steps: 10                    # lr_warmup_samples = 10 x GBS
+  megatron:
+    # --- model / parallelism that fit one node ---
+    num_layers: 4                       # was 64
+    pipeline_model_parallel_size: 1     # was 4
+    pipeline_model_parallel_layout: null
+    tensor_model_parallel_size: 4
+    # PP-only optimisation: ModelParallelConfig raises "Cannot defer embedding wgrad compute
+    # when pipeline model parallel is not used" at PP1 (job 49712654)
+    defer_embedding_wgrad_compute: false
+    # --- tiny fresh schedule ---
+    global_batch_size: 16               # mbs 2 x DP 1 x 8 accumulation steps
+    train_samples: 1600                 # 100 iterations
+    lr_wsd_decay_samples: 320           # last 20 iterations
+    exit_interval: null
+    exit_duration_in_mins: 100          # 2 h acc_debug limit minus startup/save margin
+    # --- no resume, own checkpoints ---
+    load: null
+    exit_on_missing_checkpoint: false
+    save: ${aux.run_root}/checkpoints
+    non_persistent_global_ckpt_dir: ${aux.run_root}/checkpoints_rolling
+    save_interval: 50
+    save_retain_interval: null
+    non_persistent_save_interval: 25
+    # --- data: an existing MN5 mix and its own index cache ---
+    data_cache_path: ${aux.run_root}/data_cache
+
+slurm:
+  sbatch:
+    time: '02:00:00'
+    account: ehpc533
+    qos: acc_debug
+
+aux:
+  run_root: ${aux.b1_root}/${job.name}
+  datamix: /gpfs/projects/ehpc533/users/alekshve/oellm-autoexp-oellm_32b_dense/config/experiments/alex/datamix_mn5_multilingual4_dominant0_bsc-edu_30plus_merged.txt
+
+# no seed stage: nothing to copy, the run starts immediately
+sweep:
+  type: list
+  groups: []
+  store_sweep_json: false
