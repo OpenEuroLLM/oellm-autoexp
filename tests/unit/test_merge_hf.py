@@ -142,3 +142,192 @@ def test_leftover_partial_is_redone(tmp_path, monkeypatch):
     monkeypatch.setattr("sys.argv", ["merge_hf.py", "--root", str(tmp_path), "--out", "m", *names])
     merge_hf.main()
     assert not (tmp_path / "m" / "junk").exists() and (tmp_path / "m" / ".convert_done").exists()
+
+
+# ---- the oellm_ambitious export's tensor kinds: big bf16 tables, fp32 parameters, integer buffers,
+# FP8 expert stacks (E4M3 bytes as U8 + fp32 1 x 128 tile scales)
+
+
+def _fp8_tiles(w):
+    """Reference: oellm_autoexp/hf_export/export_ambitious.py fp8_tiles (scale = amax / 448 per 1 x 128 tile)."""
+    xb = w.float().reshape(-1, 128)
+    amax = xb.abs().amax(dim=1, keepdim=True)
+    scale = torch.where(amax > 0, amax / 448.0, torch.ones_like(amax))
+    q = (xb / scale).clamp_(-448.0, 448.0).to(torch.float8_e4m3fn).view(torch.uint8)
+    return q.view(w.shape), scale.view(*w.shape[:-1], w.shape[-1] // 128)
+
+
+def _fp8_dequant(q, s):
+    """Reference: modeling_oellm_ambitious _expert (Megatron's dequantize_unpack): bf16(e4m3 * scale)."""
+    x = q.view(torch.float8_e4m3fn).float()
+    return (x.view(*x.shape[:-1], -1, 128) * s[..., None]).view(x.shape).to(torch.bfloat16)
+
+
+def _amb_export(root, name, seed, token_map=None):
+    g = torch.Generator().manual_seed(seed)
+    d = root / name
+    d.mkdir()
+    q, s = _fp8_tiles((0.02 * torch.randn(3, 4, 256, generator=g)).bfloat16())
+    q[0, 0, :128] = 0  # an all-zero tile: scale 1
+    s[0, 0, 0] = 1.0
+    st.save_file(
+        {
+            # a bf16 "Engram table" far larger than the (patched) chunk, not a multiple of it
+            "model.layers.2.mixer.table": torch.randn(250, 64, generator=g).bfloat16(),
+            "model.layers.2.mixer.token_map": token_map
+            if token_map is not None
+            else torch.arange(97) * 3,
+            "model.layers.2.mixer.sign_table": torch.ones(8, 4),
+        },
+        str(d / "model-00001-of-00002.safetensors"),
+    )
+    st.save_file(
+        {
+            "model.layers.0.mhc.phi": torch.randn(33, 7, generator=g)
+            * 1e-3,  # fp32, below bf16 precision
+            "model.layers.4.mixer.e_score_correction_bias": torch.randn(3, generator=g),
+            # the scale tensor first in the file: the pair is merged at whichever half comes first
+            "model.layers.4.mixer.down_proj_scale": s.contiguous(),
+            "model.layers.4.mixer.down_proj": q.contiguous(),
+        },
+        str(d / "model-00002-of-00002.safetensors"),
+    )
+    (d / "config.json").write_text(json.dumps({"seed": seed}))
+    (d / ".downstream_ready").write_text("")
+    return d
+
+
+def _load(d):
+    return {k: v for f in sorted(d.glob("*.safetensors")) for k, v in st.load_file(str(f)).items()}
+
+
+def _run(tmp_path, monkeypatch, names, weights="linear", out="m"):
+    monkeypatch.setattr(
+        "sys.argv",
+        ["merge_hf.py", "--root", str(tmp_path), "--out", out, "--weights", weights, *names],
+    )
+    merge_hf.main()
+    return tmp_path / out
+
+
+def test_big_table_chunked_equals_full_precision_reference(tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_hf, "CHUNK", 1000)  # 16,000 elements: 16 chunks
+    names = [_amb_export(tmp_path, f"e{i}", seed=i).name for i in range(4)]
+    out = _run(tmp_path, monkeypatch, names, "linear")
+    ins = [_load(tmp_path / n) for n in names]
+    got = _load(out)["model.layers.2.mixer.table"]
+    assert got.dtype == torch.bfloat16
+    exact = (
+        sum(w * t["model.layers.2.mixer.table"].double() for t, w in zip(ins, [1, 2, 3, 4])) / 10
+    )
+    assert got.flatten().float().tolist() == [_rne_bf16(x) for x in exact.flatten().tolist()]
+    # the same bytes as a one-chunk merge
+    monkeypatch.setattr(merge_hf, "CHUNK", 1 << 24)
+    one = _run(tmp_path, monkeypatch, names, "linear", out="m_onechunk")
+    assert torch.equal(
+        _load(one)["model.layers.2.mixer.table"].view(torch.int16), got.view(torch.int16)
+    )
+
+
+def test_fp32_tensors_stay_fp32_and_exact(tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_hf, "CHUNK", 16)
+    names = [_amb_export(tmp_path, f"e{i}", seed=i).name for i in range(4)]
+    out = _run(tmp_path, monkeypatch, names, "uniform")
+    ins, got = [_load(tmp_path / n) for n in names], _load(out)
+    for k in (
+        "model.layers.0.mhc.phi",
+        "model.layers.4.mixer.e_score_correction_bias",
+        "model.layers.2.mixer.sign_table",
+    ):
+        assert got[k].dtype == torch.float32, k
+        exact = (
+            sum(t[k].double() for t in ins) / 4
+        )  # float64: exact for 4 fp32 terms of one magnitude
+        assert torch.equal(got[k], exact.float()), k  # rounded once to fp32
+        if k != "model.layers.2.mixer.sign_table":  # the constant +-1 table is exact in bf16 too
+            assert not torch.equal(got[k], got[k].bfloat16().float()), (
+                k
+            )  # not squeezed through bf16
+    assert torch.equal(got["model.layers.2.mixer.sign_table"], torch.ones(8, 4))
+
+
+def test_integer_tensors_copied_and_mismatch_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(merge_hf, "CHUNK", 10)
+    names = [_amb_export(tmp_path, f"e{i}", seed=i).name for i in range(3)]
+    out = _run(tmp_path, monkeypatch, names, "linear")
+    got = _load(out)["model.layers.2.mixer.token_map"]
+    assert got.dtype == torch.int64 and torch.equal(got, torch.arange(97) * 3)
+    # dot files of an input are not the merge's; the merge writes its own marker
+    assert not (out / ".downstream_ready").exists() and (out / ".convert_done").exists()
+
+    bad = torch.arange(97) * 3
+    bad[95] += 1  # one element, in the last chunk
+    names2 = [
+        _amb_export(tmp_path, "f0", seed=0).name,
+        _amb_export(tmp_path, "f1", seed=1, token_map=bad).name,
+    ]
+    with pytest.raises(SystemExit, match="token_map"):
+        _run(tmp_path, monkeypatch, names2, "uniform", out="m2")
+    assert not (tmp_path / "m2").exists()
+
+
+def test_fp8_experts_dequantized_merged_requantized(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        merge_hf, "CHUNK", 300
+    )  # rounded down to whole tiles: 256 elements per chunk
+    names = [_amb_export(tmp_path, f"e{i}", seed=i).name for i in range(4)]
+    out = _run(tmp_path, monkeypatch, names, "linear")
+    ins, got = [_load(tmp_path / n) for n in names], _load(out)
+    q, s = got["model.layers.4.mixer.down_proj"], got["model.layers.4.mixer.down_proj_scale"]
+    assert (
+        q.dtype == torch.uint8
+        and s.dtype == torch.float32
+        and q.shape == (3, 4, 256)
+        and s.shape == (3, 4, 2)
+    )
+    # reference: the models' weights (bf16(e4m3 * scale)), their exact weighted mean rounded once to bf16,
+    # exported by fp8_tiles
+    deq = [
+        _fp8_dequant(t["model.layers.4.mixer.down_proj"], t["model.layers.4.mixer.down_proj_scale"])
+        for t in ins
+    ]
+    exact = sum(w * x.double() for x, w in zip(deq, [1, 2, 3, 4])) / 10
+    merged = torch.tensor([_rne_bf16(x) for x in exact.flatten().tolist()], dtype=torch.float64)
+    ref_q, ref_s = _fp8_tiles(merged.view(exact.shape).bfloat16())
+    assert torch.equal(s, ref_s) and torch.equal(q, ref_q)
+    assert s[0, 0, 0] == 1.0 and not q[0, 0, :128].any()  # the all-zero tile stays zero, scale 1
+
+
+def test_e4m3_encode_matches_torch_on_all_ties_and_codes():
+    np = pytest.importorskip("numpy")
+    vals = torch.arange(256, dtype=torch.uint8).view(torch.float8_e4m3fn).float()
+    fin = vals[torch.isfinite(vals)]
+    mids = (
+        fin[:-1].double() + fin[1:].double()
+    ) / 2  # exact ties between neighbours (positive part)
+    x = torch.cat(
+        [
+            fin,
+            mids.float(),
+            torch.empty(20000).uniform_(-448, 448),
+            torch.empty(20000).uniform_(-(2**-6), 2**-6),
+        ]
+    ).clamp(-448, 448)
+    x = x[torch.isfinite(x)]
+    ours = merge_hf.e4m3_encode(x.numpy().astype(np.float32))
+    assert np.array_equal(ours, x.to(torch.float8_e4m3fn).view(torch.uint8).numpy())
+
+
+def test_identical_inputs_merge_to_the_input(tmp_path, monkeypatch):
+    import shutil
+
+    monkeypatch.setattr(merge_hf, "CHUNK", 256)
+    a = _amb_export(tmp_path, "a", seed=7)
+    shutil.copytree(a, tmp_path / "b")
+    shutil.copytree(a, tmp_path / "c")
+    out = _run(tmp_path, monkeypatch, ["a", "b", "c"], "linear")
+    ref, got = _load(a), _load(out)
+    for k, v in ref.items():  # every kind exact, the FP8 tiles too (no re-quantization drift)
+        assert got[k].dtype == v.dtype and torch.equal(
+            got[k].view(torch.uint8), v.view(torch.uint8)
+        ), k
