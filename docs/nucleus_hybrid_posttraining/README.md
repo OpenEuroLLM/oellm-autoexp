@@ -12,6 +12,10 @@ annealed base model, then an instruction / reasoning model. This covers:
 
 We are the only team still running on MN5 ehpc533, so all of this is ours.
 
+**Implementation:** [`implementation.md`](implementation.md) covers the code, configs, run order and test
+status per stage. [`rl_environments.md`](rl_environments.md) covers the RL environments: tool use without
+internet, the sandbox, the offline web and the verifiers.
+
 **Labels** (as in [`../campaign_3b_hybrid_midtraining.md`](../campaign_3b_hybrid_midtraining.md)):
 - **[V]** verified from a source or measured by us;
 - **[est.]** my arithmetic, to be replaced by measurements;

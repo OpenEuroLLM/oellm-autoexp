@@ -1,0 +1,196 @@
+# Post-training implementation: what exists, how to run it, what is tested
+
+Companion to the plan ([`README.md`](README.md)). Written 2026-12-10. Every stage of the plan has its code and
+configs. CPU tests pass locally. GPU checks are packaged in one job for MN5's interactive GPU node; see §6 for
+their status.
+
+**Rules that apply to every stage.**
+- New submissions only. Nothing here changes, requeues or cancels an existing Slurm job (AGENTS.md).
+- Sync before enqueueing: `./sync_to_marenostrum.sh <name>`, then run from `$R/autoexp_<name>`.
+- ehpc533 is over quota (103 %, since 12-08). `acc_ehpc` and `acc_xehpc` refuse new jobs; only
+  `acc_interactive` (alogin3, 1 node, 2 h) is accepted.
+
+---
+
+## 1. Anneal (plan §3) and the data-optimality machinery (plan §4)
+
+| piece | file |
+|---|---|
+| shared base: WSD 1-sqrt to 0 from the 111,899 branch point, own checkpoint dirs, 7 fixed valid sets + hook for new ones | `config/experiments/korbi/posttrain/anneal_base_mn5.yaml` |
+| A0.2 / A0.3 decay probes (10B / 60B tokens, main run's own data stream) | `anneal_decay_probe_mn5.yaml` |
+| D1 / D2 micro-anneals (64 nodes, gbs 256, 10B tokens; arms M0, G1-G6, D2_01-08, VERIFY; packing plans off) | `anneal_micro_mn5.yaml` |
+| final anneal template (500B default, `aux.anneal_mix`, saves every 500) | `anneal_final_mn5.yaml` |
+| A0.1 merge probe (95k/100k/105k/110k exports, uniform / linear) + fast panel | `merge_probe_a01_mn5.yaml`, `scripts/korbi/posttrain/merge_probe_a01_mn5.sh`, `config/evals/posttrain_fast_panel_mn5.yaml` |
+| branch protection (hard links, read-only) and per-arm seeding | `scripts/posttrain/anneal/protect_branch_ckpt.sh` |
+| fresh-document views (replays the run's sampler, drops consumed documents) | `scripts/posttrain/anneal/fresh_doc_views.py` |
+| anneal mixes from group specs (G1-G7 over every v8ml source) | `scripts/posttrain/anneal/build_anneal_mix.py`, `config/posttrain/anneal_groups_v1.yaml` |
+| annealing scaling law fit (Tissue et al.): anneal length | `scripts/posttrain/anneal/anneal_law_fit.py` |
+| data-mixing-law fit + constrained optimum: anneal mix | `scripts/posttrain/anneal/mix_law_fit.py` |
+| merging of ambitious exports (fp8 experts, fp32 tensors, Engram tables) | `scripts/model_merging/merge_hf.py` |
+
+Order (commands in each config's header):
+1. `protect_branch_ckpt.sh protect`.
+2. `fresh_doc_views.py --preset main_111899`, on a CPU node.
+3. `build_anneal_mix.py --all-arms`.
+4. The decay probes, the micro-anneals, then the fits.
+5. The final anneal.
+
+The 110k HF export does not exist yet; the merge probe's step 1 makes it.
+
+## 2. SFT (plan §5)
+
+| piece | file |
+|---|---|
+| ChatML assistant-only loss (`--sft-tokenizer-prompt-format chatml`), the pretraining sets' rendering | Megatron `megatron/core/tokenizers/text/libraries/sft_tokenizer.py` |
+| several conversations per jsonl line, one `cu_seqlens` segment each | Megatron `megatron/training/datasets/sft_dataset.py` |
+| HF chat template, token-identical to the Megatron rendering (think / no-think, tools) | `oellm_autoexp/hf_export/chat_template_oellm.jinja`; written into every export by `export_ambitious.finish_export` |
+| dataset converter (messages, ShareGPT, reasoning fields, tool calls) with decontamination export / drop | `scripts/posttrain/sft/build_sft_jsonl.py` |
+| 84B SFT config (`--pretrained-checkpoint` finetune semantics, caps pinned, ablation knobs) | `config/experiments/korbi/posttrain/sft_ambitious_mn5.yaml` |
+| tiny smoke of the same code path | `scripts/posttrain/sft/sft_smoke.sh`, `sft_ambitious_smoke_mn5.yaml` |
+
+Rendering facts, matching the pretraining renderer `scripts/datamix_v8/tokenize_gt.py`:
+- tool results are `tool` turns;
+- `<tool_call>` / `</tool_call>` are single tokens (ids 11 / 12);
+- every conversation starts with `<bos>`;
+- padding is `<unk>` (id 0).
+
+## 3. RL with vLLM rollouts and Megatron-RL (plan §6)
+
+```
+trainer (Megatron, train_rl.py)                       vLLM servers (one per node, DP4 x EP)
+  per iteration:                                         oellm_ambitious + VLLM_SERVER_DEV_MODE RL routes
+  1. gather fsdp_dtensor layout, layer by layer   ---->  /pause  /start_weight_update
+     convert (exporter's own code)                       /update_weights  <-- NCCL broadcast (packed)
+     push: NCCL (rank 0 + every worker)                  refit in place (CUDA graphs keep their addresses)
+           or safetensors (shared FS)                    /finish_weight_update  /resume
+  2. rollouts: render chat template, token ids  ---->   /v1/completions (token ids + logprobs)
+  3. GRPO update (IS-corrected, fused logprobs)
+```
+
+| piece | file |
+|---|---|
+| remote inference interface (least-loaded routing, epoch stamps) | Megatron `megatron/rl/inference/vllm_remote.py` |
+| weight push (gather / convert / NCCL or disk) | Megatron `megatron/rl/vllm/weight_sync.py` |
+| ctypes NCCL sender (unique-id rendezvous; no vLLM import in the trainer) | Megatron `megatron/rl/vllm/nccl.py` |
+| wiring (`--rl-inference-backend vllm`, `--rl-vllm-*`, `--rl-fused-logprobs`) | Megatron `megatron/rl/rl_utils.py`, `megatron/training/arguments.py` |
+| converter: training tensors → served names (HF exporter's `convert_layer`, experts stacked on GPU, Engram tables skipped, V-layer rho as a tensor) | `oellm_autoexp/hf_export/inmemory.py` |
+| in-place refit in the vLLM model (`begin_refit` / `refit_weights` / `finish_refit`) | vLLM `vllm/model_executor/models/oellm_ambitious.py` |
+| vLLM transfer backends `oellm_nccl`, `oellm_disk` | vLLM `vllm/distributed/weight_transfer/oellm_engine.py` |
+| per-node launcher (trainer nodes / server nodes, endpoints file per job step) | `scripts/posttrain/rl/rl_node.sh`, `scripts/posttrain/rl/vllm_server.sh` |
+| 84B RL config (32 trainer + 16 vLLM nodes by default, DAPO clip, no KL, frozen Engram tables + router bias) | `config/experiments/korbi/posttrain/rl_ambitious_mn5.yaml` |
+| environments, tools, sandbox, offline web, verifiers | `oellm_autoexp/rl/` (see [`rl_environments.md`](rl_environments.md)) |
+
+**Design decisions:**
+- **vLLM's stock reload does not fit our model.** The layerwise reload puts layers on the meta device and
+  needs every parameter, but the Engram tables live in host memory. The model also keeps derived copies of
+  weights that CUDA graphs captured by address.
+
+  The model therefore refits in place and rebuilds those copies in place: the fp32 router and phi copies,
+  the Engram gate products, the repeated conv filter and the fp8 expert scales. `finish_refit` refuses any
+  rebound storage.
+- **The trainer does not import vLLM.** vLLM's trainer engine pulls in most of vLLM (zmq, …), which the
+  training image lacks. The sender is a small ctypes NCCL communicator that speaks vLLM's packed wire format
+  and its unique-id + warm-up handshake. Tensors go widest dtype first, so every unpacked view is aligned.
+- **What is frozen in RL:**
+  - Engram tables: never sent, refused by the servers, `engram_lr_mult 0`.
+  - Router biases: `moe_router_bias_update_rate 0`.
+  - The V layers' rho can train: it travels as `model.layers.<i>.v_res_gate` into a vLLM buffer.
+- **No full-vocabulary logits in the trainer** (`--rl-fused-logprobs`): the logprob is minus the Liger fused
+  head's per-token cross entropy. This needs `output_z_loss_coeff` off, because the kernel puts the z-loss
+  into its gradient.
+- **Synchronous collection.** Weights are pushed once per training iteration, before the rollouts.
+  `megatron_rl_inference_mode` does this when the backend is vLLM.
+
+**Single-turn eod.**
+- Megatron-RL asserts that a finished single-turn completion ends in the tokenizer's eod (`<eos>`, id 2).
+  The chat model stops at `<|im_end|>` (id 20).
+- `vllm_remote` therefore appends `<eos>` after a stop on `<|im_end|>`, without an inference logprob;
+  Megatron fills it from the trainer's own logprob. Pretraining chat documents also end in
+  `<|im_end|><eos>`.
+- The environments' opt-in `merged` rollout mode (one row per episode) assumes an append-only history, so
+  leave it off with this backend.
+
+**Not implemented (known gaps):**
+- routing replay: vLLM would need to return the experts it routed to;
+- asynchronous / partial rollouts with mid-sample weight switches;
+- per-token staleness masks.
+
+The importance correction (`--rl-inference-logprobs-is-correction`) covers the vLLM-vs-Megatron numerics.
+Whether routing replay is needed is decided by the logprob mismatch the GPU test measures.
+
+### 3.1 Environments: tool use without internet ([`rl_environments.md`](rl_environments.md))
+
+- **Agents.** `OellmMathAgent`, `OellmVerifiableAgent` (code / IF / QA / answer verifiers) and the multi-turn
+  `OellmToolUseAgent`. All read local jsonl below `$OELLM_RL_DATA`; configs are in
+  `config/posttrain/rl_envs/{math,tool_use,mix_v0}.yaml`.
+- **Sandbox.** Every model-issued command runs in an isolated per-episode workspace, with no network and
+  with CPU / memory / time / output limits. Backends, in order: bwrap, Apptainer (for SWE-style images), or
+  rlimit + unshare + Landlock.
+  - The sandbox refuses to start rather than run unconfined.
+  - Hidden tests are copied in only after the episode.
+  - The GPU job probes what the compute nodes allow (`SANDBOX_PROBE`).
+- **Offline web.**
+  - One SQLite store per corpus: a page cache keyed by normalized URL, plus a BM25 index.
+  - One HTTP service per node: `web_search` / `web_fetch`, optionally a replay proxy that serves cached
+    pages and a fixed "not cached" page for everything else.
+  - Filled by a recorder that runs where there is internet (the workstation: SearXNG / Brave / static
+    search, or record-through).
+  - An SSH tunnel through the login node is documented as an option for recording and evaluation only.
+    It is not for RL: results are non-deterministic, rate-limited, can be reward-hacked against the live
+    web, and the login nodes kill processes after 300 s CPU.
+- **Mock APIs.** Function-calling environments with mocked tools (DeepSeek-V4.1 style); the reward comes
+  from the call log plus the final answer.
+- **Synthetic file-system tasks.** `oellm_autoexp/rl/synth_fs.py` generates 10 families; an untouched
+  workspace scores 0 and the reference solution scores 1.
+
+## 4. Evaluation
+
+- The fast panel (`config/evals/posttrain_fast_panel_mn5.yaml`) is used for sweeps.
+- The full FLAG suite runs through the typed launcher (`scripts/evals/launch.py`).
+- Chat / reasoning evals with an offline judge are **not configured yet** (plan §7.2): the judge model and the
+  reference models still have to be downloaded via JUPITER + hpctransfer.
+
+## 5. Remaining work: data and decisions only
+
+**Data to gather:**
+- anneal candidate sources for G2e (English worked solutions), G4-IF (instruction following), G5 (reading
+  comprehension + abstention, incl. synthetic span-QA from our corpus) and G7 synthetic long-context tasks;
+  tokenized, decontaminated, added to `anneal_groups_v1.yaml`;
+- the new fixed validation sets of plan P0.5;
+- SFT blocks B1-B8 (plan §5.2), through `build_sft_jsonl.py` with the decontamination pass;
+- RL task files under `$OELLM_RL_DATA`:
+  - math / code / IF / reading-comprehension prompt sets, decontaminated and filtered by the R0 pass
+    rate;
+  - 20-50k synthetic file-system tasks;
+  - SWE tasks with SIF images built on the workstation (start with 200-500);
+  - a Wikipedia store plus multi-hop QA sets mapped to it;
+  - recorded pages for browse-QA;
+  - mock-API tasks (APIGen-MT / ToolACE / Hermes conversions);
+  - multilingual prompts (`rl_environments.md` §data);
+- offline wheels for `math-verify`, `latex2sympy2_extended`, `antlr4-python3-runtime`;
+- the judge and reference models for the chat evals.
+
+**Decisions** (plan §11):
+- anneal now vs later, and its budget;
+- the target-vector weights;
+- the multilingual share and language list;
+- one hybrid model vs Instruct + Thinking;
+- the teacher / licence policy;
+- the RL route (implemented: B);
+- QAT;
+- the BSC hours request.
+
+## 6. Tests
+
+| suite | where | status |
+|---|---|---|
+| anneal tooling (fresh views vs Megatron's own sampler, mix builder, both fits, merge_hf) | `tests/unit/test_{fresh_doc_views,build_anneal_mix,anneal_law_fit,mix_law_fit,merge_hf}.py` | 46 passed (CPU) |
+| SFT (ChatML masks with the real tokenizer, packing segments, template == Megatron token ids, converter) | `tests/unit/test_{chat_template_oellm,build_sft_jsonl}.py`, Megatron `tests/unit_tests/{tokenizers/test_sft_chatml,data/test_sft_dataset_chatml}.py` | 43 + 11 passed (CPU) |
+| RL trainer side (endpoints, packing = vLLM consumer rule, expert ordering, remote interface vs a mocked server, disk push vs a stub server) | `tests/unit/rl_vllm/test_vllm_rollouts.py` | 9 passed (CPU) |
+| environments (sandbox isolation on rlimit + bwrap, tools, offline web + replay proxy, episode runner masks / logprobs, rewards, agents through Megatron-RL's rollout pipeline) | `tests/unit/rl/` | 103 passed, 1 skipped (live Apptainer needs a SIF) |
+| Megatron mirror files | `tests/unit/test_megatron_mirror.py` | passed (regenerated) |
+| **GPU**: vLLM refit (bf16 / fp8 experts, DP1 with CUDA graphs and DP2 + EP, NCCL and disk) vs HF; tiny Megatron model → export → served → `train_rl.py` with disk push (= export, bit-exact) and 3 GRPO iterations with NCCL pushes and fused logprobs; SFT smoke | `scripts/posttrain/gpu_tests/run_gpu_tests.sh` via `config/experiments/korbi/posttrain/posttrain_gpu_tests_mn5.yaml` | see below |
+
+GPU job: `scripts/korbi/mn5_autoexp_bg.sh pt_gpu_tests scripts/run_autoexp.py --config-name
+experiments/korbi/posttrain/posttrain_gpu_tests_mn5 --yes` (qos `acc_interactive`, 2 h). Results go to
+`<OUTPUT_DIR>/posttrain_gpu_tests/work/results.txt` (lines `... PASS|FAIL`, summary `GPU_TESTS PASS|FAIL`).
