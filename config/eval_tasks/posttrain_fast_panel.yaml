@@ -1,0 +1,31 @@
+# The post-training fast panel (docs/nucleus_hybrid_posttraining/README.md §7.1, base rows): sweeps over
+# merges, micro-anneals and SFT ablations. Every entry is a copy of an existing row (same name / task /
+# n_shot / suite), so results line up with the FLAG rounds of the main run's exports:
+#   flag_evals.yaml          mmlu/5, arc_challenge/25, hellaswag/0, gsm8k/4, mgsm_native_cot_{en,de,es,fr}/5,
+#                            belebele_{eng,deu,fra,spa,ita}_Latn/5, squadv2/10, coqa/0, winogrande/0, MATH500/0
+#   flag_evals_extra.yaml    winogrande/5
+#   reasoning_cot_core.yaml  MATH500_cot/0 (the forced-<think> readout: think-rate vs MATH500/0)
+# GSM8K-CoT: the FLAG gsm8k/4 row (worked-solution few-shot targets) -- there is no separate gsm8k_cot row.
+# Not here yet (§7.1 lists them): HumanEval / MBPP, IFEval, RULER 32k / 64k -- add their FLAG rows when needed.
+# Used by config/evals/posttrain_fast_panel_mn5.yaml (rows.suite_file).
+count: 19
+tasks:
+- {name: vllm/mmlu/5, half: vllm, row: 157, task: mmlu, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/arc_challenge/25, half: vllm, row: 4, task: arc_challenge, n_shot: 25, suite: lm-eval-harness}
+- {name: vllm/hellaswag/0, half: vllm, row: 134, task: hellaswag, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/gsm8k/4, half: vllm, row: 99, task: gsm8k, n_shot: 4, suite: lm-eval-harness}
+- {name: vllm/mgsm_native_cot_en/5, half: vllm, row: 73, task: mgsm_native_cot_en, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/mgsm_native_cot_de/5, half: vllm, row: 294, task: mgsm_native_cot_de, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/mgsm_native_cot_es/5, half: vllm, row: 262, task: mgsm_native_cot_es, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/mgsm_native_cot_fr/5, half: vllm, row: 355, task: mgsm_native_cot_fr, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/belebele_eng_Latn/5, half: vllm, row: 283, task: belebele_eng_Latn, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/belebele_deu_Latn/5, half: vllm, row: 156, task: belebele_deu_Latn, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/belebele_fra_Latn/5, half: vllm, row: 161, task: belebele_fra_Latn, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/belebele_spa_Latn/5, half: vllm, row: 310, task: belebele_spa_Latn, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/belebele_ita_Latn/5, half: vllm, row: 360, task: belebele_ita_Latn, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/squadv2/10, half: vllm, row: 358, task: squadv2, n_shot: 10, suite: lm-eval-harness}
+- {name: vllm/coqa/0, half: vllm, row: 113, task: coqa, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/winogrande/0, half: vllm, row: 181, task: winogrande, n_shot: 0, suite: lm-eval-harness}
+- {name: vllm/winogrande/5, half: vllm, row: 0, task: winogrande, n_shot: 5, suite: lm-eval-harness}
+- {name: vllm/MATH500/0, half: vllm, row: 230, task: MATH500, n_shot: 0, suite: evalchemy}
+- {name: vllm/MATH500_cot/0, half: vllm, row: 231, task: MATH500_cot, n_shot: 0, suite: evalchemy}

@@ -1,0 +1,55 @@
+# The post-training fast panel (docs/nucleus_hybrid_posttraining/README.md §7.1, base rows) of one export:
+# 17 lm-eval rows (MMLU 5-shot, ARC-C, HellaSwag, GSM8K, MGSM-CoT en/de/es/fr, Belebele x5, SQuAD v2, CoQA,
+# Winogrande 0/5) + MATH500 plain and forced-<think> (evalchemy), all copies of existing FLAG rows
+# (config/eval_tasks/posttrain_fast_panel.yaml). Results under paths.out/<export>, one root for every
+# post-training sweep (merges, micro-anneals, SFT ablations); names are unique per export.
+#
+# A main-run checkpoint (plans its export job into hf_exports unless <export>/.downstream_ready exists):
+#   $R/autoexp_env/bin/python scripts/evals/launch.py config/evals/posttrain_fast_panel_mn5.yaml \
+#       --step 110000 --export ambitious_v4b_fork_bg_fp8_110000 \
+#       --set export.run_dir=<run dir> --set export.config=<run dir>/current_<...>.yaml
+# A ready export elsewhere (e.g. a merge of experiments/korbi/posttrain/merge_probe_a01_mn5; without
+# export.step launch.py refuses an export that is not ready):
+#   ... posttrain_fast_panel_mn5.yaml --export <name> --set paths.exports=<root>/exports \
+#       --set paths.views=<root>/views/identity
+export:
+  model: ambitious_v4_hd256
+  expert_dtype: fp8
+  exporter: parallel
+  max_positions: 100000000
+
+rows:
+  harnesses: [lm-eval-harness, evalchemy]
+  suite_file: config/eval_tasks/posttrain_fast_panel.yaml
+
+lm_eval:
+  workers: 4
+  split_s: 300
+  max_parts: 8
+  job: {priority: 58}
+
+lighteval: {enabled: false}
+
+# MATH500 / MATH500_cot: reasoning_cot_pair_mn5's engine (the default sized the KV cache for the export's
+# 100M window and OOMed at init on 2026-11-22)
+evalchemy:
+  groups: 1
+  engine:
+    tp: 4
+    dp: 1
+    expert_parallel: true
+    max_num_seqs: 16
+    max_num_batched_tokens: 8192
+    max_model_length: 8192
+    gpu_memory_utilization: 0.80
+  model_code:
+    graph_max_rows: 64
+  job: {priority: 58}
+
+paths:
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/fast_panel
+  pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264
+
+slurm:
+  account: ehpc533
+  qos: acc_xehpc

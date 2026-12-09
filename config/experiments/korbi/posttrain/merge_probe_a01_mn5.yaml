@@ -1,0 +1,157 @@
+# @package _global_
+#
+# ============================================================================
+# PROBE A0.1: MERGE THE AMBITIOUS MAIN RUN'S HF EXPORTS 95k / 100k / 105k / 110k, FIXED-VALID + FAST PANEL
+# ============================================================================
+# docs/nucleus_hybrid_posttraining/README.md §3.2 (A0.1) and §7.1. At constant lr a merge stands in for a
+# short cooldown (WSM, arXiv:2507.17634): a lower bound on the anneal gain, no training.
+#
+# Inputs: the fork_bg_learned main run's HF exports (recall_surgery/v4b_learned_fork_bg_learned_mn5, run dir
+# production/kvshare_k_fresh35900_20261116/runs/v4b_learned/fork_bg_learned_62900), every 5,000 steps:
+#   hf_exports/ambitious_v4b_fork_bg_fp8_{95000,100000,105000}   exist (2026-12-09, .downstream_ready)
+#   hf_exports/ambitious_v4b_fork_bg_fp8_110000                  MISSING: made by the 110k panel launch (step 1);
+#                                                                ckpt/iter_0110000 exists
+# Arms (merge_hf.py --weights, inputs oldest first; update_scale = the extra decay the merge applies to the
+# updates 95k->100k / 100k->105k / 105k->110k):
+#   uniform  SMA 1:1:1:1   update_scale .75 / .50 / .25   centroid 102.5k
+#   linear   WMA 1:2:3:4   update_scale .90 / .70 / .40   centroid 105k
+# Experts are FP8 (E4M3 + 1 x 128 fp32 scales): merge_hf.py dequantizes them as the model does, merges and
+# re-quantizes; fp32 tensors stay fp32; the I64 Engram token maps are checked identical and copied.
+#
+# Stages (one MN5 node each, scripts/korbi/posttrain/merge_probe_a01_mn5.sh), outputs under
+# /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merge_probe_a01 (never in the main run's tree):
+#   merge_{uniform,linear}   exports/ambitious_v4b_fork_bg_fp8_a01_<arm>_95k_110k (+ views/identity/, check_export,
+#                            .downstream_ready); gated on the 110k export. CPU + I/O: 4 x 232 GiB read, 232 GiB
+#                            written, ~2-3 h (numpy, single core: ~19 M FP8 elements/s, ~36 M bf16 elements/s)
+#   subsets                  valid_subsets/<set>-sub64 of the 7 fixed sets (long_64k: sub32 at 65536)
+#   valid_{uniform,linear,ref110k}
+#                            valid/<model>/<set>.json: paired_valid_check, the HF model on the very samples
+#                            Megatron's fixed validation builds (per-sample loss sums: merged - ref110k is paired)
+# The fast panel (§7.1 base rows, config/evals/posttrain_fast_panel_mn5.yaml, typed eval launch) is launched
+# separately: scripts/evals/launch.py needs a ready export (or plans an export job for a main-run step).
+#
+# Commands (login node, from a synced snapshot; ehpc533 refuses new submissions while over quota):
+#   cd $R/autoexp_<snapshot>
+#   # 1. the 110k export + its reference panel (export job, then the panel gated on its .downstream_ready)
+#   $R/autoexp_env/bin/python scripts/evals/launch.py config/evals/posttrain_fast_panel_mn5.yaml \
+#       --step 110000 --export ambitious_v4b_fork_bg_fp8_110000 \
+#       --set export.run_dir=/gpfs/scratch/ehpc533/hybrid_nucleus/production/kvshare_k_fresh35900_20261116/runs/v4b_learned/fork_bg_learned_62900 \
+#       --set export.config=/gpfs/scratch/ehpc533/hybrid_nucleus/production/kvshare_k_fresh35900_20261116/runs/v4b_learned/fork_bg_learned_62900/current_ambitious_v4b_learned_fork_bg_learned.yaml
+#   # 2. this chain (merges wait for the 110k export; valid waits for the merges and the subsets)
+#   scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor --monitor-state-dir $R/pool_state \
+#       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+#       --config-name experiments/korbi/posttrain/merge_probe_a01_mn5 --yes   [ "aux.only=[merge_linear]" ]
+#   # 3. after merge_<arm> finished (<export>/.downstream_ready), the panel of each merge
+#   $R/autoexp_env/bin/python scripts/evals/launch.py config/evals/posttrain_fast_panel_mn5.yaml \
+#       --export ambitious_v4b_fork_bg_fp8_a01_linear_95k_110k \
+#       --set paths.exports=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merge_probe_a01/exports \
+#       --set paths.views=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merge_probe_a01/views/identity
+#   (same with ..._a01_uniform_95k_110k). The panel rows of 95k / 100k / 105k are in the FLAG rounds
+#   (flag_evals_oellm/ambitious_v4b_fork_bg_fp8_<step>, same row names).
+# Scratch: +2 x 232 GiB (merges; views are hard links) + 232 GiB (the 110k export).
+# ============================================================================
+defaults:
+  - ../production/hf_export_mn5
+  - _self_
+
+aux:
+  stage: merge
+  model: linear
+  id: ${aux.stage}_${aux.model}
+  only: []
+  step: 110000  # hf_export_mn5's mandatory key (unused here)
+  a01_root: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merge_probe_a01
+  exports_root: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports
+  stem: ambitious_v4b_fork_bg_fp8
+  steps: "95000,100000,105000,110000"  # comma-separated: env values pass unquoted through singularity --env
+  run_dir: /gpfs/scratch/ehpc533/hybrid_nucleus/production/kvshare_k_fresh35900_20261116/runs/v4b_learned/fork_bg_learned_62900
+  name: a01_${aux.id}
+  bench: "bash scripts/korbi/posttrain/merge_probe_a01_mn5.sh ${aux.stage} ${aux.model}"
+
+backend:
+  env:
+    A01_ROOT: ${aux.a01_root}
+    A01_EXPORTS: ${aux.exports_root}
+    A01_STEM: ${aux.stem}
+    A01_STEPS: ${aux.steps}
+    # the run's resolved config at the 111,899 stop (data settings of the fixed sets: seed, BOS, doc masking)
+    A01_RUN_CONFIG: ${aux.run_dir}/config-mn5-pool-e264.0242.yaml
+    A01_VALID_DATA: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid
+    # paired_valid_check: batch 1 per document segment; the exports' code as shipped (no refresh into the
+    # shared hf_exports tree)
+    OELLM_HF_PIPELINE: "0"
+    OELLM_HF_REFRESH_CODE: "0"
+
+job:
+  name: ${aux.name}
+  base_output_dir: ${aux.a01_root}/logs/${aux.name}
+  est_step_time_s: 10800
+  metadata:
+    pool_priority: 45
+    pool_use_excluded_nodes: false
+
+slurm:
+  sbatch:
+    time: "08:00:00"
+    account: ehpc533
+    qos: acc_xehpc
+    # the fleet's bad-node list (kernel_tests_mn5 jobs carry none)
+    exclude: ${oc.exclude_nodes:${oc.env:MN5_EXCLUDE_NODES,/gpfs/projects/ehpc533/users/korbip/hybrid_v019/mn5_exclude_nodes.txt}}
+
+# sweep entries: literal paths (an interpolation inside an entry resolves against the base config)
+sweep:
+  type: product
+  store_sweep_json: true
+  filter: "\\${oc.eval:'len(\\${aux.only}) == 0 or \"\\${aux.id}\" in \\${aux.only}'}"
+  groups:
+    - type: list
+      configs:
+        - aux.stage: merge
+          aux.model: uniform
+          job.start_condition:
+            class_name: FileExistsCondition
+            path: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_110000/.downstream_ready
+            persistent_pass: true
+        - aux.stage: merge
+          aux.model: linear
+          job.start_condition:
+            class_name: FileExistsCondition
+            path: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_110000/.downstream_ready
+            persistent_pass: true
+        - aux.stage: subsets
+          aux.model: all
+          job.est_step_time_s: 1800
+          slurm.sbatch.time: "02:00:00"
+        - aux.stage: valid
+          aux.model: uniform
+          job.start_condition:
+            class_name: AndCondition
+            conditions:
+              - class_name: FileExistsCondition
+                path: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merge_probe_a01/exports/ambitious_v4b_fork_bg_fp8_a01_uniform_95k_110k/.downstream_ready
+                persistent_pass: true
+              - class_name: FileExistsCondition
+                path: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merge_probe_a01/valid_subsets/.subsets_done
+                persistent_pass: true
+        - aux.stage: valid
+          aux.model: linear
+          job.start_condition:
+            class_name: AndCondition
+            conditions:
+              - class_name: FileExistsCondition
+                path: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merge_probe_a01/exports/ambitious_v4b_fork_bg_fp8_a01_linear_95k_110k/.downstream_ready
+                persistent_pass: true
+              - class_name: FileExistsCondition
+                path: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merge_probe_a01/valid_subsets/.subsets_done
+                persistent_pass: true
+        - aux.stage: valid
+          aux.model: ref110k
+          job.start_condition:
+            class_name: AndCondition
+            conditions:
+              - class_name: FileExistsCondition
+                path: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_110000/.downstream_ready
+                persistent_pass: true
+              - class_name: FileExistsCondition
+                path: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merge_probe_a01/valid_subsets/.subsets_done
+                persistent_pass: true
