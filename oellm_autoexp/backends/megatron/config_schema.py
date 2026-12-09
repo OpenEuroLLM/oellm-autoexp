@@ -1033,7 +1033,8 @@ class MegatronConfig(ConfigInterface):
     # (fla.ops.kda.akk_precision; products with Akk split into two bf16 dots). With the bf16
     # Akk an exactly marginal head (beta = 2, unit key, no decay) explodes although its
     # recurrence is bounded; fp32 Akk keeps it finite (+~12 % CKDA kernel time). The cuDNN
-    # kernels have no fp32 Akk: with this set their calls fall back to fla.
+    # backend does the same with its own inverse (forward Tinv and backward k_prep A as a bf16
+    # head + tail).
     linear_fla_kda_akk_fp32: bool = False
 
     # linear_fla_kda_backend "cudnn" only, a debugging aid: check every cuDNN KDA forward /
@@ -3218,6 +3219,63 @@ class MegatronConfig(ConfigInterface):
     # List of response parsers to enable for RL inference (e.g. --rl-inference-parsers
     # deepseek-r1-reasoning qwen3-coder-tool).
     rl_inference_parsers: list[str] = field(default_factory=lambda: [])
+
+    # Compute the trainer's token logprobs as minus the per-token cross entropy of the Liger
+    # fused head (--liger-fused-linear-cross-entropy) instead of from full logits. Set
+    # --output-z-loss-coeff 0: the fused kernel adds the z-loss to the gradient it returns,
+    # which the GRPO loss would scale by the advantage.
+    rl_fused_logprobs: bool = False
+
+    # megatron: the in-process dynamic inference engine; vllm: remote vLLM servers (--rl-vllm-
+    # endpoints), weights pushed by --rl-vllm-weight-sync.
+    rl_inference_backend: Literal["megatron", "vllm"] = "megatron"
+
+    # Comma-separated base URLs of the vLLM servers (http://host:port), or @<file> with one
+    # URL per line (read at first use, so a launcher can write it after the servers are up).
+    rl_vllm_endpoints: str | None = None
+
+    # Model workers (DP x TP x PP) behind each vLLM server, unless the endpoint entry says
+    # otherwise ("url workers").
+    rl_vllm_workers_per_server: int = 4
+
+    # HF tokenizer directory with the chat template used to render prompts (default:
+    # --tokenizer-model).
+    rl_vllm_tokenizer: str | None = None
+
+    # The served model name (default: the first entry of /v1/models).
+    rl_vllm_model_name: str | None = None
+
+    # Pass enable_thinking to the chat template.
+    rl_vllm_enable_thinking: bool = True
+
+    # Maximum in-flight requests per vLLM server.
+    rl_vllm_max_concurrency: int = 256
+
+    # Timeout of one generation request in seconds.
+    rl_vllm_request_timeout: float = 3600.0
+
+    # How the trainer pushes its weights to the vLLM servers before each rollout collection:
+    # nccl (a broadcast from trainer rank 0 to every vLLM worker, vLLM backend oellm_nccl),
+    # disk (safetensors in --rl-vllm-sync-dir, vLLM backend oellm_disk) or none (frozen
+    # policy, for tests).
+    rl_vllm_weight_sync: Literal["nccl", "disk", "none"] = "nccl"
+
+    # Shared directory for --rl-vllm-weight-sync disk.
+    rl_vllm_sync_dir: str | None = None
+
+    # Number of previous disk syncs to keep.
+    rl_vllm_sync_keep: int = 1
+
+    # module:Class turning the gathered training tensors (checkpoint names) into the served
+    # model's names (an HF export's layout).
+    rl_vllm_weight_converter: str = "oellm_autoexp.hf_export.inmemory:AmbitiousConverter"
+
+    # Routed experts on the wire: bf16, or fp8 E4M3 tiles + scales (servers running
+    # OELLM_MOE_FP8=w8a16).
+    rl_vllm_expert_dtype: Literal["bf16", "fp8"] = "bf16"
+
+    # Packed NCCL broadcast buffer (MiB); must match the servers (sent at init).
+    rl_vllm_packed_buffer_mb: int = 1024
 
     # Random seed used for python, numpy, pytorch, and cuda.
     seed: int = 1234

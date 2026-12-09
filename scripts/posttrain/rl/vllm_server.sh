@@ -1,0 +1,34 @@
+#!/bin/bash
+# One vLLM rollout server for RL (OpenAI API + the RL control routes), inside the MN5 training image.
+#
+#   vllm_server.sh <hf export dir> <port> [extra vllm args...]
+#
+# - VLLM_SERVER_DEV_MODE=1 exposes /pause, /resume, /init_weight_transfer_engine, /start_weight_update,
+#   /update_weights, /finish_weight_update (vllm/entrypoints/rl/online/api_router.py).
+# - --weight-transfer-config backend oellm_nccl (default) / oellm_disk: the model's in-place refit
+#   (vllm/distributed/weight_transfer/oellm_engine.py); RL_VLLM_TRANSFER selects it.
+# - one server per node: DP4 x EP over its 4 GPUs (RL_VLLM_DP, default 4), so the trainer's weight push
+#   counts 4 workers per server (--rl-vllm-workers-per-server).
+# - the Engram tables stay in host memory (UVA, frozen in RL); the fast-decode switches of experiment 012.
+# - RL_VLLM_EXTRA_ARGS: more vLLM flags (word-split), e.g. --skip-tokenizer-init --enforce-eager for tests.
+set -uo pipefail
+MODEL=${1:?vllm_server.sh <hf export> <port> [vllm args]}
+PORT=${2:?port}
+shift 2
+cd "$(dirname "$0")/../../.."
+source scripts/korbi/vllm/setup_vllm_uv.sh
+export VLLM_SERVER_DEV_MODE=1
+export OELLM_MHC_IMPL=${OELLM_MHC_IMPL:-triton} OELLM_LOCAL_EXPERT_LOAD=${OELLM_LOCAL_EXPERT_LOAD:-1}
+export OELLM_ENGRAM_DECODE_IMPL=${OELLM_ENGRAM_DECODE_IMPL:-batched} OELLM_FUSION_IMPL=${OELLM_FUSION_IMPL:-triton}
+export OELLM_ENGRAM_TABLES=${OELLM_ENGRAM_TABLES:-uva} OELLM_ENGRAM_LOOKUP=${OELLM_ENGRAM_LOOKUP:-replicated}
+export OELLM_DECODE_KERNELS=${OELLM_DECODE_KERNELS:-triton} VLLM_LOGGING_LEVEL=${VLLM_LOGGING_LEVEL:-INFO}
+DP=${RL_VLLM_DP:-4}
+TRANSFER=${RL_VLLM_TRANSFER:-oellm_nccl}
+rm -f /dev/shm/oellm_engram_* 2>/dev/null  # stale tables of a killed server
+PAR=(--data-parallel-size "$DP")
+[ "$DP" -gt 1 ] && PAR+=(--enable-expert-parallel)
+exec "$INFER_PY" -m vllm.entrypoints.openai.api_server --model "$MODEL" --trust-remote-code \
+  --host 0.0.0.0 --port "$PORT" "${PAR[@]}" \
+  --max-model-len "${RL_VLLM_MAX_MODEL_LEN:-32768}" --gpu-memory-utilization "${RL_VLLM_GPU_MEM:-0.85}" \
+  --weight-transfer-config "{\"backend\": \"$TRANSFER\"}" \
+  --served-model-name policy ${RL_VLLM_EXTRA_ARGS:-} "$@"
