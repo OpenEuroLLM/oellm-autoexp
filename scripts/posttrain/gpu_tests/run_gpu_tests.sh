@@ -1,0 +1,177 @@
+#!/bin/bash
+# GPU tests of the post-training stack on ONE 4-GPU node, inside the MN5 training image
+# (config/experiments/korbi/posttrain/posttrain_gpu_tests_mn5.yaml; fits the 2 h of MN5's interactive
+# GPU node alogin3, qos acc_interactive):
+#
+#   run_gpu_tests.sh <workdir> [suites]      suites: comma list of refit,rl,sft (default all)
+#
+# refit  the vLLM in-place refit of oellm_ambitious (vllm/distributed/weight_transfer/oellm_engine.py) on tiny
+#        random exports (vllm_parity.build_tiny: mHC, Engram per-stream gates, V layers; bf16 and fp8 experts):
+#        a server on GPU 1 (DP1, CUDA graphs on) / GPUs 2-3 (DP2 + EP), refit_check.py on GPU 0 pushes perturbed
+#        weights over NCCL and from disk and compares vLLM's prefill and decode logprobs with the HF model.
+# rl     end to end: a tiny Megatron model with every layer kind of the main run (tiny_ambitious_args.sh) is
+#        pretrained 4 steps on mock data (pretrain_hybrid.py, GPUs 0-1), exported (export_ambitious), served (GPUs 2-3, DP2 + EP);
+#        train_rl.py with --rl-inference-backend vllm then (a) pushes once by disk -- the pushed tensors must
+#        equal the export (compare_push_export.py) -- and (b) runs 3 GRPO iterations with NCCL pushes on a local
+#        math task file (oellm_autoexp.rl OellmMathAgent).
+# sft    scripts/posttrain/sft/sft_smoke.sh (the ChatML SFT path on the same tiny model).
+#
+# Every check prints a line "<NAME> PASS|FAIL ..."; the summary is GPU_TESTS PASS|FAIL.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+cd "$ROOT"
+PYTHONPATH=$(echo "${PYTHONPATH:-}" | tr ':' '\n' | sed "s#^\([^/]\)#$ROOT/\1#; s#^\.\$#$ROOT#" | paste -sd:)
+export PYTHONPATH CC=${CC:-gcc} CXX=${CXX:-g++}
+WORK=${1:?run_gpu_tests.sh <workdir> [suites]}
+SUITES=${2:-refit,rl,sft}
+mkdir -p "$WORK"
+TOK=${OELLM_AGENT_TOKENIZER:-/gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent}
+export OELLM_AGENT_TOKENIZER=$TOK
+RESULTS=$WORK/results.txt
+: > "$RESULTS"
+note() { echo "$*" | tee -a "$RESULTS"; }
+nvidia-smi -L
+
+wait_health() {  # url pid log
+  for _ in $(seq 1 240); do
+    curl -sf "$1/health" > /dev/null && return 0
+    kill -0 "$2" 2> /dev/null || { tail -60 "$3"; return 1; }
+    sleep 5
+  done
+  tail -60 "$3"; return 1
+}
+
+start_server() {  # model gpus port dp log [env...]
+  local model=$1 gpus=$2 port=$3 dp=$4 log=$5; shift 5
+  env "$@" CUDA_VISIBLE_DEVICES=$gpus RL_VLLM_DP=$dp RL_VLLM_MAX_MODEL_LEN=4096 RL_VLLM_GPU_MEM=0.5 \
+    bash scripts/posttrain/rl/vllm_server.sh "$model" "$port" > "$log" 2>&1 &
+  echo $!
+}
+
+stop_server() { kill "$1" 2> /dev/null; wait "$1" 2> /dev/null; sleep 3; }
+
+# ------------------------------------------------------------------ refit
+if [[ ",$SUITES," == *",refit,"* ]]; then
+  note "== refit"
+  # the vLLM runtime's python (node-local venv over the image) builds the tiny exports and runs the checks
+  ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null; echo "$INFER_PY" > "$WORK/infer_py" )
+  INFER_PY=$(cat "$WORK/infer_py")
+  ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
+    CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/gpu_tests/make_tiny_exports.py "$WORK/tiny" ) \
+    2>&1 | tail -5
+  for variant in vlayer_bf16 vlayer_fp8; do
+    EXP=$WORK/tiny/$variant
+    [ -f "$EXP/config.json" ] || { note "REFIT FAIL $variant: no export"; continue; }
+    ENVS=()
+    [ "$variant" = vlayer_fp8 ] && ENVS=(OELLM_MOE_FP8=w8a16 OELLM_MOE_FP8_DIRECT=1)
+    # dp1 with CUDA graphs (the derived weight copies must be refreshed in place), dp2 eager (EP over 2 GPUs)
+    for layout in "1 1 graphs" "2,3 2 eager"; do
+      set -- $layout
+      GPUS=$1 DP=$2 MODE=$3
+      EXTRA="--skip-tokenizer-init"
+      [ "$MODE" = eager ] && EXTRA="$EXTRA --enforce-eager"
+      LOG=$WORK/vllm_${variant}_dp$DP.log
+      PID=$(start_server "$EXP" "$GPUS" 8310 "$DP" "$LOG" "${ENVS[@]}" RL_VLLM_TRANSFER=oellm_nccl \
+            "RL_VLLM_EXTRA_ARGS=$EXTRA")
+      if wait_health http://127.0.0.1:8310 "$PID" "$LOG"; then
+        ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
+          CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
+            --server http://127.0.0.1:8310 --mode nccl --workers "$DP" ) 2>&1 | grep REFIT_CHECK | \
+          sed "s/^/[$variant dp$DP] /" | tee -a "$RESULTS"
+      else
+        note "REFIT FAIL $variant dp$DP: server did not start ($LOG)"
+      fi
+      stop_server "$PID"
+    done
+    # disk transfer (one layout)
+    LOG=$WORK/vllm_${variant}_disk.log
+    PID=$(start_server "$EXP" 1 8311 1 "$LOG" "${ENVS[@]}" RL_VLLM_TRANSFER=oellm_disk \
+          "RL_VLLM_EXTRA_ARGS=--skip-tokenizer-init")
+    if wait_health http://127.0.0.1:8311 "$PID" "$LOG"; then
+      ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
+        CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
+          --server http://127.0.0.1:8311 --mode disk --sync-dir "$WORK/refit_sync_$variant" ) 2>&1 | \
+        grep REFIT_CHECK | sed "s/^/[$variant disk] /" | tee -a "$RESULTS"
+    else
+      note "REFIT FAIL $variant disk: server did not start ($LOG)"
+    fi
+    stop_server "$PID"
+  done
+fi
+
+# ------------------------------------------------------------------ rl
+if [[ ",$SUITES," == *",rl,"* ]]; then
+  note "== rl"
+  source scripts/posttrain/gpu_tests/tiny_ambitious_args.sh
+  # the main run's code-path switches (its config's backend.env), as sft_smoke.sh sets them
+  export ENGRAM_SPARSE_GRAD=${ENGRAM_SPARSE_GRAD:-1} ENGRAM_STEP_LOOKUP=${ENGRAM_STEP_LOOKUP:-1}
+  export ENGRAM_STEP_GROUP=${ENGRAM_STEP_GROUP:-1} MHC_FUSED_READ=${MHC_FUSED_READ:-1}
+  export ANGULAR_MUOWN_COMPACT_CKPT=${ANGULAR_MUOWN_COMPACT_CKPT:-1}
+  export CUDA_DEVICE_MAX_CONNECTIONS=${CUDA_DEVICE_MAX_CONNECTIONS:-8}
+  RLW=$WORK/rl
+  mkdir -p "$RLW"
+  COMMON=("${TINY_MODEL_ARGS[@]}" --tokenizer-model "$TOK" --seq-length 2048 --micro-batch-size 1
+          --lr 1e-5 --min-lr 1e-5 --lr-decay-style constant --log-interval 1 --eval-iters 0 --eval-interval 1000000
+          --distributed-timeout-minutes 20 --no-load-rng)
+  # 1. a tiny checkpoint (4 steps on mock data)
+  CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node 2 submodules/Megatron-LM/pretrain_hybrid.py \
+    "${COMMON[@]}" --mock-data --global-batch-size 4 --train-iters 4 --save "$RLW/ckpt" --save-interval 4 \
+    > "$RLW/pretrain.log" 2>&1
+  CKPT=$RLW/ckpt/iter_0000004
+  if [ -d "$CKPT" ]; then note "RL_PRETRAIN PASS"; else note "RL_PRETRAIN FAIL ($RLW/pretrain.log)"; tail -40 "$RLW/pretrain.log"; fi
+  # 2. its HF export (the run's args as the exporter's config yaml) + the chat template
+  python3 scripts/posttrain/gpu_tests/args_to_config_yaml.py "$RLW/config.yaml" "${COMMON[@]}"
+  python3 -m oellm_autoexp.hf_export.export_ambitious --ckpt-dir "$CKPT" --config "$RLW/config.yaml" \
+    --out-dir "$RLW/export" --tokenizer "$TOK" > "$RLW/export.log" 2>&1 \
+    && note "RL_EXPORT PASS" || { note "RL_EXPORT FAIL ($RLW/export.log)"; tail -30 "$RLW/export.log"; }
+  # 3. a vLLM server on GPUs 2-3, the tasks file, train_rl with a disk push, then NCCL pushes
+  python3 scripts/posttrain/gpu_tests/make_math_tasks.py "$RLW/tasks.jsonl" 256
+  cat > "$RLW/envs.yaml" <<EOF
+- agent_type: OellmMathAgent
+  agent_args:
+    tasks_path: $RLW/tasks.jsonl
+  weight: 1.0
+EOF
+  LOG=$RLW/vllm.log
+  for MODE in disk nccl; do
+    PID=$(start_server "$RLW/export" 2,3 8320 2 "$LOG.$MODE" RL_VLLM_TRANSFER=oellm_$MODE)
+    if ! wait_health http://127.0.0.1:8320 "$PID" "$LOG.$MODE"; then note "RL_SERVER FAIL $MODE"; stop_server "$PID"; continue; fi
+    # disk: logprobs from full logits; nccl: through the Liger fused head (--rl-fused-logprobs)
+    ITERS=1 FUSED=()
+    [ "$MODE" = nccl ] && ITERS=3 FUSED=(--liger-fused-linear-cross-entropy --rl-fused-logprobs --output-z-loss-coeff 0)
+    CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node 2 submodules/Megatron-LM/train_rl.py \
+      "${COMMON[@]}" --load "$RLW/ckpt" --no-load-optim --finetune --perform-rl-step \
+      --langrl-env-config "$RLW/envs.yaml" --grpo-prompts-per-step 8 --grpo-group-size 4 --grpo-iterations 1 \
+      --global-batch-size 32 --train-iters "$ITERS" --inference-max-seq-length 256 \
+      --rl-default-temperature 1.0 --rl-inference-logprobs-is-correction \
+      --rl-inference-backend vllm --rl-vllm-endpoints "http://127.0.0.1:8320 2" --rl-vllm-weight-sync "$MODE" \
+      --rl-vllm-sync-dir "$RLW/push_$MODE" --rl-vllm-sync-keep 4 --rl-vllm-tokenizer "$RLW/export" \
+      --rl-vllm-packed-buffer-mb 64 --moe-router-bias-update-rate 0.0 --engram-lr-mult 0.0 "${FUSED[@]}" \
+      > "$RLW/train_rl_$MODE.log" 2>&1
+    RC=$?
+    grep -E "vLLM weights pushed|rl/|reward" "$RLW/train_rl_$MODE.log" | tail -8
+    PUSHES=$(grep -c "vLLM weights pushed" "$RLW/train_rl_$MODE.log")
+    if [ $RC -eq 0 ] && [ "$PUSHES" -ge "$ITERS" ]; then note "RL_TRAIN PASS $MODE ($PUSHES pushes)"; else
+      note "RL_TRAIN FAIL $MODE rc=$RC pushes=$PUSHES ($RLW/train_rl_$MODE.log)"; tail -40 "$RLW/train_rl_$MODE.log"; fi
+    if [ "$MODE" = disk ]; then
+      FIRST=$(ls -d "$RLW"/push_disk/v* 2> /dev/null | head -1)
+      python3 scripts/posttrain/rl/gpu_tests/compare_push_export.py "$FIRST" "$RLW/export" | tail -12 | tee -a "$RESULTS"
+    fi
+    stop_server "$PID"
+  done
+fi
+
+# ------------------------------------------------------------------ sft
+if [[ ",$SUITES," == *",sft,"* ]]; then
+  note "== sft"
+  if [ -f scripts/posttrain/sft/sft_smoke.sh ]; then
+    bash scripts/posttrain/sft/sft_smoke.sh "$WORK/sft" 2>&1 | grep -E "SFT_SMOKE" | tee -a "$RESULTS"
+  else
+    note "SFT_SMOKE FAIL: scripts/posttrain/sft/sft_smoke.sh missing"
+  fi
+fi
+
+echo "=========================================="
+cat "$RESULTS"
+if grep -qE "FAIL|SOME FAILED" "$RESULTS"; then echo "GPU_TESTS FAIL"; exit 1; fi
+echo "GPU_TESTS PASS"

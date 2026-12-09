@@ -1,0 +1,30 @@
+# @package _global_
+# GPU tests of the post-training stack (scripts/posttrain/gpu_tests/run_gpu_tests.sh: the vLLM in-place refit,
+# RL end to end with vLLM rollouts, the ChatML SFT smoke) on one 4-GPU node inside the training image.
+# Default queue: MN5's interactive GPU node (alogin3, qos acc_interactive, 2 h, one job per user), which
+# ehpc533 can still use while its acc_* QOS are over budget.
+#
+#   cd $R/autoexp_<snapshot> && scripts/korbi/mn5_autoexp_bg.sh pt_gpu_tests scripts/run_autoexp.py \
+#       --config-name experiments/korbi/posttrain/posttrain_gpu_tests_mn5 --yes [aux.suites=refit,rl,sft]
+defaults:
+  - ../hybrid_speed/kernel_tests_mn5
+  - _self_
+
+aux:
+  name: posttrain_gpu_tests
+  suites: refit,rl,sft
+  workdir: ${job.base_output_dir}/work
+
+backend:
+  command: bash scripts/posttrain/gpu_tests/run_gpu_tests.sh ${aux.workdir} ${aux.suites}
+
+job:
+  name: pt_gpu_tests
+  base_output_dir: "${oc.env:OUTPUT_DIR,'./output'}/posttrain_gpu_tests"
+  est_step_time_s: 6600
+
+slurm:
+  sbatch:
+    time: "02:00:00"
+    qos: acc_interactive
+    account: ehpc533
