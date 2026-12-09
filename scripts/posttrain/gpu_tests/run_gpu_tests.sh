@@ -50,6 +50,13 @@ start_server() {  # model gpus port dp log [env...]
 
 stop_server() { kill "$1" 2> /dev/null; wait "$1" 2> /dev/null; sleep 3; }
 
+# ------------------------------------------------------------------ sandbox probe (MN5 compute node)
+# which isolation the RL tool sandbox gets here (user / net / pid namespaces, Landlock, bwrap, apptainer)
+note "== sandbox probe"
+python3 -m oellm_autoexp.rl.sandbox --probe > "$WORK/sandbox_probe.txt" 2>&1 \
+  && note "SANDBOX_PROBE done: $(tr '\n' ' ' < "$WORK/sandbox_probe.txt" | cut -c1-300)" \
+  || { note "SANDBOX_PROBE FAIL"; cat "$WORK/sandbox_probe.txt"; }
+
 # ------------------------------------------------------------------ refit
 if [[ ",$SUITES," == *",refit,"* ]]; then
   note "== refit"
