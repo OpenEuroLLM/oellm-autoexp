@@ -28,3 +28,5 @@ slurm:
     time: "02:00:00"
     qos: acc_interactive
     account: ehpc533
+    # acc_interactive caps CPUs per job (QOSMaxCpuPerJobLimit at 160 = 80 cores x 2 threads)
+    cpus_per_task: 80
