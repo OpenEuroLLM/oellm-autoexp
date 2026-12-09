@@ -1,0 +1,87 @@
+{#- OELLM ChatML for tokenizer-256k-agent: the rendering of the pretraining chat / agent sets
+    (scripts/datamix_v8/tokenize_gt.py chatml()) and of Megatron's SFT format
+    --sft-tokenizer-prompt-format chatml (sft_tokenizer.py render_oellm_chatml). The two render
+    identical token ids (tests/unit/test_chat_template_oellm.py).
+    - <bos>, then the turns "<|im_start|>{role}\n{content}<|im_end|>" joined by "\n".
+    - Tool schemas (the `tools` kwarg, else a message's `tools` list) as a <tools> block, one JSON
+      object per line, appended to the system turn after "\n\n" (a system turn is added if there is none).
+    - Assistant turns open with "<think>\n{reasoning_content}\n</think>\n\n"; no reasoning = the empty
+      think block (no-think). Content that already starts with <think> is kept as it is.
+    - Tool calls: "\n<tool_call>\n{"name": ..., "arguments": ...}\n</tool_call>" after the content
+      (arguments: a dict, or a JSON string emitted verbatim).
+    - Tool results: role "tool", content wrapped in <tool_response>\n...\n</tool_response>.
+    - add_generation_prompt: "\n<|im_start|>assistant\n"; enable_thinking=false also prefills the
+      empty think block. History keeps its reasoning (it is not stripped as in Qwen3). -#}
+{%- macro render_text(c) -%}
+    {%- if c is none or c is undefined -%}
+    {%- elif c is string -%}
+        {{- c -}}
+    {%- else -%}
+        {%- for p in c -%}
+            {%- if p is mapping -%}
+                {{- p.text or '' -}}
+            {%- else -%}
+                {{- p -}}
+            {%- endif -%}
+        {%- endfor -%}
+    {%- endif -%}
+{%- endmacro -%}
+{%- set ns = namespace(tools=tools if tools is defined and tools else none, block='', first=true) -%}
+{%- if not ns.tools -%}
+    {%- for m in messages -%}
+        {%- if not ns.tools and m.tools is defined and m.tools -%}
+            {%- set ns.tools = m.tools -%}
+        {%- endif -%}
+    {%- endfor -%}
+{%- endif -%}
+{{- bos_token -}}
+{%- if ns.tools -%}
+    {%- set ns.block = '<tools>\n' + (ns.tools | map('tojson') | join('\n')) + '\n</tools>' -%}
+    {%- if not (messages and messages[0].role == 'system') -%}
+        {{- '<|im_start|>system\n' + ns.block + '<|im_end|>' -}}
+        {%- set ns.first = false -%}
+    {%- endif -%}
+{%- endif -%}
+{%- for m in messages -%}
+    {%- set role = m.role or 'user' -%}
+    {%- set c = namespace(v=render_text(m.content)) -%}
+    {%- if loop.first and role == 'system' and ns.tools -%}
+        {%- set c.v = c.v + '\n\n' + ns.block -%}
+    {%- endif -%}
+    {%- if role == 'assistant' -%}
+        {%- set rc = m.reasoning_content if m.reasoning_content is defined and m.reasoning_content else '' -%}
+        {%- if rc or not c.v.lstrip().startswith('<think>') -%}
+            {%- set c.v = '<think>\n' + rc.strip() + '\n</think>\n\n' + c.v.lstrip() -%}
+        {%- endif -%}
+        {%- if m.tool_calls is defined and m.tool_calls -%}
+            {%- for tc in m.tool_calls -%}
+                {%- set fn = tc.function if tc.function is defined and tc.function else tc -%}
+                {%- set args = fn.arguments if fn.arguments is defined else none -%}
+                {%- if args is string -%}
+                    {%- set args_json = args -%}
+                {%- else -%}
+                    {%- set args_json = args | tojson -%}
+                {%- endif -%}
+                {%- set c.v = c.v + ('\n' if c.v else '') + '<tool_call>\n{"name": ' + (fn.name | tojson) + ', "arguments": ' + args_json + '}\n</tool_call>' -%}
+            {%- endfor -%}
+        {%- endif -%}
+    {%- elif role == 'tool' -%}
+        {%- if not c.v.startswith('<tool_response>') -%}
+            {%- set c.v = '<tool_response>\n' + c.v + '\n</tool_response>' -%}
+        {%- endif -%}
+    {%- endif -%}
+    {%- if not ns.first -%}
+        {{- '\n' -}}
+    {%- endif -%}
+    {%- set ns.first = false -%}
+    {{- '<|im_start|>' + role + '\n' + c.v + '<|im_end|>' -}}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+    {%- if not ns.first -%}
+        {{- '\n' -}}
+    {%- endif -%}
+    {{- '<|im_start|>assistant\n' -}}
+    {%- if enable_thinking is defined and enable_thinking is false -%}
+        {{- '<think>\n\n</think>\n\n' -}}
+    {%- endif -%}
+{%- endif -%}

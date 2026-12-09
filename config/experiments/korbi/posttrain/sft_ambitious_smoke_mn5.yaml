@@ -1,0 +1,90 @@
+# @package _global_
+# Smoke of the SFT config (sft_ambitious_mn5: --sft, ChatML, assistant-only loss, cu_seqlens per conversation)
+# on one node of the dev queue: the main run's stack cut to its first 18-layer block (as v4b_retry_slice_mn5:
+# attention, CKDA, MoE, Engram with per-stream gates, the inserted V layer with shared KV, mHC-4,
+# Megatron-FSDP, MoonEP EP 4, muown_classical, the page-sparse selection), 32 routed experts instead of 360
+# so it fits 4 GPUs, random init, 8k packs, 20 steps, validation at 10 / 20, a save at 10 and 20 (a restart
+# resumes from it). Everything else -- launcher, data path handling, schedule, caps, env -- is the SFT
+# config's.
+#
+# Data (login node, once; the same tokenizer as training):
+#   D=/gpfs/scratch/ehpc533/hybrid_nucleus/tests/sft_smoke/data
+#   python scripts/posttrain/sft/make_synthetic_sft.py --out-dir $D/raw --n 2000
+#   python scripts/posttrain/sft/build_sft_jsonl.py --out-dir $D --source chat=$D/raw/chat.jsonl \
+#       --source sharegpt=$D/raw/sharegpt.jsonl:sharegpt --source pairs=$D/raw/pairs.jsonl:pair@0.5 \
+#       --tokenizer /gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent --pack-seq-length 8192
+# The same code path without autoexp (tiny model, 2 GPUs): scripts/posttrain/sft/sft_smoke.sh.
+#
+#   ... --config-name experiments/korbi/posttrain/sft_ambitious_smoke_mn5 --yes
+defaults:
+  - sft_ambitious_mn5
+  - _self_
+
+aux:
+  suite: sft_smoke
+  arm: smoke
+  nodes: 1
+  gbs: 8
+  seq: 8192
+  sft_iters: 20
+  # random init: a smoke of the code path, so a higher lr than the SFT default to see the loss move
+  sft_lr: 1.0e-3
+  warmup_fraction: 0.1
+  node_check: "off"
+  test_root: /gpfs/scratch/ehpc533/hybrid_nucleus/tests/sft_smoke
+  sft_data: ${aux.test_root}/data
+  base_ckpt: null
+
+backend:
+  megatron:
+    # ---- the first block of the main run's stack (as v4b_retry_slice_mn5), 32 experts ----
+    num_layers: 18
+    hybrid_layer_pattern: "*ENLELELELVELELELE"
+    kv_share_layers: [10]
+    kv_share_source_layers: [0]
+    ckda_branch_kv_source_layers: [0]
+    engram_table_size: 811687
+    num_experts: 32
+    # ---- random init; saves into the test tree ----
+    pretrained_checkpoint: null
+    exit_on_missing_checkpoint: false
+    save_interval: 10
+    async_save: false
+    use_persistent_ckpt_worker: false
+    eval_interval: 10
+    eval_iters: 2
+    wandb_project: null
+    wandb_exp_name: null
+
+job:
+  name: sft_smoke_${aux.arm}
+  base_output_dir: ${aux.test_root}/${aux.arm}
+  # the SFT config's AndCondition with its list replaced: the data only (no base checkpoint)
+  start_condition:
+    conditions:
+      - class_name: FileExistsCondition
+        path: ${aux.sft_data}/train.jsonl
+  est_steps: 20
+  est_step_time_s: 3.0
+  est_startup_min: 8.0
+  concurrency_group: acc_debug
+  max_active: 1
+  concurrency_qos: true
+  metadata:
+    pool_priority: 5
+    pool_singleton: null
+  log_events: []
+  state_events:
+    - name: timeout
+      transition: ["RUNNING", "TIMEOUT"]
+      action: {class_name: FinishAction, reason: "Job timed out"}
+    - name: give_up_failed
+      transition: [null, FAILED]
+      action: {class_name: FinishAction, reason: "failed (test: no retry)"}
+
+slurm:
+  sbatch:
+    nodes: ${aux.nodes}
+    time: "00:40:00"
+    qos: acc_debug
+    account: ehpc533

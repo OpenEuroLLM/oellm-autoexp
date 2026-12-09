@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from .chat_template import install_chat_template
 from .convert_megatron_to_hf import _fla_layer_spec
 from .export_q35 import megatron_args, split_gated_qkv, write_config
 from .fsdp_dtensor import ShardedSafetensorsWriter, iter_layers
@@ -737,6 +738,9 @@ def finish_export(out_dir: Path, cfg: dict, tokenizer: Path | None, ckpt_dir: Pa
         for name in ("tokenizer.json", "tokenizer.model", "tokenizer_config.json", "special_tokens_map.json", "added_tokens.json"):
             if (Path(tokenizer) / name).exists():
                 shutil.copy2(Path(tokenizer) / name, out_dir / name)
+        # the SFT / pretraining ChatML (Megatron --sft-tokenizer-prompt-format chatml) as the chat template
+        if (out_dir / "tokenizer_config.json").exists():
+            install_chat_template(out_dir)
     (out_dir / "megatron_source.json").write_text(json.dumps({"checkpoint": str(ckpt_dir), "config": str(config_yaml)}, indent=2) + "\n")
 
 

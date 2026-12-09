@@ -1,0 +1,158 @@
+# @package _global_
+# Stage S of the post-training plan (docs/nucleus_hybrid_posttraining/README.md §5): SFT of the 84B ambitious
+# hybrid with `--sft` and the ChatML format of the pretraining chat / agent sets
+# (--sft-tokenizer-prompt-format chatml: Megatron sft_tokenizer.py render_oellm_chatml; the HF export's chat
+# template oellm_autoexp/hf_export/chat_template_oellm.jinja renders the same token ids). Loss on the assistant
+# turns only (think block, answer, tool calls, the closing <|im_end|>).
+#
+# Model: inherited unchanged from the fork main run (v4b_learned_fork_bg_learned_mn5: pattern, V / kv-share layers,
+# Engram gates, CKDA backend + fixes, mHC, MoE router, page-sparse selection, muown_classical), so the
+# checkpoint loads as it is. What changes:
+#   - data: build_sft_jsonl.py output (aux.sft_data = its --out-dir: train.jsonl / valid.jsonl, packed to
+#     aux.seq tokens). One cu_seqlens segment per conversation (SFTDataset), so attention, CKDA state, short
+#     conv, Engram n-grams and the sparse selection reset per conversation. No packing plans, no fixed
+#     pretraining validation sets (they are Megatron .bin trees, not SFT jsonl), no index bundle.
+#   - load: --pretrained-checkpoint aux.base_ckpt (a Megatron checkpoint dir with latest_checkpointed_iteration
+#     .txt, e.g. a hard-linked copy of the anneal end). The first start finds no checkpoint in the run's own
+#     ckpt/ and loads the base with finetune semantics (Megatron sets --finetune: iteration 0, no optimizer, no
+#     rng state); every restart then resumes from the run's own saves with optimizer + rng.
+#     aux.no_load_optim / aux.no_load_rng (null = load) apply to every load, restarts included: set them only
+#     for a one-segment ablation. Carrying the anneal's optimizer state (plan §5.3 ablation) is not possible
+#     through the finetune path; it needs a resume from the base (aux.finetune false + load = the base dir).
+#   - schedule from step 0: lr aux.sft_lr (8.5e-5 = 1/10 of pretraining), aux.warmup_fraction (3 %) warm-up,
+#     cosine to 0 over aux.sft_iters (aux.decay_style: WSD for the warmup-stable-decay variant, its decay
+#     length lr_wsd_decay_iters / style below). Ramps keyed to the optimizer's step counter restart with a
+#     fresh optimizer, so the expert spectral cap and the Engram row-norm cap are pinned at the values the
+#     main run reached (15 x init sigma_max; row norm 7).
+#   - knobs (plan §5.3 ablations): aux.router_bias_rate_factor (x the main run's 1e-3 expert-bias update
+#     rate; 0 freezes the biases), aux.engram_lr_mult (table lr multiplier; main run 1.0).
+#   - loss normalization: per micro-batch (Megatron default) unless aux.per_token_loss. Per token over the
+#     global batch (--calculate-per-token-loss) is what the plan asks for, but its gradient rescaling
+#     (finalize_model_grads -> scale_gradients on the FSDP buffers) does not reach the Engram tables' sparse
+#     row gradients (ENGRAM_SPARSE_GRAD=1; unverified): check that path before turning it on.
+#   - batch aux.gbs x aux.seq packed tokens (64 x 64k = 4.2M tokens). With micro-batch 1 the data-parallel size
+#     (= GPUs) must divide aux.gbs: 16 nodes for 64, 32 nodes for 128 (plan: 64-128 sequences).
+#   - saves every 250 steps (persistent, async), validation every 250 on valid.jsonl.
+#
+#   ... --config-name experiments/korbi/posttrain/sft_ambitious_mn5 aux.sft_data=<dir> aux.base_ckpt=<ckpt dir> \
+#       aux.sft_iters=<steps> aux.arm=<name>
+# Smoke of the same code path on a one-block model: sft_ambitious_smoke_mn5.
+defaults:
+  - ../recall_surgery/v4b_learned_fork_bg_learned_mn5
+  - _self_
+
+aux:
+  suite: sft_ambitious
+  arm: sft_v0
+  only: []
+  nodes: 16
+  gbs: 64
+  seq: 65536
+  sft_root: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/sft
+  # build_sft_jsonl.py --out-dir (train.jsonl, valid.jsonl, manifest.json); set per run
+  sft_data: ${aux.sft_root}/data/SET_ME
+  # the checkpoint to fine-tune (directory with latest_checkpointed_iteration.txt); set per run
+  base_ckpt: ${aux.sft_root}/base/SET_ME
+  sft_iters: 2000
+  sft_lr: 8.5e-5
+  warmup_fraction: 0.03
+  decay_style: cosine
+  router_bias_rate_factor: 1.0
+  engram_lr_mult: 1.0
+  per_token_loss: false
+  finetune: false
+  no_load_optim: null
+  no_load_rng: null
+  wandb_project: hybrid_posttrain
+
+backend:
+  megatron:
+    # ---- SFT: ChatML, assistant-only loss, conversations as cu_seqlens segments ----
+    sft: true
+    sft_tokenizer_prompt_format: chatml
+    tokenizer_type: SFTTokenizer
+    data_args_path: null
+    per_split_data_args_path: null
+    data_path: null
+    train_data_path: [ "${aux.sft_data}/train.jsonl" ]
+    valid_data_path: [ "${aux.sft_data}/valid.jsonl" ]
+    split: null
+    fixed_valid_data_path: null
+    fixed_valid_seq_lengths: null
+    validation_set_names: null
+    full_validation: false
+    dataloader_index_bundle: null
+    data_sampler_reference_dp_size: null
+    data_sampler_reference_micro_batch_size: null
+    packing_plan_path: null
+    packing_plan_boundaries: doc
+    packing_plan_at_end: exit
+    phase_transition_iterations: null
+    phase_transition_variable_batch: false
+    global_batch_size: ${aux.gbs}
+    eval_global_batch_size: ${aux.gbs}
+    eval_interval: 250
+    eval_iters: 4
+    calculate_per_token_loss: ${aux.per_token_loss}
+    # ---- load the base with finetune semantics, then resume from the run's own saves ----
+    pretrained_checkpoint: ${aux.base_ckpt}
+    load: ${job.base_output_dir}/ckpt
+    save: ${job.base_output_dir}/ckpt
+    ckpt_step: null
+    finetune: ${aux.finetune}
+    no_load_optim: ${aux.no_load_optim}
+    no_load_rng: ${aux.no_load_rng}
+    save_interval: 250
+    save_extra_steps: []
+    # persistent saves only: --pretrained-checkpoint falls back to the base whenever ckpt/ has no tracker,
+    # so a restart before the first persistent save must not depend on a rolling save
+    non_persistent_save_interval: null
+    exit_interval: null
+    iterations_to_skip: []
+    train_iters: ${aux.sft_iters}
+    # ---- schedule from step 0 ----
+    lr: ${aux.sft_lr}
+    min_lr: 0.0
+    lr_decay_style: ${aux.decay_style}
+    lr_warmup_fraction: ${aux.warmup_fraction}
+    lr_warmup_iters: 0
+    lr_decay_iters: null
+    # WSD only: the decay phase (default: the last 20 % of the steps), 1-sqrt
+    lr_wsd_decay_iters: ${oc.eval:'int(0.2 * ${aux.sft_iters})'}
+    lr_wsd_decay_style: minus_sqrt
+    # the caps the main run's ramps reached (a fresh optimizer restarts their step counters)
+    muown_expert_spectral_cap: 15.0
+    muown_expert_spectral_cap_end: 0.0
+    muown_expert_spectral_cap_ramp_start: 0
+    muown_expert_spectral_cap_ramp_steps: 0
+    engram_clip_rownorm: 7.0
+    engram_clip_rownorm_start: null
+    engram_clip_rownorm_ramp_start: 0
+    engram_clip_rownorm_ramp_steps: 0
+    # ---- ablation knobs ----
+    moe_router_bias_update_rate: ${oc.eval:'0.001 * ${aux.router_bias_rate_factor}'}
+    engram_lr_mult: ${aux.engram_lr_mult}
+    nan_watch_capture_dir: ${job.base_output_dir}/nan_captures
+    wandb_project: ${aux.wandb_project}
+  env:
+    # SFTDataset reads the jsonl through HF datasets; its Arrow cache next to the run, not in HF_HOME
+    HF_DATASETS_CACHE: ${job.base_output_dir}/hf_datasets_cache
+    WANDB_RUN_GROUP: ${aux.suite}
+
+job:
+  name: sft_ambitious_${aux.arm}
+  base_output_dir: ${aux.sft_root}/runs/${aux.arm}
+  start_condition:
+    class_name: AndCondition
+    persistent_pass: true
+    conditions:
+      - class_name: FileExistsCondition
+        path: ${aux.base_ckpt}/latest_checkpointed_iteration.txt
+      - class_name: FileExistsCondition
+        path: ${aux.sft_data}/train.jsonl
+  est_steps: ${aux.sft_iters}
+  est_step_time_s: 12.0
+  metadata:
+    pool_priority: 100
+    pool_use_excluded_nodes: false
+    pool_singleton: null
