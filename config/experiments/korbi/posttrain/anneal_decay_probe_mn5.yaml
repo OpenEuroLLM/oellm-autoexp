@@ -1,0 +1,57 @@
+# @package _global_
+# Anneal-length probes A0.2 / A0.3 (docs/nucleus_hybrid_posttraining/README.md §3.2): 1-sqrt to lr 0 from the
+# protected branch point 111,899 at the main run's geometry (256 nodes, gbs 1024 x 64k = 2^26 tokens / step).
+#   dec149   10B tokens = 149 steps  (111,899 -> 112,048)   A0.2   ~0.7k GPU-h
+#   dec894   60B tokens = 894 steps  (111,899 -> 112,793)   A0.3   ~4.3k GPU-h
+# The fit (scripts/posttrain/anneal/anneal_law_fit.py, annealing scaling law) takes the main run's constant-lr
+# validation history + these two decay curves, so they validate densely along the decay (fixed sets every
+# aux.eval_every steps + at the end).
+#
+# Data: the MAIN RUN'S OWN STREAM, continued. Same blend (opt81 stage 2), same --train-iters 236733 (it sizes the
+# phase-2 dataset: blend 09a2a1c4, index bundle v4b_p2_09a2a1c4 stay valid), same reference-layout sampler (512 x 1,
+# gbs 1024), same packing plans (window g111000 covers 111,000-121,000: group packing exactly as the main run would
+# have trained). The data position is (iteration - 23,691) x 1024, so the probes read the samples the main run would
+# have read next -- unseen in phase 2's epoch 0 (90.3M of 218.2M samples consumed). Only the lr schedule differs from
+# a continuation of the main run: a clean anneal-length measurement, no new index, runnable as soon as the branch
+# copy exists. (train_iters stays 236733: changing it would change the dataset size -> a new sample order, and the
+# packing plans -- which name sample indices of 09a2a1c4 -- would serve wrong documents. The WSD schedule only reads
+# lr_decay_iters / lr_wsd_decay_iters; lr = min_lr = 0 past lr_decay_iters and the run exits at aux.end.)
+# A probe on another mix (e.g. the M0 fresh-view mix) = anneal_final_mn5 with aux.anneal_tokens=60e9 aux.anneal_mix=...
+#
+# Node count: aux.nodes=64 or 128 also works (mbs 1, 4 / 2 accumulation steps; the reference layout keeps the
+# samples per step), at a different speed per token.
+#
+#   # once (login node, hard links only):
+#   scripts/posttrain/anneal/protect_branch_ckpt.sh protect
+#   scripts/posttrain/anneal/protect_branch_ckpt.sh seed \
+#       /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/decay_probe/dec149/ckpt \
+#       /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/decay_probe/dec894/ckpt
+#   cd $R/autoexp_<snapshot> && scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor \
+#       --monitor-state-dir $R/pool_state --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/<pool> \
+#       --config-name experiments/korbi/posttrain/anneal_decay_probe_mn5 --yes "aux.only=[dec149]"
+defaults:
+  - anneal_base_mn5
+  - _self_
+
+aux:
+  suite: decay_probe
+  arm: dec149
+  nodes: 256
+  # gbs 1024 x 64k: 10e9 // 2^26 = 149 steps, 60e9 // 2^26 = 894 steps
+  anneal_tokens: 10e9
+  eval_every: 50
+  save_every: 500
+
+job:
+  est_step_time_s: 17.0
+
+sweep:
+  groups:
+    - type: list
+      configs:
+        - aux.arm: dec149
+          aux.anneal_tokens: 10e9
+          aux.eval_every: 50
+        - aux.arm: dec894
+          aux.anneal_tokens: 60e9
+          aux.eval_every: 100

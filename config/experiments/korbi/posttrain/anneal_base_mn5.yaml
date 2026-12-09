@@ -1,0 +1,127 @@
+# @package _global_
+# Shared base of every anneal-stage run from the main run's branch point (docs/nucleus_hybrid_posttraining/README.md
+# §2 Phase 0, §3, §4). NOT launched on its own: anneal_decay_probe_mn5 (A0.2 / A0.3), anneal_micro_mn5 (D1 / D2
+# micro-anneals) and anneal_final_mn5 (the anneal) build on it.
+#
+# Branch point: the main run (recall_surgery/v4b_learned_fork_bg_learned_mn5) stopped 2026-12-07 with a persistent save
+# at 111,899 (= 7.51T tokens, gbs 1024 x 65536 = 2^26 tokens / step since phase 2 at 23,691).
+#
+# Checkpoints (P0.1, AGENTS.md / pool-restart rule: a pool restart re-runs from `load`):
+#   1. once:   scripts/posttrain/anneal/protect_branch_ckpt.sh protect
+#              hard-links <main>/ckpt/iter_0111899 into ${aux.branch_ckpt} (its own tracker; directories read-only),
+#              so nothing in the main run's tree is ever loaded or written by an anneal run.
+#   2. per arm: scripts/posttrain/anneal/protect_branch_ckpt.sh seed <arm dir>/ckpt ...
+#              hard-links the protected copy into the arm's own ckpt dir (tracker 111899, seeded_from.json).
+#   load = save = <arm>/ckpt: a restart resumes from the arm's own latest save (or its newer rolling save), never from
+#   the branch point again and never from the main run. The start condition waits for the seeded tracker.
+#
+# LR schedule: WSD with the 1-sqrt tail (minus_sqrt) from the constant 8.5e-4 to 0 over the arm's last aux.steps steps.
+# The main run is ITERATION based (--train-iters, not --train-samples) with --phase-transition-variable-batch, so
+# Megatron's scheduler counts samples = iterations x the CURRENT global batch size, and on load re-expresses the
+# checkpoint's progress as iteration x gbs (checkpointing.rescale_scheduler_for_phase). Hence, at any gbs:
+#   lr_decay_iters = aux.end = branch + steps,  lr_wsd_decay_iters = aux.steps
+# -> the decay starts at the branch iteration (coefficient 1 for the first step after it) and the lr reaches exactly 0
+# at aux.end (Megatron: lr = max_lr (1 - sqrt((n - n0) / N)), n = samples before the step; the last update runs at
+# 1 - sqrt((N-1)/N) of the peak). override_opt_param_scheduler (forced by the variable-batch flag anyway) and
+# use_checkpoint_opt_param_scheduler false: the checkpoint's scheduler is constant-style. Megatron 2c8a1a0f4 resets
+# the per-group lr bounds on load: check the logged lr of every group within 3 steps (README §10).
+defaults:
+  - ../recall_surgery/v4b_learned_fork_bg_learned_mn5
+  - _self_
+
+aux:
+  suite: anneal_base
+  arm: base
+  only: []
+  branch_it: 111899
+  # the main run's own checkpoint dir: read ONLY by protect_branch_ckpt.sh (never load / save of an anneal run)
+  main_ckpt: ${aux.kv_root}/runs/v4b_learned/fork_bg_learned_62900/ckpt
+  posttrain_root: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain
+  # the protected hard-link copy of iter_0111899 (P0.1); every arm is seeded from here
+  branch_ckpt: ${aux.posttrain_root}/branch_111899/ckpt
+  # anneal mix files (build_anneal_mix.py) and fresh-document views (fresh_doc_views.py)
+  hybrid_env: /gpfs/projects/ehpc533/users/korbip/hybrid_v019
+  mix_dir: ${aux.hybrid_env}/data/anneal
+  tokens_per_step: "${oc.eval:'${aux.gbs} * ${aux.seq}'}"
+  anneal_tokens: 10e9
+  steps: "${oc.eval:'int(float(${aux.anneal_tokens}) // ${aux.tokens_per_step})'}"
+  end: "${oc.eval:'${aux.branch_it} + ${aux.steps}'}"
+  peak_lr: 8.5e-4
+  lr: ${aux.peak_lr}
+  save_every: 500
+  eval_every: 1000
+  wandb_project: hybrid_posttrain
+  node_check: light
+  # Fixed validation: the main run's seven sets (identical at every evaluation, held out of every stage view) + a
+  # hook for the new P0.5 sets (chat / rc_qa / math_en_solutions / if / per-language; README §2 P0.5). Add them as
+  #   aux.extra_valid_paths=[<prefix>,...] aux.extra_valid_names=[rc_qa,...] aux.extra_valid_seqs=[4096,...]
+  valid_root: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid
+  valid_names: [all, web_en, multilingual, code, math, reasoning, long_64k]
+  valid_seqs: [4096, 4096, 4096, 4096, 4096, 4096, 65536]
+  valid_paths:
+    - ${aux.valid_root}/all_text_document
+    - ${aux.valid_root}/web_en_text_document
+    - ${aux.valid_root}/multilingual_text_document
+    - ${aux.valid_root}/code_text_document
+    - ${aux.valid_root}/math_text_document
+    - ${aux.valid_root}/reasoning_text_document
+    - ${aux.valid_root}/long_64k_text_document
+  extra_valid_paths: []
+  extra_valid_names: []
+  extra_valid_seqs: []
+
+backend:
+  megatron:
+    fixed_valid_data_path: ${oc.concat:${aux.valid_paths},${aux.extra_valid_paths}}
+    validation_set_names: ${oc.concat:${aux.valid_names},${aux.extra_valid_names}}
+    fixed_valid_seq_lengths: ${oc.concat:${aux.valid_seqs},${aux.extra_valid_seqs}}
+    load: ${job.base_output_dir}/ckpt
+    save: ${job.base_output_dir}/ckpt
+    non_persistent_global_ckpt_dir: ${job.base_output_dir}/ckpt_rolling
+    ckpt_step: null
+    exit_interval: ${aux.end}
+    # ---- the anneal: WSD, 1-sqrt tail to 0 over the last aux.steps steps (see header) ----
+    lr: ${aux.lr}
+    min_lr: 0.0
+    lr_decay_style: WSD
+    lr_wsd_decay_style: minus_sqrt
+    lr_decay_iters: ${aux.end}
+    lr_wsd_decay_iters: ${aux.steps}
+    lr_warmup_iters: 0
+    override_opt_param_scheduler: true
+    use_checkpoint_opt_param_scheduler: false
+    # ---- saves: persistent every aux.save_every + the last step; rolling every 100 ----
+    save_interval: ${aux.save_every}
+    save_extra_steps: ["${aux.end}"]
+    non_persistent_save_interval: 100
+    eval_interval: ${aux.eval_every}
+    wandb_exp_name: ${job.name}
+
+job:
+  name: anneal_${aux.suite}_${aux.arm}
+  base_output_dir: ${aux.posttrain_root}/${aux.suite}/${aux.arm}
+  est_steps: ${aux.steps}
+  est_startup_min: 25.0
+  # the arm's own ckpt dir, seeded with hard links from aux.branch_ckpt (protect_branch_ckpt.sh seed); an
+  # AndCondition as the base's, its list replaced (the base waited for the fork checkpoint)
+  start_condition:
+    class_name: AndCondition
+    persistent_pass: true
+    conditions:
+      - class_name: FileExistsCondition
+        path: ${job.base_output_dir}/ckpt/latest_checkpointed_iteration.txt
+  metadata:
+    # NOT the main run: side by side with other arms, below the main run (150) and above evals (60) / exports (50)
+    pool_singleton: null
+    pool_priority: 80
+    pool_use_excluded_nodes: false
+
+slurm:
+  sbatch:
+    time: "24:00:00"
+
+sweep:
+  type: product
+  store_sweep_json: true
+  filter: "\\${oc.eval:'len(\\${aux.only}) == 0 or \"\\${aux.arm}\" in \\${aux.only}'}"
+  groups: []

@@ -1,0 +1,76 @@
+# @package _global_
+# The anneal (docs/nucleus_hybrid_posttraining/README.md §3, stage A) -- TEMPLATE, the length and the mix come from
+# the A0 probes / D1-D2 micro-anneals:
+#   aux.anneal_tokens   default 500e9 -> 500e9 // 2^26 = 7,450 steps (111,899 -> 119,349); 250e9 = 3,725, 1e12 = 14,901
+#   aux.anneal_mix      the Megatron datamix of the fitted mix (build_anneal_mix.py, e.g. --arm VERIFY on fresh views)
+# 256 nodes, gbs 1024 x 64k (2^26 tokens / step, the main run's geometry), WSD 1-sqrt to 0 from the protected branch
+# point (anneal_base_mn5 header), ~35 h and ~36k GPU-h at 500B [est.].
+#
+# Data: like anneal_micro_mn5, a new blend entered as a new phase at the branch iteration ("23691,111899",
+# train_iters = aux.end: the phase's dataset is exactly steps x 1024 samples, data position from 0). The reference
+# layout stays the main run's 512 x 1 (divides gbs 1024): any node count reads the same samples per step.
+# Packing: OFF by default (plain document masking; the main run's plans name samples of its own blend and are invalid
+# here). The README's target (§3.1) is group packing for web / code / math and document boundaries for chat / SFT-shaped
+# data: build plans for THIS blend first (docs/cross_doc_seqs: extract_doc_stream -> embed new sources ->
+# build_plan_global -> check_plan, plus an index bundle), then pass
+#   aux.packing_plans=[<plan dir>,...] aux.packing_boundaries=group aux.index_bundle=<bundle prefix>
+#
+# Saves: persistent every 500 steps (+ the last step), all kept, validation at every save; rolling every 100.
+# Keep the 500-step saves (the merge of the last 3-5 and the eval rounds read them) with hard links in
+# <run>/ckpt_eval, as the main runs do (scripts/korbi/eval_marks/link_marks.sh; add a marks.tsv line, or e.g.
+#   MARKS=<(printf 'anneal_final\t/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/anneal/a500b\t%s\n' \
+#       $(seq -s, 112399 500 119349),119349) LOCAL=1 scripts/korbi/eval_marks/link_marks.sh   # on MN5, every <= 30 min
+# -- the steps are branch + 500 k plus the last step 119,349; MARKS needs a regular file if run from cron).
+#
+#   scripts/posttrain/anneal/protect_branch_ckpt.sh seed /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/anneal/a500b/ckpt
+#   cd $R/autoexp_<snapshot> && scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor \
+#       --monitor-state-dir $R/pool_state --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/<pool> \
+#       --config-name experiments/korbi/posttrain/anneal_final_mn5 --yes \
+#       aux.anneal_mix=/gpfs/projects/ehpc533/users/korbip/hybrid_v019/data/anneal/anneal_v1_VERIFY_mn5.txt
+defaults:
+  - anneal_base_mn5
+  - _self_
+
+aux:
+  suite: anneal
+  # the arm name = the output dir: a500b for 500B tokens, a250b / a1t for the other lengths
+  arm: "a${oc.eval:'int(float(${aux.anneal_tokens}) / 1e9)'}b"
+  only: []
+  nodes: 256
+  seq: 65536
+  gbs: 1024
+  anneal_tokens: 500e9
+  anneal_mix: ${aux.mix_dir}/anneal_v1_VERIFY_mn5.txt
+  stage_datamix: ${aux.anneal_mix}
+  save_every: 500
+  eval_every: 500
+  packing_plans: null
+  packing_boundaries: doc
+  index_bundle: null
+
+backend:
+  megatron:
+    micro_batch_size: 1
+    global_batch_size: ${aux.gbs}
+    train_iters: ${aux.end}
+    phase_transition_iterations: "23691,${aux.branch_it}"
+    phase_transition_variable_batch: true
+    packing_plan_path: ${aux.packing_plans}
+    packing_plan_boundaries: ${aux.packing_boundaries}
+    dataloader_inter_document_masking: true
+    dataloader_index_bundle: ${aux.index_bundle}
+    data_sampler_reference_dp_size: 512
+    data_sampler_reference_micro_batch_size: 1
+
+job:
+  name: anneal_final_${aux.arm}
+  est_step_time_s: 17.0
+  est_startup_min: 40.0
+
+slurm:
+  sbatch:
+    time: "72:00:00"
+
+sweep:
+  type: list
+  groups: []

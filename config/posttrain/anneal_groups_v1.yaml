@@ -1,0 +1,175 @@
+# Anneal source groups v1 (docs/nucleus_hybrid_posttraining/README.md §3.3 / §4.2) for
+# scripts/posttrain/anneal/build_anneal_mix.py.
+#
+# Every source of the main run's opt81 stage-2 mix (docs/datamix_v8/datamix_v8.tsv: 60 English sources + flag-ml's 8
+# multilingual collections = the 68 rows of datamix_v8ml_mn5_report.tsv) is in exactly one group; the builder fails on
+# an unclassified shard. Source names = the report's `name` column (v8 table names; flag-ml collection names).
+#
+# groups.<G>.sources: {source: quality multiplier}. The multiplier (README §3.3 up / down arrows) re-weights a source
+# INSIDE its group only when an arm lists the group under `quality` (default: none), so the D1 arms boost a group
+# with its current composition and M0 stays exactly the stage mix. 1.0 = unchanged.
+# groups.<G>.extra: new sources (not in the stage mix): `glob` relative to data_root (a directory, prefix glob or .idx
+# glob), `group_fraction` = the share of the GROUP they take when included. `todo: data` = not collected / tokenized /
+# decontaminated yet (P0.3 / P0.4): skipped with a warning until the files exist. An arm includes a group's extras when
+# it changes that group's share (or lists it under `extras`).
+#
+# Base group shares of the opt81 stage-2 mix (build_anneal_mix.py on the file, 2026-12-09): G1 25.1 %, G2 11.4 %,
+# G3 22.6 %, G4 20.9 %, G5 0 %, G6 20.0 %, G7 0 % (G5 / G7 exist only as TODO extras).
+
+mix_name: anneal_v1
+data_root: /gpfs/projects/ehpc533/users/korbip/data
+# the M0 control = the stage mix the main run trains on (stage-2 views; --path-map v8ml-stages/s3=v8ml-fresh/s3 for
+# the fresh-document views of fresh_doc_views.py)
+base_datamix: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/data/datamix_v8ml_opt81_8k64k_stage2_mn5.txt
+# directory -> source name (build_datamix.py --report; longest directory wins)
+source_report: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/data/datamix_v8ml_mn5_report.tsv
+# stage / fresh view roots stripped before the lookup: <data>/v8ml-stages/s3/X -> <data>/X
+view_root_regex: '/(v8ml-stages[^/]*|v8ml-fresh[^/]*)/s\d+/'
+
+# groups whose share no boost / Dirichlet arm changes (README §4.2: G7 fixed at the long_64k share)
+fixed: [G7]
+
+groups:
+  G1:
+    desc: web, high quality (English)
+    sources:
+      Nemotron-CC-high: 1.5
+      Nemotron-CC-medium-high: 1.0
+      dclm: 0.5
+      finepdfs-edu: 1.5
+      hplt-4.0/eng_Latn/ab: 1.0
+      hplt-4.0/eng_Latn/ccc: 1.0          # already bsc-edu >= 1.5
+      hplt-4.0/eng_Latn/ia: 1.0
+      finephrase: 1.5
+  G2:
+    desc: math (+ G2e English worked solutions)
+    sources:
+      finemath-0.0.0: 1.5                 # finemath-3plus; prefer a 4plus split if one is tokenized
+      megamath-0.0.0: 1.0                 # TODO: its higher-quality subsets (megamath-web-pro, text-code) up
+      swallow-math-2.0: 1.5
+      dolma-3-math: 1.5
+      openwebmath-0.0.0: 1.0
+    extra:
+      - name: G2e_english_worked_solutions
+        glob: anneal_sources/G2e/*/megatron-lm
+        group_fraction: 0.25
+        todo: data                        # open, decontaminated step-by-step English solutions (MGSM-en gap)
+  G3:
+    desc: code
+    sources:
+      common-pile-stackv2-0.1: 0.5
+      common-pile-stackv2-edu-0.1: 2.0
+      swallow-code-2.0: 2.0
+      starcoder-0.0.0: 1.0
+      stackexchange: 1.0
+  G4:
+    desc: reasoning / SFT-shaped (agent / reasoning SFT sets, mixture-vitae instruct, Nemotron specialized)
+    sources:
+      # mixture-vitae-1.0 instruct / reasoning subsets (v8 category mv1-instruct)
+      glaiveai-reasoning: 1.0
+      ling-coder-dpo: 1.0
+      ling-coder-sft: 1.0
+      ling-coder-syntheticqa: 1.0
+      misc_instruct: 1.0
+      nvidia_openscience: 1.0
+      open_thoughts3: 1.0
+      P3: 1.0
+      pyedu_reasoning: 1.0
+      ring-lite-sft: 1.0
+      websight: 1.0
+      nemo_science_math: 1.0
+      dart-math: 1.0
+      prism_math: 1.0
+      math: 1.0
+      math_word_problems: 1.0
+      # v8 category other: synthetic pretraining (Nemotron specialized) + agent / reasoning SFT sets; the fixed
+      # validation set `reasoning` groups them the same way
+      nemotron-pretraining-specialized-1.0: 1.0
+      nemotron-pretraining-specialized-1.1: 1.0
+      Nemotron-Pretraining-Specialized-v1.2: 1.0
+      agenttrove-0.0: 1.0
+      SWE-ZERO-12M-trajectories: 1.0
+      Nemotron-Terminal-Corpus: 1.0
+      Nemotron-Cascade-SFT-Stage-1: 1.0
+      Nemotron-Cascade-SFT-Stage-2: 1.0
+      Nemotron-Cascade-2-SFT-Data: 1.0
+      AceReason-1.1-SFT: 1.0
+      Nemotron-SFT-Science-v2: 1.0
+      Nemotron-Math-v2: 1.0
+      Nemotron-SFT-Math-v3: 1.0
+      Nemotron-SFT-Math-v4: 1.0
+      Nemotron-Competitive-Programming-v1: 1.0
+      Nemotron-SFT-Competitive-Programming-v2: 1.0
+      openthoughts3-1.2m-glm4.7-20k: 1.0
+      openthoughts-4-code-qwen3-32b-32k-annotated: 1.0
+      OmniThought-0528: 1.0
+      OmniThought: 1.0
+      hermes-agent-reasoning-traces: 1.0
+      Themis-CodePreference: 1.0
+      marin-open-thoughts-4-code-qwen3-32b-annotated: 1.0
+      marin-open-thoughts-4-math-qwen3-32b-annotated: 1.0
+      marin-open-thoughts-4-science-qwen3-32b-annotated: 1.0
+      Superior-Reasoning-SFT-gpt-oss-120b: 1.0
+    extra:
+      - name: G4_instruction_following
+        glob: anneal_sources/G4/if/*/megatron-lm
+        group_fraction: 0.05
+        todo: data                        # verifiable-constraint IF data (the `instruction` category regression)
+  G5:
+    desc: reading comprehension + calibrated abstention (all new data)
+    sources: {}
+    extra:
+      - name: G5_public_rc
+        glob: anneal_sources/G5/public/*/megatron-lm
+        group_fraction: 0.35
+        todo: data                        # NewsQA, TweetQA, QASPER, CUAD, TyDiQA-primary, DROP / Quoref / ROPES
+                                          # (docs/extractive_qa_sft_sources.md Tier A / B), ChatML, ~20-25 % unanswerable
+      - name: G5_synthetic_span_qa
+        glob: anneal_sources/G5/synthetic/*/megatron-lm
+        group_fraction: 0.65
+        todo: data                        # synthetic span QA generated from our own corpus (carries the volume)
+  G6:
+    desc: multilingual (flag-ml); 20 % in the stage mix
+    sources:
+      hplt-4.0: 0.7
+      nemotron-cc-tower+-0.1: 1.5
+      finepdfs-edu-1.0.0: 1.5
+      finepdfs-1.0.0: 1.0
+      nemotron-cc-opus-1.1: 1.5           # parallel / eng-X pairs
+      fineopus-filtered-0.4: 1.5
+      finewiki-0.0.0: 2.0
+      dochplt-3.1: 1.0
+  G7:
+    desc: long documents (>= 32k tokens) + synthetic long-context tasks (all new views / data)
+    sources: {}
+    extra:
+      - name: G7_long_docs
+        glob: v8ml-fresh-long/s3
+        group_fraction: 0.8
+        todo: data                        # >= 32k-token documents of every source (as the long_64k valid set),
+                                          # fresh-document views (fresh_doc_views.py --min-doc-tokens 32768)
+      - name: G7_synthetic_long_tasks
+        glob: anneal_sources/G7/synthetic/*/megatron-lm
+        group_fraction: 0.2
+        todo: data                        # multi-document QA, retrieval, citation from our own long documents
+
+# Arms. `boost: {G: b}` adds b (absolute share) to G, the other non-fixed groups scale down; `shares: {G: s}` sets
+# absolute shares; `quality: [G, ...]` applies the groups' multipliers; `extras: [G, ...]` overrides which groups'
+# extras are included (default: the changed groups); `fixed: [...]` overrides the global list.
+# D1 (README §4.2): one group boosted per arm. Boost sizes: +10 pp for web and multilingual (G1 25 -> 35 %, G6 20 ->
+# 30 %), +5 pp for math / code / reasoning (G2 11 -> 16 %, G3 23 -> 28 %, G4 21 -> 26 %), +3 pp for G5 (0.3B tokens
+# per 10B arm: about the whole public pool once; the synthetic part must exist first). G5's arm cannot be built until G5 data exists (no source).
+# G7 is fixed; its share is set once long-document views exist (e.g. shares: {G7: 0.05} in every arm).
+arms:
+  M0: {}
+  G1: {boost: {G1: 0.10}}
+  G2: {boost: {G2: 0.05}}
+  G3: {boost: {G3: 0.05}}
+  G4: {boost: {G4: 0.05}}
+  G5: {boost: {G5: 0.03}}
+  G6: {boost: {G6: 0.10}}
+  # within-group quality re-weighting at base group shares (a document-quality arm, README §4.3)
+  Q1: {quality: [G1, G2, G3, G6], extras: []}
+  # D2 template: Dirichlet arms are written by mix_law_fit.py --propose-dirichlet (CSV, --shares-csv); an explicit
+  # example of the format:
+  # D2_01: {shares: {G1: 0.40, G2: 0.12, G3: 0.15, G4: 0.16, G5: 0.02, G6: 0.15}, quality: [G1, G3]}
