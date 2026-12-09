@@ -1,0 +1,63 @@
+# Multi-turn tool-use environments (oellm_autoexp.rl.agents.OellmToolUseAgent).
+# See docs/nucleus_hybrid_posttraining/rl_environments.md for task formats and data.
+#  - episode.max_context_tokens must be <= the trainer's --seq-length (and vLLM max_model_len);
+#    set OELLM_RL_TOKENIZER (= --rl-vllm-tokenizer) for exact per-turn token budgets, else
+#    appended text is estimated conservatively (2.5 chars/token).
+#  - sandbox.workspace_root should be node-local (not GPFS).
+#  - the web env starts one offline-web service per node (file lock) from a read-only,
+#    finalized SQLite store staged to node-local disk; no live internet is ever used.
+- agent_type: OellmToolUseAgent
+  agent_args:
+    env_id: tool_fs
+    tasks_path: ${OELLM_RL_DATA}/tool_use/synth_fs_train.jsonl
+    validation_tasks_path: ${OELLM_RL_DATA}/tool_use/synth_fs_val.jsonl
+    tools: [fs, exec]
+    episode:
+      max_turns: 16
+      max_context_tokens: 32768
+      max_tokens_per_turn: 8192
+      max_tool_output_chars: 8000
+      rollout_mode: per_turn
+    sandbox:
+      backend: auto
+      timeout_s: 30
+      cpu_time_s: 30
+      memory_mb: 2048
+      max_concurrency: 32
+      workspace_root: /tmp/oellm_rl_ws
+    invalid_call_penalty: 0.05
+    tokenizer_path: ${OELLM_RL_TOKENIZER}
+    seed: 0
+  weight: 0.5
+- agent_type: OellmToolUseAgent
+  agent_args:
+    env_id: tool_search_qa
+    tasks_path: ${OELLM_RL_DATA}/tool_use/search_qa_train.jsonl
+    validation_tasks_path: ${OELLM_RL_DATA}/tool_use/search_qa_val.jsonl
+    tools: [web]
+    web_autostart:
+      store: /tmp/oellm_rl_web/web.sqlite
+      port: 8765
+    episode:
+      max_turns: 12
+      max_context_tokens: 32768
+      max_tokens_per_turn: 4096
+      max_tool_output_chars: 6000
+    invalid_call_penalty: 0.05
+    tokenizer_path: ${OELLM_RL_TOKENIZER}
+    seed: 0
+  weight: 0.3
+- agent_type: OellmToolUseAgent
+  agent_args:
+    env_id: tool_mock_api
+    tasks_path: ${OELLM_RL_DATA}/tool_use/mock_api_train.jsonl
+    validation_tasks_path: ${OELLM_RL_DATA}/tool_use/mock_api_val.jsonl
+    tools: []          # the tools come from each task's mock_api spec
+    episode:
+      max_turns: 10
+      max_context_tokens: 16384
+      max_tokens_per_turn: 4096
+    invalid_call_penalty: 0.05
+    tokenizer_path: ${OELLM_RL_TOKENIZER}
+    seed: 0
+  weight: 0.2

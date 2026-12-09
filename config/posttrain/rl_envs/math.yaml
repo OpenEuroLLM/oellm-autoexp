@@ -1,0 +1,14 @@
+# Megatron-RL environment config (train_rl.py --langrl-env-config), the list format of
+# WeightedMultiTask.from_config. Agents are allowlisted in megatron/rl/agent/registry.py and
+# live in oellm_autoexp/rl/agents.py (the repo root must be on PYTHONPATH).
+# Task files are prepared offline (no HF downloads on MN5 compute nodes); paths expand
+# environment variables, so export OELLM_RL_DATA=<task root> in the step script.
+# Rows: {"id", "problem" | "prompt" | "messages", "answer"}; boxed final answers.
+- agent_type: OellmMathAgent
+  agent_args:
+    env_id: math
+    tasks_path: ${OELLM_RL_DATA}/math/train.jsonl
+    validation_tasks_path: ${OELLM_RL_DATA}/math/val.jsonl
+    seed: 0
+    format_reward: 0.0
+  weight: 1.0

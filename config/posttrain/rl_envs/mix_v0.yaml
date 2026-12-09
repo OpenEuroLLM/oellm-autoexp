@@ -1,0 +1,43 @@
+# First R1 mix (doc §6.2 order: math, code, IF, reading comprehension, tool use).
+# Weights are a starting point, to be set from the R0 pass rates.
+- agent_type: OellmMathAgent
+  agent_args:
+    env_id: math
+    tasks_path: ${OELLM_RL_DATA}/math/train.jsonl
+    validation_tasks_path: ${OELLM_RL_DATA}/math/val.jsonl
+  weight: 0.35
+- agent_type: OellmVerifiableAgent
+  agent_args:
+    env_id: code
+    tasks_path: ${OELLM_RL_DATA}/code/train.jsonl     # verifier: {type: code, mode: assert|functions|io}
+    validation_tasks_path: ${OELLM_RL_DATA}/code/val.jsonl
+    prompt_suffix: "Write your solution in a single ```python code block."
+    sandbox: {backend: auto, timeout_s: 20, cpu_time_s: 20, memory_mb: 2048, max_concurrency: 32,
+              workspace_root: /tmp/oellm_rl_ws}
+  weight: 0.2
+- agent_type: OellmVerifiableAgent
+  agent_args:
+    env_id: ifeval_style
+    tasks_path: ${OELLM_RL_DATA}/if/train.jsonl       # verifier: {type: ifeval, constraints: [...]}
+  weight: 0.15
+- agent_type: OellmVerifiableAgent
+  agent_args:
+    env_id: reading_qa
+    tasks_path: ${OELLM_RL_DATA}/qa/train.jsonl       # verifier: {type: qa, answers: [...]} ([] = unanswerable)
+  weight: 0.1
+- agent_type: OellmToolUseAgent
+  agent_args:
+    env_id: tool_fs
+    tasks_path: ${OELLM_RL_DATA}/tool_use/synth_fs_train.jsonl
+    tools: [fs, exec]
+    episode: {max_turns: 16, max_context_tokens: 32768, max_tokens_per_turn: 8192}
+    sandbox: {backend: auto, timeout_s: 30, max_concurrency: 32, workspace_root: /tmp/oellm_rl_ws}
+    invalid_call_penalty: 0.05
+  weight: 0.1
+- agent_type: OellmToolUseAgent
+  agent_args:
+    env_id: tool_mock_api
+    tasks_path: ${OELLM_RL_DATA}/tool_use/mock_api_train.jsonl
+    tools: []
+    episode: {max_turns: 10, max_context_tokens: 16384, max_tokens_per_turn: 4096}
+  weight: 0.1
