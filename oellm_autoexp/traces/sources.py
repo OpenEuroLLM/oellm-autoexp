@@ -67,7 +67,7 @@ def source_rows(src: Mapping[str, Any]) -> Iterator[dict]:
         yield from ds
         return
     pats = src["path"] if isinstance(src["path"], list) else [src["path"]]
-    files = sorted(f for p in pats for f in glob.glob(os.path.expanduser(os.path.expandvars(p))))
+    files = sorted({f for p in pats for f in glob.glob(os.path.expanduser(os.path.expandvars(p)), recursive=True)})
     if not files:
         raise FileNotFoundError(f"source {src.get('name')}: no files match {src['path']}")
     for f in files:
@@ -413,7 +413,13 @@ ADAPTERS: dict[str, tuple[Callable, str]] = {
 
 
 def _match(row: Mapping, where: Mapping | None) -> bool:
+    """Equality / membership filters; a key with a leading "!" negates (``{"!prompt_type": "benchmark"}``)."""
     for k, v in (where or {}).items():
+        if k.startswith("!"):
+            got = _get(row, k[1:])
+            if (got in v) if isinstance(v, list) else (got == v):
+                return False
+            continue
         got = _get(row, k)
         if isinstance(v, list):
             if got not in v:

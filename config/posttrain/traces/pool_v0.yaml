@@ -1,0 +1,56 @@
+# Prompt pool v0 (docs/nucleus_hybrid_posttraining/teacher_traces.md §2): the recommended first sources, field
+# mappings checked on 200-row samples of each (2026-12-10). $TRACES_SRC = the download dir (one sub dir per
+# dataset as snapshot_download writes it, or a <name>.jsonl sample). Prompts + references only.
+#   python scripts/posttrain/traces/traces.py pool --config config/posttrain/traces/pool_v0.yaml --out pool.jsonl
+sources:
+  - name: nemo_omr                     # nvidia/Nemotron-RL-math-OpenMathReasoning @219bf017 (CC-BY-4.0, AoPS)
+    path: ["$TRACES_SRC/Nemotron-RL-math-OpenMathReasoning.jsonl", "$TRACES_SRC/Nemotron-RL-math-OpenMathReasoning/**/*.parquet"]
+    adapter: math
+    licence: cc-by-4.0 (AoPS-derived)
+    fields: {prompt: question, answer: expected_answer}
+  - name: numina15                     # project-numina/NuminaMath-1.5 @1b05109f (Apache-2.0)
+    path: ["$TRACES_SRC/NuminaMath-1.5.jsonl", "$TRACES_SRC/NuminaMath-1.5/**/*.parquet"]
+    adapter: math
+    licence: apache-2.0
+    fields: {prompt: problem, answer: answer}
+    where: {question_type: math-word-problem, problem_is_valid: "Yes", solution_is_valid: "Yes", "!synthetic": "True"}
+    meta_fields: [source, problem_type]
+  - name: webinstruct                  # TIGER-Lab/WebInstruct-verified @3e8a350b (Apache-2.0); short exact answers only
+    path: ["$TRACES_SRC/WebInstruct-verified.jsonl", "$TRACES_SRC/WebInstruct-verified/**/*.parquet"]
+    adapter: math
+    domain: science
+    licence: apache-2.0
+    fields: {prompt: question, answer: answer, id: id}
+    where: {answer_type: [Float, Integer, Fraction, Expression, Percentage]}
+    meta_fields: [category, difficulty, answer_type]
+  - name: nemo_mcqa                    # nvidia/Nemotron-RL-knowledge-mcqa @3454c879 (CC-BY-4.0); prompt has options + "Answer: X"
+    path: ["$TRACES_SRC/Nemotron-RL-knowledge-mcqa.jsonl", "$TRACES_SRC/Nemotron-RL-knowledge-mcqa/**/*.parquet"]
+    adapter: mcq
+    licence: cc-by-4.0
+    fields: {prompt: responses_create_params.input.0.content, answer: expected_answer, options: __none__, id: uuid}
+    options: {suffix: ""}
+  - name: nemo_cc                      # nvidia/Nemotron-RL-coding-competitive_coding @97c48c48 (CC-BY(-SA)-4.0)
+    path: ["$TRACES_SRC/Nemotron-RL-coding-competitive_coding.jsonl", "$TRACES_SRC/Nemotron-RL-coding-competitive_coding/**/*.parquet"]
+    adapter: code
+    licence: cc-by-4.0 / cc-by-sa-4.0 (card and YAML disagree)
+    fields: {prompt: responses_create_params.input.0.content, tests: verifier_metadata.unit_tests, id: hash_id}
+    options: {suffix: "", max_cases: 20, timeout_s: 10}
+    meta_fields: [dataset, source]
+  - name: taco_verified                # likaixin/TACO-verified @9e68575e (MIT; APPS MIT / CodeContests CC-BY parts)
+    path: ["$TRACES_SRC/TACO-verified.jsonl", "$TRACES_SRC/TACO-verified/**/*.parquet"]
+    adapter: code
+    licence: mit
+    fields: {prompt: question, tests: input_output, id: id}
+    options: {max_cases: 20, timeout_s: 10}
+    meta_fields: [difficulty, source]
+  - name: if_multi                     # allenai/IF_multi_constraints_upto5 @2e3a7740 (ODC-BY); IFTrain ids are skipped
+    path: ["$TRACES_SRC/IF_multi_constraints_upto5.jsonl", "$TRACES_SRC/IF_multi_constraints_upto5/**/*.parquet"]
+    adapter: ifeval
+    licence: odc-by
+    fields: {prompt: messages, ground_truth: ground_truth, id: key}
+    language: multi                    # base prompts from Tulu 3.9 + Aya: not all English
+  - name: nemo_if                      # nvidia/Nemotron-RL-instruction_following @e9eb9f74 (ODC-BY)
+    path: ["$TRACES_SRC/Nemotron-RL-instruction_following.jsonl", "$TRACES_SRC/Nemotron-RL-instruction_following/**/*.parquet"]
+    adapter: ifeval
+    licence: odc-by
+    fields: {prompt: prompt, id: id}
