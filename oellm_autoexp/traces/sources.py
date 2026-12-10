@@ -165,6 +165,9 @@ def adapt_math(row: Mapping, fields: Mapping, opts: Mapping) -> dict:
             ans = extract_boxed(sol)
     if isinstance(ans, list) and len(ans) == 1:
         ans = ans[0]
+    if ans is not None and opts.get("answer_regex"):  # e.g. GSM8K "#### 72": r"####\s*(.+)$"
+        m = re.search(opts["answer_regex"], str(ans), re.S | re.M)
+        ans = m.group(1).strip().replace(",", "") if m else None
     if ans is None or (isinstance(ans, str) and not ans.strip()):
         raise Skip("no answer")
     ans = str(ans).strip()

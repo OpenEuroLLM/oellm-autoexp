@@ -116,12 +116,23 @@ def near_duplicate_groups(sigs: np.ndarray, bands: int = 16, threshold: float = 
     return [g for g in groups.values() if len(g) > 1]
 
 
+def default_text(it: PoolItem) -> str:
+    """The prompt; for agentic tasks plus the workspace and verifier (synthetic tool tasks share prompt
+    templates and differ only in their files / expected end state)."""
+    if it.task:
+        import json
+
+        extra = {k: it.task.get(k) for k in ("workspace", "verifier", "mock_api") if it.task.get(k)}
+        return it.user_text() + "\n" + json.dumps(extra, sort_keys=True, ensure_ascii=False)[:20000]
+    return it.user_text()
+
+
 def dedup(items: Sequence[PoolItem], threshold: float = 0.8, num_perm: int = 128, bands: int = 16,
           priority: Callable[[PoolItem], float] | None = None, workers: int = 1,
           text_fn: Callable[[PoolItem], str] | None = None) -> tuple[list[PoolItem], dict]:
     """Exact then near-duplicate removal. Returns (kept items, stats); the kept representative
     of a group records ``meta.dup_of`` of nobody and ``meta.n_dups`` = removed members."""
-    text_fn = text_fn or (lambda it: it.user_text())
+    text_fn = text_fn or default_text
     prio = priority or (lambda it: 0.0)
     # exact
     best: dict[str, int] = {}

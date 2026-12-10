@@ -295,7 +295,11 @@ class Generator:
                 return
             exclude = set(st.correct_teachers) if (self.policy.diversify_hard and
                                                     difficulty_label(item) in ("hard", "unsolved")) else set()
-            t = self.picker.pick(item, exclude)
+            try:
+                t = self.picker.pick(item, exclude)
+            except ValueError:  # no teacher of this run serves the item (domain / agentic): leave it
+                self.counters["no_teacher"] += 1
+                return
             path = out_dir / t.name / f"{shard_name}.jsonl"
             try:
                 if item.task:
