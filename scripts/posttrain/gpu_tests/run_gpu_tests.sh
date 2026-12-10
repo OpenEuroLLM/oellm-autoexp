@@ -8,7 +8,8 @@
 # refit  the vLLM in-place refit of oellm_ambitious (vllm/distributed/weight_transfer/oellm_engine.py) on tiny
 #        random exports (vllm_parity.build_tiny: mHC, Engram per-stream gates, V layers; bf16 and fp8 experts):
 #        a server on GPU 1 (DP1, CUDA graphs on) / GPUs 2-3 (DP2 + EP), refit_check.py on GPU 0 pushes perturbed
-#        weights over NCCL and from disk and compares vLLM's prefill and decode logprobs with the HF model.
+#        weights over NCCL and from disk; the refitted server must score like a fresh server started on the
+#        perturbed weights (same kernels): prefill / decode logprobs and greedy tokens.
 # rl     end to end: a tiny Megatron model with every layer kind of the main run (tiny_ambitious_args.sh) is
 #        pretrained 4 steps on mock data (pretrain_hybrid.py, GPUs 0-1), exported (export_ambitious), served (GPUs 2-3, DP2 + EP);
 #        train_rl.py with --rl-inference-backend vllm then (a) pushes once by disk -- the pushed tensors must
@@ -83,6 +84,7 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
     for layout in "1 1 graphs" "2,3 2 eager"; do
       set -- $layout
       GPUS=$1 DP=$2 MODE=$3
+      FRESH=3; [ "$DP" = 2 ] && FRESH=1  # the fresh server on the perturbed export: a GPU the server leaves free
       EXTRA=""
       [ "$MODE" = eager ] && EXTRA="--enforce-eager"
       LOG=$WORK/vllm_${variant}_dp$DP.log
@@ -92,7 +94,8 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
         CHK=$WORK/refit_${variant}_dp$DP.log
         ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
           CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
-            --server http://127.0.0.1:8310 --mode nccl --workers "$DP" ) > "$CHK" 2>&1
+            --server http://127.0.0.1:8310 --mode nccl --workers "$DP" --fresh-gpu "$FRESH" \
+            --sync-dir "$WORK/refit_sync_$variant" --hf ) > "$CHK" 2>&1
         report_check "$CHK" "$variant dp$DP"
       else
         note "REFIT FAIL $variant dp$DP: server did not start ($LOG)"
@@ -106,7 +109,8 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
       CHK=$WORK/refit_${variant}_disk.log
       ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
         CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
-          --server http://127.0.0.1:8311 --mode disk --sync-dir "$WORK/refit_sync_$variant" ) > "$CHK" 2>&1
+          --server http://127.0.0.1:8311 --mode disk --sync-dir "$WORK/refit_sync_$variant" --fresh-gpu 3 \
+          --fresh-port 8398 ) > "$CHK" 2>&1
       report_check "$CHK" "$variant disk"
     else
       note "REFIT FAIL $variant disk: server did not start ($LOG)"

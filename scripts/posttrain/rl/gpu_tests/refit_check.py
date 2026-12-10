@@ -4,15 +4,17 @@
 A running vLLM server (scripts/posttrain/rl/vllm_server.sh) serves an HF export. This script, on one more
 GPU, plays the trainer:
 
-1. reference: the HF model (trust_remote_code, the export's own modeling code) scores a fixed prompt plus
-   the tokens vLLM generates greedily -- vLLM's prompt logprobs (prefill path) and sampled-token logprobs
-   (decode path, CUDA graphs unless the server runs eager) must match it within bf16 tolerance;
-2. perturb every float tensor of the export except the Engram tables (deterministically), push it to the
+1. perturb every float tensor of the export except the Engram tables (deterministically), push it to the
    server -- over NCCL from this process (megatron/rl/vllm/nccl.py, vLLM's packed wire format) or as
-   safetensors (disk) -- and load the same tensors into the HF model;
-3. score again: vLLM must now match the perturbed reference (and no longer the original one).
+   safetensors (disk);
+2. write the same perturbed weights as an export of their own and start a FRESH vLLM server on it (another
+   GPU, same kernels and settings);
+3. the refitted server must score a fixed prompt plus its greedy continuation like the fresh one: prompt
+   logprobs (prefill path) and decode logprobs (CUDA graphs unless eager) within --tol, identical greedy
+   tokens -- and differently from before the push. The HF model (the export's own modeling code) is scored
+   too, as information only: per-token parity on a random tiny model is dominated by MoE routing flips.
 
-    python refit_check.py --export <dir> --server http://127.0.0.1:8300 --mode nccl --workers 2
+    python refit_check.py --export <dir> --server http://127.0.0.1:8300 --mode nccl --workers 2 --fresh-gpu 3
 
 Prints REFIT_CHECK PASS / FAIL lines; exit status 1 on any failure.
 """
@@ -71,14 +73,14 @@ def hf_score(model, ids: list[int]) -> torch.Tensor:
     return torch.log_softmax(logits, -1).gather(-1, x[0, 1:, None])[:, 0].cpu()
 
 
-def load_export(export: Path, device) -> dict[str, torch.Tensor]:
+def load_export(export: Path, device, keep_tables: bool = False) -> dict[str, torch.Tensor]:
     from safetensors import safe_open
 
     tensors = {}
     for f in sorted(export.glob("*.safetensors")):
         with safe_open(str(f), "pt", device=str(device)) as fh:
             for k in fh.keys():  # noqa: SIM118
-                if TABLE not in k:
+                if keep_tables or TABLE not in k:
                     tensors[k] = fh.get_tensor(k)
     return tensors
 
@@ -135,6 +137,47 @@ def push_disk(server: str, tensors: dict[str, torch.Tensor], sync_dir: Path, ver
     ctl.post("/finish_weight_update", {"weight_version": version})
 
 
+def write_export(src: Path, tensors: dict[str, torch.Tensor], out: Path) -> Path:
+    """src's config / code / tokenizer + its tensors with ``tensors`` replacing theirs, as one shard."""
+    import shutil
+
+    from safetensors.torch import save_file
+
+    out.mkdir(parents=True, exist_ok=True)
+    for f in src.iterdir():
+        if f.is_file() and not f.name.endswith(".safetensors") and f.name != "model.safetensors.index.json":
+            shutil.copy2(f, out / f.name)
+    full = {k: v.cpu() for k, v in load_export(src, "cpu", keep_tables=True).items()}
+    full.update({k: v.cpu() for k, v in tensors.items()})
+    save_file({k: v.contiguous() for k, v in full.items()}, str(out / "model.safetensors"), metadata={"format": "pt"})
+    return out
+
+
+def start_fresh_server(export: Path, gpu: int, port: int, log: Path):
+    import subprocess
+
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), RL_VLLM_DP="1", RL_VLLM_MAX_MODEL_LEN="4096",
+               RL_VLLM_GPU_MEM="0.5")
+    script = Path.cwd() / "scripts/posttrain/rl/vllm_server.sh"  # run from the repo / snapshot root
+    if not script.exists():
+        script = ROOT / "scripts/posttrain/rl/vllm_server.sh"
+    proc = subprocess.Popen(["bash", str(script), str(export), str(port)],
+                            stdout=open(log, "w"), stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    ctl = VLLMServerControl(f"http://127.0.0.1:{port}")
+    ctl.wait_healthy(deadline_s=900, poll_s=5)
+    return proc
+
+
+def stop_server(proc) -> None:
+    import signal
+
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.wait(timeout=60)
+    except Exception:  # noqa: BLE001
+        os.killpg(proc.pid, signal.SIGKILL)
+
+
 def compare(tag: str, a: torch.Tensor, b: torch.Tensor, tol: float) -> bool:
     d = (a - b).abs().max().item()
     ok = d <= tol
@@ -150,9 +193,12 @@ def main() -> int:
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--sync-dir", type=Path, default=None)
     p.add_argument("--buffer-mb", type=int, default=64)
-    p.add_argument("--tol", type=float, default=0.08)
+    p.add_argument("--tol", type=float, default=0.02, help="refit vs fresh server (same kernels, same weights)")
     p.add_argument("--scale", type=float, default=0.05)
     p.add_argument("--max-tokens", type=int, default=24)
+    p.add_argument("--fresh-gpu", type=int, default=3, help="GPU for the fresh server on the perturbed export")
+    p.add_argument("--fresh-port", type=int, default=8399)
+    p.add_argument("--hf", action="store_true", help="also score with the HF model (information only)")
     p.add_argument("--reset", action="store_true",
                    help="push the export's own weights first (a server an earlier check already refitted)")
     a = p.parse_args()
@@ -171,8 +217,6 @@ def main() -> int:
     else:  # a tiny random export (vllm_parity.build_tiny, 1024-token vocabulary): a fixed id prompt
         g = torch.Generator().manual_seed(7)
         prompt = [1] + torch.randint(3, vocab, (47,), generator=g).tolist()
-    model = AutoModelForCausalLM.from_pretrained(a.export, trust_remote_code=True, torch_dtype=torch.bfloat16).to(dev)
-    model.eval()
     ok = True
 
     def push(tensors, version):
@@ -191,28 +235,44 @@ def main() -> int:
 
     if a.reset:
         push(load_export(a.export, dev), "0")
-    gen, dec, pro = vllm_score(a.server, prompt, a.max_tokens)
-    ref = hf_score(model, prompt + gen)
-    ok &= compare("before/prefill", torch.tensor(pro), ref[: len(prompt) - 1], a.tol)
-    ok &= compare("before/decode", torch.tensor(dec), ref[len(prompt) - 1:], a.tol)
-    base_pro = torch.tensor(pro)
+    gen0, dec0, pro0 = vllm_score(a.server, prompt, a.max_tokens)
 
     tensors = perturb(load_export(a.export, dev), a.scale)
     push(tensors, "1")
-    missing, unexpected = model.load_state_dict({k: v for k, v in tensors.items()}, strict=False)
-    stray = [k for k in missing if TABLE not in k and "sign_table" not in k and "token_map" not in k]
-    if stray or unexpected:
-        print(f"REFIT_CHECK FAIL hf load: missing {stray[:5]} unexpected {list(unexpected)[:5]}")
-        ok = False
+    gen1, dec1, pro1 = vllm_score(a.server, prompt, a.max_tokens)
 
-    gen2, dec2, pro2 = vllm_score(a.server, prompt, a.max_tokens)
-    ref2 = hf_score(model, prompt + gen2)
-    ok &= compare(f"after-{a.mode}/prefill", torch.tensor(pro2), ref2[: len(prompt) - 1], a.tol)
-    ok &= compare(f"after-{a.mode}/decode", torch.tensor(dec2), ref2[len(prompt) - 1:], a.tol)
-    moved = (torch.tensor(pro2) - base_pro).abs().max().item()
-    changed = moved > 3 * a.tol
-    print(f"REFIT_CHECK {'PASS' if changed else 'FAIL'} after-{a.mode}/changed: prompt logprobs moved {moved:.4f}")
+    work = (a.sync_dir or a.export.parent / "refit_sync") / f"fresh_{a.mode}_{a.export.name}"
+    fresh_export = write_export(a.export, tensors, work / "export")
+    proc = start_fresh_server(fresh_export, a.fresh_gpu, a.fresh_port, work / "fresh_server.log")
+    try:
+        genf, decf, prof = vllm_score(f"http://127.0.0.1:{a.fresh_port}", prompt, a.max_tokens)
+        # the fresh server's logprobs of the refitted server's continuation (teacher-forced)
+        _, _, prof_on1 = vllm_score(f"http://127.0.0.1:{a.fresh_port}", prompt + gen1, 1)
+    finally:
+        stop_server(proc)
+
+    ok &= compare(f"{a.mode}/prefill refit == fresh", torch.tensor(pro1), torch.tensor(prof), a.tol)
+    n = len(prompt) - 1
+    same = gen1 == genf
+    if same:  # both decode paths on the same tokens
+        ok &= compare(f"{a.mode}/decode refit == fresh", torch.tensor(dec1), torch.tensor(decf), a.tol)
+    else:  # the fresh server's prefill on the refitted server's tokens (prefill vs decode numerics)
+        ok &= compare(f"{a.mode}/decode refit == fresh (teacher-forced)", torch.tensor(dec1),
+                      torch.tensor(prof_on1[n:n + len(dec1)]), 5 * a.tol)
+    print(f"REFIT_CHECK {'PASS' if same else 'FAIL'} {a.mode}/greedy refit == fresh: "
+          f"{'identical' if same else f'first mismatch at {next(i for i, (x, y) in enumerate(zip(gen1, genf)) if x != y) if any(x != y for x, y in zip(gen1, genf)) else min(len(gen1), len(genf))}'}")
+    ok &= same
+    moved = (torch.tensor(pro1) - torch.tensor(pro0)).abs().max().item()
+    changed = moved > 10 * a.tol
+    print(f"REFIT_CHECK {'PASS' if changed else 'FAIL'} {a.mode}/changed: prompt logprobs moved {moved:.4f}")
     ok &= changed
+
+    if a.hf:  # information only (routing flips on random tiny models)
+        model = AutoModelForCausalLM.from_pretrained(fresh_export, trust_remote_code=True,
+                                                     torch_dtype=torch.bfloat16).to(dev).eval()
+        ref = hf_score(model, prompt + gen1)
+        d = (torch.tensor(pro1) - ref[:n])
+        print(f"REFIT_INFO hf vs refit prefill: mean {d.mean().item():+.4f} max |d| {d.abs().max().item():.3f}")
     print(f"REFIT_CHECK {'ALL PASS' if ok else 'SOME FAILED'} ({a.mode})", flush=True)
     return 0 if ok else 1
 
