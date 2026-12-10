@@ -55,7 +55,18 @@ from .store import Page, PageStore, html_to_text
 
 logger = logging.getLogger(__name__)
 
-USER_AGENT = "oellm-offline-web-recorder/1.0 (research; contact: see project page)"
+UA_TOKEN = "oellm-offline-web-recorder"  # product token matched against robots.txt groups
+PROJECT_URL = "https://openeurollm.eu/"
+# TODO(mailbox): add the crawler contact address (e.g. crawler@openeurollm.eu) once it exists
+USER_AGENT = (f"{UA_TOKEN}/1.0 (+{PROJECT_URL}; research crawler building an offline web cache "
+              "for RL tool-use environments; honours robots.txt, X-Robots-Tag, TDMRep)")
+# robots / X-Robots-Tag directives that opt a text page out of our cache: noai (no AI use),
+# none / noindex (not to be indexed or kept), noarchive (we serve cached copies). noimageai
+# concerns images only, which are never recorded: it is counted, not enforced.
+OPTOUT_DIRECTIVES = ("noai", "none", "noindex", "noarchive")
+_SCOPED_DIRECTIVE = re.compile(r"^\s*([A-Za-z0-9_*-]+)\s*:\s*(.+)$")
+_DIRECTIVES_WITH_VALUE = {"unavailable_after", "max-snippet", "max-image-preview",
+                          "max-video-preview"}
 TEXT_TYPES = ("text/html", "application/xhtml+xml", "text/plain", "application/json",
               "text/markdown", "text/csv", "application/xml", "text/xml")
 
@@ -148,11 +159,14 @@ class _RecordingRedirects(urllib.request.HTTPRedirectHandler):
 
 def _get(url: str, accept: str = "*/*", headers: Mapping[str, str] | None = None,
          timeout: float = 20.0, max_bytes: int = 2 << 20, truncate: bool = True,
-         chain: list | None = None) -> tuple[int, str, str, str]:
+         chain: list | None = None, user_agent: str | None = None,
+         resp_headers: list | None = None) -> tuple[int, str, str, str]:
     """(status, final_url, body_text, content_type). Raises URLError on network errors and
     :class:`TooLarge` for bodies over ``max_bytes`` unless ``truncate``. Redirect hops are
-    appended to ``chain`` as (from, status, to)."""
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept,
+    appended to ``chain`` as (from, status, to); the final response's headers to
+    ``resp_headers`` as (name, value) pairs."""
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent or USER_AGENT,
+                                               "Accept": accept,
                                                **(headers or {})})
     redirects = _RecordingRedirects()
     opener = urllib.request.build_opener(redirects)
@@ -165,6 +179,8 @@ def _get(url: str, accept: str = "*/*", headers: Mapping[str, str] | None = None
             chain.extend(redirects.chain)
     with resp:
         status = resp.status if hasattr(resp, "status") else resp.code
+        if resp_headers is not None:
+            resp_headers.extend(resp.headers.items())
         ctype = resp.headers.get("Content-Type", "") or ""
         length = resp.headers.get("Content-Length")
         if not truncate and length and length.isdigit() and int(length) > max_bytes:
@@ -183,6 +199,63 @@ def _get(url: str, accept: str = "*/*", headers: Mapping[str, str] | None = None
         except LookupError:
             body = raw.decode("utf-8", "replace")
         return status, resp.geturl() if hasattr(resp, "geturl") else url, body, ctype
+
+
+def robots_directives(values: Iterable[str], ua_token: str = UA_TOKEN) -> set[str]:
+    """Directives of X-Robots-Tag values / meta robots contents that apply to us: unscoped
+    ones, and those scoped to our token or ``*`` (``"otherbot: noindex"`` does not)."""
+    out: set[str] = set()
+    for value in values:
+        scope = None
+        for part in value.split(","):
+            m = _SCOPED_DIRECTIVE.match(part)
+            if m and m.group(1).lower() not in _DIRECTIVES_WITH_VALUE:
+                scope, part = m.group(1).lower(), m.group(2)
+            token = part.strip().lower().split(":")[0].strip()
+            if token and (scope is None or scope in ("*", ua_token.lower())):
+                out.add(token)
+    return out
+
+
+class _MetaParser(HTMLParser):
+    """<meta name=... content=...> of a page (robots, <ua token>, tdm-reservation, tdm-policy)."""
+
+    def __init__(self):
+        super().__init__()
+        self.meta: list[tuple[str, str]] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "meta":
+            a = {k.lower(): (v or "") for k, v in attrs}
+            if a.get("name"):
+                self.meta.append((a["name"].strip().lower(), a.get("content", "")))
+        elif tag == "body":
+            raise StopIteration
+
+
+def html_meta(html: str) -> list[tuple[str, str]]:
+    parser = _MetaParser()
+    try:
+        parser.feed(html[:200_000])
+    except (StopIteration, Exception):  # noqa: BLE001 -- head parsed, or malformed markup
+        pass
+    return parser.meta
+
+
+def tdmrep_reserved(rules, path: str) -> bool | None:
+    """TDMRep ``/.well-known/tdmrep.json`` rules (a list of {location, tdm-reservation}):
+    the first rule whose location pattern (``*`` wildcards) matches ``path`` decides."""
+    import fnmatch
+
+    for rule in rules if isinstance(rules, list) else []:
+        if not isinstance(rule, Mapping):
+            continue
+        loc = str(rule.get("location", ""))
+        if loc and not loc.startswith("/"):
+            loc = "/" + loc
+        if fnmatch.fnmatchcase(path, loc) or fnmatch.fnmatchcase(path, loc.rstrip("*") + "*"):
+            return str(rule.get("tdm-reservation", "0")).strip() == "1"
+    return None
 
 
 class _LinkParser(HTMLParser):
@@ -229,9 +302,17 @@ class Recorder:
                  respect_robots: bool = True, min_host_interval_s: float = 1.0,
                  timeout_s: float = 20.0, max_bytes: int = 2 << 20,
                  skip_failed: bool = True, max_crawl_delay_s: float = 30.0,
-                 link_filter: Callable[[str, str], bool] | None = None):
+                 link_filter: Callable[[str, str], bool] | None = None,
+                 user_agent: str = USER_AGENT, ua_token: str = UA_TOKEN,
+                 respect_tdm: bool = True):
         """``link_filter(page_url, link) -> bool`` chooses followed links (default: same
-        host). ``skip_failed``: do not retry URLs in the store's fetch_log."""
+        host). ``skip_failed``: do not retry URLs in the store's fetch_log.
+
+        Opt-outs honoured (each skip is logged in the store's crawl_log with its reason and
+        counted as ``optout:<reason>``): robots.txt (5xx / 429 / unreachable robots.txt =
+        disallow all, RFC 9309 2.3.1.4; 4xx = allow all), ``X-Robots-Tag`` and
+        ``<meta name="robots">`` with one of ``OPTOUT_DIRECTIVES``, TDMRep
+        (``tdm-reservation: 1`` header or meta, ``/.well-known/tdmrep.json``)."""
         self.store = store
         self.search_backend = search or SearchBackend()
         self.respect_robots = respect_robots
@@ -241,32 +322,97 @@ class Recorder:
         self.skip_failed = skip_failed
         self.max_crawl_delay_s = max_crawl_delay_s
         self.link_filter = link_filter or (lambda page, link: same_host_filter(page)(link))
+        self.user_agent = user_agent
+        self.ua_token = ua_token
+        self.respect_tdm = respect_tdm
         self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
+        self._robots_state: dict[str, str] = {}
+        self._tdmrep: dict[str, object] = {}
         self._last_hit: dict[str, float] = {}
         self._host_interval: dict[str, float] = {}
         self._lock = threading.Lock()
         self.counts: collections.Counter = collections.Counter()
 
-    def _allowed(self, url: str) -> bool:
+    def _robots_check(self, url: str) -> str | None:
+        """None if robots.txt allows ``url``, else the reason (robots | robots-unreachable)."""
         if not self.respect_robots:
-            return True
+            return None
         parts = urllib.parse.urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
         with self._lock:
             if origin not in self._robots:
                 rp = urllib.robotparser.RobotFileParser()
+                state = "ok"
                 try:
-                    status, _, body, _ = _get(origin + "/robots.txt", timeout=self.timeout_s)
-                    rp.parse(body.splitlines() if status < 400 else [])
-                except (OSError, urllib.error.URLError):
-                    rp.parse([])
+                    status, _, body, _ = _get(origin + "/robots.txt", timeout=self.timeout_s,
+                                              user_agent=self.user_agent)
+                    if status >= 500 or status == 429:  # unreachable: disallow all
+                        rp.disallow_all, state = True, "unreachable"
+                    elif status >= 400:  # unavailable: allow all
+                        rp.parse([])
+                    else:
+                        rp.parse(body.splitlines())
+                except (OSError, urllib.error.URLError, ValueError):
+                    rp.disallow_all, state = True, "unreachable"
                 self._robots[origin] = rp
-                delay = rp.crawl_delay(USER_AGENT)
+                self._robots_state[origin] = state
+                delay = None if rp.disallow_all else rp.crawl_delay(self.ua_token)
                 if delay:
                     self._host_interval[parts.netloc] = min(float(delay),
                                                             self.max_crawl_delay_s)
             rp = self._robots[origin]
-        return rp.can_fetch(USER_AGENT, url)
+            state = self._robots_state[origin]
+        if rp.can_fetch(self.ua_token, url):
+            return None
+        return "robots-unreachable" if state == "unreachable" else "robots"
+
+    def _allowed(self, url: str) -> bool:
+        return self._robots_check(url) is None
+
+    def _tdmrep_rules(self, url: str):
+        parts = urllib.parse.urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc}"
+        with self._lock:
+            if origin in self._tdmrep:
+                return self._tdmrep[origin]
+        rules = None
+        try:
+            status, _, body, _ = _get(origin + "/.well-known/tdmrep.json",
+                                      accept="application/json", timeout=self.timeout_s,
+                                      user_agent=self.user_agent, max_bytes=256 << 10)
+            if status == 200:
+                rules = json.loads(body)
+        except (OSError, urllib.error.URLError, ValueError):
+            rules = None
+        with self._lock:
+            self._tdmrep[origin] = rules
+        return rules
+
+    def _optout(self, url: str, headers: list, html: str | None) -> str | None:
+        """Reason a fetched page must not be kept (TDM / indexing opt-out), or None."""
+        if not self.respect_tdm:
+            return None
+        hdr = [(k.lower(), v) for k, v in headers]
+        if any(k == "tdm-reservation" and v.strip() == "1" for k, v in hdr):
+            return "tdm-reservation-header"
+        directives = robots_directives([v for k, v in hdr if k == "x-robots-tag"], self.ua_token)
+        if "noimageai" in directives:
+            self.counts["noimageai-seen"] += 1
+        for d in OPTOUT_DIRECTIVES:
+            if d in directives:
+                return f"x-robots-tag:{d}"
+        if html:
+            meta = html_meta(html)
+            if any(n == "tdm-reservation" and c.strip() == "1" for n, c in meta):
+                return "tdm-reservation-meta"
+            directives = robots_directives(
+                [c for n, c in meta if n in ("robots", self.ua_token.lower())], self.ua_token)
+            for d in OPTOUT_DIRECTIVES:
+                if d in directives:
+                    return f"meta-robots:{d}"
+        if tdmrep_reserved(self._tdmrep_rules(url), urllib.parse.urlsplit(url).path or "/"):
+            return "tdmrep-json"
+        return None
 
     def _throttle(self, url: str) -> None:
         host = urllib.parse.urlsplit(url).netloc
@@ -282,15 +428,18 @@ class Recorder:
 
     def fetch_full(self, url: str) -> FetchResult:
         """Fetch live (no store)."""
-        if not self._allowed(url):
-            logger.info("robots.txt disallows %s", url)
-            return FetchResult(None, failure="robots")
+        why = self._robots_check(url)
+        if why:
+            logger.info("%s: skip %s", why, url)
+            return FetchResult(None, failure=why)
         self._throttle(url)
         chain: list = []
+        headers: list = []
         try:
             status, final_url, body, ctype = _get(url, timeout=self.timeout_s,
                                                   max_bytes=self.max_bytes, truncate=False,
-                                                  chain=chain)
+                                                  chain=chain, user_agent=self.user_agent,
+                                                  resp_headers=headers)
         except TooLarge as exc:
             logger.info("skip too large %s (%s)", url, exc)
             return FetchResult(None, chain=chain, failure="too-large")
@@ -299,13 +448,21 @@ class Recorder:
             return FetchResult(None, chain=chain, failure="network")
         if status >= 500 or status == 429:
             return FetchResult(None, chain=chain, failure=f"server-error:{status}")
+        if final_url and final_url != url:  # the page actually served must be allowed too
+            why = self._robots_check(final_url)
+            if why:
+                return FetchResult(None, chain=chain, failure=why)
         base_type = ctype.split(";")[0].strip().lower()
         if base_type and base_type not in TEXT_TYPES:
             logger.info("skip non-text %s (%s)", url, base_type)
             return FetchResult(None, chain=chain, failure="non-text")
-        if base_type in ("text/html", "application/xhtml+xml") or (
-            not base_type and "<html" in body[:2000].lower()
-        ):
+        is_html = base_type in ("text/html", "application/xhtml+xml") or (
+            not base_type and "<html" in body[:2000].lower())
+        why = self._optout(final_url or url, headers, body if is_html else None)
+        if why:
+            logger.info("opt-out %s: skip %s", why, url)
+            return FetchResult(None, chain=chain, failure=why)
+        if is_html:
             title, text = html_to_text(body)
             page = Page(url=final_url or url, final_url=final_url, status=status,
                         content_type="text/html", title=title, text=text, html=body,
@@ -325,10 +482,15 @@ class Recorder:
         for src, code, dst in res.chain:
             self.store.put_redirect(src, dst, code)
         if res.page is None:
-            self.store.log_failure(url, res.failure or "unknown")
+            reason = res.failure or "unknown"
+            self.store.log_failure(url, reason)
+            self.store.log_decision(url, "skipped", reason, self.user_agent)
+            if is_optout(reason):
+                self.counts[f"optout:{reason}"] += 1
             return
         aliases = [url] if not res.chain else []  # hops are redirect rows instead
         self.store.put(res.page, aliases=aliases)
+        self.store.log_decision(url, "stored", "allowed", self.user_agent)
 
     def record_url(self, url: str, follow_links: int = 0) -> Page | None:
         existing = self.store.get(url)
@@ -388,7 +550,16 @@ class Recorder:
                 if i % 500 == 0:
                     logger.info("%d/%d seeds, %.1f/s, %s", i, len(seeds),
                                 i / (time.monotonic() - t0), dict(self.counts))
+        logger.info("opt-outs honoured: %s", self.optout_stats())
         return counts
+
+    def optout_stats(self) -> dict:
+        return {k.split(":", 1)[1]: v for k, v in sorted(self.counts.items())
+                if k.startswith("optout:")}
+
+
+def is_optout(reason: str) -> bool:
+    return reason.startswith(("robots", "x-robots-tag", "meta-robots", "tdm"))
 
 
 def interleave_by_host(seeds: list[Mapping]) -> list[Mapping]:
@@ -442,6 +613,9 @@ def main(argv=None) -> int:
     ap.add_argument("--policy", default=None,
                     help="url policy json (urls.py) for --follow-policy policy")
     ap.add_argument("--limit", type=int, default=0, help="only the first N seeds")
+    ap.add_argument("--user-agent", default=USER_AGENT,
+                    help="User-Agent header (keep a contact URL / address in it)")
+    ap.add_argument("--ua-token", default=UA_TOKEN, help="token matched in robots.txt")
     ap.add_argument("--max-per-host", type=int, default=0,
                     help="at most N url seeds per host (sample crawls)")
     args = ap.parse_args(argv)
@@ -476,9 +650,11 @@ def main(argv=None) -> int:
     rec = Recorder(store, make_search_backend(args.search_backend),
                    respect_robots=not args.no_robots, min_host_interval_s=args.min_host_interval,
                    timeout_s=args.timeout, max_bytes=args.max_bytes,
-                   skip_failed=not args.retry_failed, link_filter=link_filter)
+                   skip_failed=not args.retry_failed, link_filter=link_filter,
+                   user_agent=args.user_agent, ua_token=args.ua_token)
     print(json.dumps(rec.record_seeds(seeds, args.k, args.follow_links, args.workers)))
     print(json.dumps(dict(rec.counts)))
+    print(json.dumps({"optouts_honoured": rec.optout_stats()}))
     print(json.dumps(store.stats()))
     return 0
 

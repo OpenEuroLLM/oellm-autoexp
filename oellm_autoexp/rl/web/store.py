@@ -12,6 +12,12 @@ Tables
   fetch_log(url_key PRIMARY KEY, url, reason, status, ts)
                                                   -- recorder misses (robots, too large, ...),
                                                   -- so a resumed run skips them
+  crawl_log(url_key PRIMARY KEY, url, decision, reason, user_agent, ts)
+                                                  -- every crawl decision (stored / skipped
+                                                  -- + reason, incl. honoured opt-outs)
+  licenses(url_key PRIMARY KEY, license, license_url, attribution)
+                                                  -- per-page licence (dumps: CC BY-SA +
+                                                  -- the article history as attribution)
 
 ``search(query)`` returns a recorded SERP when the normalized query was recorded (only its
 cached results), else BM25 over all pages. ``get(url)`` returns the cached page (following
@@ -153,6 +159,9 @@ class Page:
     fetched_at: float = 0.0
     source: str = "web"
     aliases: tuple[str, ...] = ()  # put_many only: alternative URLs of this page
+    license: str = ""  # put_many only: e.g. "CC BY-SA 4.0"
+    license_url: str = ""
+    attribution: str = ""  # where authors are credited (e.g. the article's history URL)
 
     @property
     def is_redirect(self) -> bool:
@@ -201,6 +210,12 @@ CREATE TABLE IF NOT EXISTS serps(
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS fetch_log(
   url_key TEXT PRIMARY KEY, url TEXT, reason TEXT, status INTEGER, ts REAL
+);
+CREATE TABLE IF NOT EXISTS crawl_log(
+  url_key TEXT PRIMARY KEY, url TEXT, decision TEXT, reason TEXT, user_agent TEXT, ts REAL
+);
+CREATE TABLE IF NOT EXISTS licenses(
+  url_key TEXT PRIMARY KEY, license TEXT, license_url TEXT, attribution TEXT
 );
 """
 
@@ -298,6 +313,39 @@ class PageStore:
             conn.execute("INSERT OR REPLACE INTO fetch_log VALUES (?,?,?,?,?)",
                          (normalize_url(url), url, reason, status, time.time()))
 
+    def log_decision(self, url: str, decision: str, reason: str, user_agent: str = "") -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT OR REPLACE INTO crawl_log VALUES (?,?,?,?,?,?)",
+                         (normalize_url(url), url, decision, reason, user_agent, time.time()))
+
+    def decision(self, url: str) -> tuple[str, str] | None:
+        try:
+            row = self._conn().execute("SELECT decision, reason FROM crawl_log WHERE url_key=?",
+                                       (normalize_url(url),)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        return None if row is None else (row[0], row[1])
+
+    def license(self, url: str) -> dict | None:
+        try:
+            row = self._conn().execute(
+                "SELECT license, license_url, attribution FROM licenses WHERE url_key=?",
+                (normalize_url(url),)).fetchone()
+        except sqlite3.OperationalError:
+            return None
+        return None if row is None else {"license": row[0], "license_url": row[1],
+                                         "attribution": row[2]}
+
+    def set_license_for_source(self, source: str, license: str, license_url: str,
+                               attribution_suffix: str = "") -> int:
+        """Backfill licence rows for every page of ``source`` (attribution = url + suffix)."""
+        with self._conn() as conn:
+            cur = conn.execute(
+                """INSERT OR IGNORE INTO licenses(url_key, license, license_url, attribution)
+                   SELECT url_key, ?, ?, url || ? FROM pages WHERE source=? AND status < 300""",
+                (license, license_url, attribution_suffix, source))
+            return cur.rowcount
+
     def failure(self, url: str) -> str | None:
         """The recorded failure reason for ``url`` (None if never failed)."""
         try:
@@ -331,6 +379,10 @@ class PageStore:
                     conn.executemany(
                         """INSERT OR IGNORE INTO aliases(url_key, page_id)
                            SELECT ?, id FROM pages WHERE url_key=?""", alias_rows)
+                lic = [(row[0], p.license, p.license_url, p.attribution)
+                       for p, row in zip(buf, rows) if p.license]
+                if lic:
+                    conn.executemany("INSERT OR IGNORE INTO licenses VALUES (?,?,?,?)", lic)
             buf.clear()
 
         for page in pages:
@@ -373,6 +425,10 @@ class PageStore:
                                        ).fetchone()
                 if has_log:
                     conn.execute("INSERT OR IGNORE INTO fetch_log SELECT * FROM src.fetch_log")
+                for table in ("crawl_log", "licenses"):
+                    if conn.execute("SELECT 1 FROM src.sqlite_master WHERE name=?",
+                                    (table,)).fetchone():
+                        conn.execute(f"INSERT OR IGNORE INTO {table} SELECT * FROM src.{table}")
         finally:
             conn.execute("DETACH DATABASE src")
         return conn.execute("SELECT count(*) FROM pages").fetchone()[0] - before

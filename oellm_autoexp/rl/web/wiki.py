@@ -42,7 +42,11 @@ from typing import Iterable, Iterator
 from .store import Page, PageStore, html_to_text
 
 logger = logging.getLogger(__name__)
-USER_AGENT = "oellm-offline-web-ingest/1.0 (research; dump download)"
+USER_AGENT = "oellm-offline-web-ingest/1.0 (+https://openeurollm.eu/; research; dump download)"
+# Wikipedia text: CC BY-SA 4.0 (and GFDL); authors are credited by the article history.
+WIKI_LICENSE = "CC BY-SA 4.0"
+WIKI_LICENSE_URL = "https://creativecommons.org/licenses/by-sa/4.0/"
+WIKI_ATTRIBUTION_SUFFIX = "?action=history"
 
 
 def _open_url_or_file(src: str):
@@ -92,7 +96,8 @@ def iter_hf_parquet(paths: Iterable[str], source: str = "wikipedia",
             cols = batch.to_pydict()
             for url, title, text in zip(cols["url"], cols["title"], cols["text"]):
                 yield Page(url=url, title=title or "", text=text or "", content_type="text/html",
-                           source=source)
+                           source=source, license=WIKI_LICENSE, license_url=WIKI_LICENSE_URL,
+                           attribution=url + WIKI_ATTRIBUTION_SUFFIX)
                 n += 1
                 if limit and n >= limit:
                     return
@@ -133,7 +138,10 @@ def _parse_enterprise_line(args: tuple[bytes, bool]) -> tuple | None:
             aliases.append(r["url"])
         elif isinstance(r, dict) and r.get("name"):
             aliases.append(url.rsplit("/wiki/", 1)[0] + "/wiki/" + r["name"].replace(" ", "_"))
-    return url, title, text, body, tuple(aliases)
+    lic = (rec.get("license") or [{}])[0] if isinstance(rec.get("license"), list) else {}
+    license = (lic.get("identifier") or lic.get("name") or WIKI_LICENSE) if lic else WIKI_LICENSE
+    return url, title, text, body, tuple(aliases), (
+        license, (lic or {}).get("url") or WIKI_LICENSE_URL, url + WIKI_ATTRIBUTION_SUFFIX)
 
 
 def _iter_enterprise_lines(src: str) -> Iterator[bytes]:
@@ -162,9 +170,10 @@ def iter_enterprise(srcs: Iterable[str], source: str = "wikipedia", limit: int =
             for res in results:
                 if res is None:
                     continue
-                url, title, text, body, aliases = res
+                url, title, text, body, aliases, (lic, lic_url, attribution) = res
                 yield Page(url=url, title=title, text=text, html=body, content_type="text/html",
-                           source=source, aliases=aliases)
+                           source=source, aliases=aliases, license=lic, license_url=lic_url,
+                           attribution=attribution)
                 n += 1
                 if limit and n >= limit:
                     return

@@ -412,6 +412,12 @@ def main(argv=None) -> int:
     i.add_argument("files", nargs="+")
     f = sub.add_parser("finalize")
     f.add_argument("--store", required=True)
+    lc = sub.add_parser("license", help="backfill licence rows for all pages of a source")
+    lc.add_argument("--store", required=True)
+    lc.add_argument("--source", default="wikipedia")
+    lc.add_argument("--license", default="CC BY-SA 4.0")
+    lc.add_argument("--license-url", default="https://creativecommons.org/licenses/by-sa/4.0/")
+    lc.add_argument("--attribution-suffix", default="?action=history")
     m = sub.add_parser("merge", help="copy other stores into --store (first key wins)")
     m.add_argument("--store", required=True)
     m.add_argument("sources", nargs="+")
@@ -424,6 +430,11 @@ def main(argv=None) -> int:
         print(ingest_jsonl(PageStore(args.store), args.files, source=args.source), "pages")
     elif args.cmd == "finalize":
         finalize(args.store)
+    elif args.cmd == "license":
+        n = PageStore(args.store).set_license_for_source(args.source, args.license,
+                                                         args.license_url,
+                                                         args.attribution_suffix)
+        print(n, "licence rows")
     elif args.cmd == "merge":
         store = PageStore(args.store)
         for src in args.sources:
