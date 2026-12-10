@@ -35,12 +35,18 @@ rm -f /dev/shm/oellm_engram_* 2>/dev/null  # stale tables of a killed server
 # the server return the routed experts (all / those with a selection margin < OELLM_ROUTING_REPLAY_TAU)
 REPLAY=()
 [ "${OELLM_ROUTING_REPLAY:-off}" != off ] && REPLAY=(--enable-return-routed-experts)
-# prefix caching OFF by default. vLLM turns it on for hybrid models (mamba_cache_mode align), which also splits every
-# prefill at mamba-block boundaries: rollouts then differ from a no-cache server by bf16 chunking noise (the reuse
-# itself is exact: warm == cold bit for bit on the 84B slice; docs/nucleus_hybrid_posttraining/inference_speed.md
-# §G). The prefill it saves is < 1 % of a rollout. RL_VLLM_PREFIX_CACHING=1 re-enables it.
+# prefix caching ON (RL_VLLM_PREFIX_CACHING=0 turns it off): vLLM's mamba_cache_mode align checkpoints the CKDA /
+# Engram states every 544 tokens; a hit restores them exactly (bit-identical resend) and recomputes the tokens after the
+# last checkpoint. Dense retention (RL_VLLM_PREFIX_RETENTION, default None) also keeps the checkpoints passed during
+# decode, so turn k+1 of a multi-turn episode reuses turn k's output. Cost: about 1 % decode (scheduler bookkeeping) and
+# chunk-split float noise vs a no-cache server. Multi-turn hits need the episode on the same server + DP rank
+# (X-data-parallel-rank). docs/nucleus_hybrid_posttraining/prefix_caching.md
 PAR=(--data-parallel-size "$DP")
-[ "${RL_VLLM_PREFIX_CACHING:-0}" = 1 ] || PAR+=(--no-enable-prefix-caching)
+if [ "${RL_VLLM_PREFIX_CACHING:-1}" = 1 ]; then
+  PAR+=(--enable-prefix-caching --prefix-cache-retention-interval "${RL_VLLM_PREFIX_RETENTION:-None}")
+else
+  PAR+=(--no-enable-prefix-caching)
+fi
 [ "$DP" -gt 1 ] && PAR+=(--enable-expert-parallel)
 exec "$INFER_PY" -m vllm.entrypoints.openai.api_server --model "$MODEL" --trust-remote-code \
   --host 0.0.0.0 --port "$PORT" "${PAR[@]}" \
