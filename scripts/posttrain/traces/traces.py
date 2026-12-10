@@ -162,6 +162,8 @@ def main(argv=None) -> int:
     p.add_argument("--modes", nargs="+", default=["think"])
     p.add_argument("--identity", default="drop", choices=["drop", "strip", "keep"])
     p.add_argument("--pool")
+    p.add_argument("--exclude-teachers", nargs="*", default=[], help="drop these teachers' traces (licence)")
+    p.add_argument("--split-by-teacher", action="store_true", help="also write <out>.<teacher>.jsonl per teacher")
 
     p = sub.add_parser("translate")
     p.add_argument("--rows", required=True)
@@ -224,7 +226,7 @@ def main(argv=None) -> int:
     elif a.cmd == "select":
         st = P.stage_select(a.work, a.out, a.hard_keep, a.max_tokens)
     elif a.cmd == "convert":
-        st = P.stage_convert(a.selected, a.out, a.modes, a.identity, a.pool)
+        st = P.stage_convert(a.selected, a.out, a.modes, a.identity, a.pool, a.exclude_teachers, a.split_by_teacher)
     elif a.cmd == "translate":
         st = P.stage_translate(a.rows, a.out, a.url, a.model, P.load_yaml(a.config) if a.config else None,
                                a.pool, a.concurrency)

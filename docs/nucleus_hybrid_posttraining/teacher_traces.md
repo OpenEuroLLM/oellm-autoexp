@@ -41,6 +41,15 @@ Markers: **[V]** means verified (measured, or read from the source); **[est.]** 
 | MiniMax-M3.1-Flash (and M3) | "MINIMAX COMMUNITY LICENSE" | "Permission is hereby granted … to deal in the Software **for non-commercial purposes**". Commercial use of derivatives needs "Built with MiniMax M3" plus a notice, or written authorization above US$20M per year. There is a prohibited-use appendix (military, …). | **legal review needed.** Generating traces is non-commercial research, but whether an openly released student is a "derivative" is unclear. This is the least clean of the four. |
 | MiniMax-H3 | H3 Community Licence | V.3: outputs may not "improve any other artificial intelligence model". | not allowed (and not a text model) |
 
+**Per-teacher exclusion (AI Act review, `docs/aiact/copyright_policy.md` Q12).** Every trace and SFT row carries
+`meta.teacher`, `meta.repo` and `meta.revision`, and its SFT `source` is `traces_<teacher>`.
+- `traces.py convert --split-by-teacher` writes one SFT source file per teacher.
+- `--exclude-teachers minimax_m31flash [kimik31pro]` drops a teacher entirely.
+- The SFT mix can therefore leave out MiniMax (and Kimi) traces without regenerating.
+
+The decision is the user's / legal's. MiniMax M4 itself has no licence text yet, because the weights are
+unreleased; the quoted MiniMax clauses are those of M3 / M3.1-Flash.
+
 The full licence texts and cards were read from the repos. Copies: session scratchpad `teacher_survey/files/`.
 
 ### 1.3 Serving engines
@@ -93,12 +102,18 @@ tok/s per 8×H20). They are to be measured with the first job: `traces.py stats`
 
 - **MN5 quota before the transfer** (`bsc_quota`): ehpc533 gpfs_projects 320.6 / 341.8 TB, so ~21 TB headroom
   shared with the team. The teachers use 3.08 TB of it.
-- **Transfer to MN5:** `hpctransfer.py` failed for every chunk ("Connection closed by UNKNOWN port 65535"), even
-  though a single forwarded-agent `ssh`/`rsync` from JUPITER to `transfer1-4.bsc.es` works. The transfer
-  therefore runs as a JUPITER-side parallel per-file `rsync` (16 streams over transfer1-4, `--partial`, resumable).
+- **Transfer to MN5:** `hpctransfer.py` failed for every chunk ("Connection closed by UNKNOWN port 65535").
+  - Cause: JUPITER is reached only through the workstation's shared ssh ControlMaster (TOTP once). hpctransfer
+    opens many sessions on that master, and sshd's MaxSessions refuses them ("Session open refused by peer"),
+    so ssh falls back to a fresh login, which fails without TOTP.
+  - The transfer therefore runs as a JUPITER-side parallel per-file `rsync`: one mux session per driver, 16
+    streams over transfer1-4, `--partial`, resumable. Two drivers run (DS + MiniMax + GLM; Kimi).
   - Driver: `xfer_models_remote.sh`, started from the workstation through an `ssh -R` agent socket.
   - Each model is checked afterwards by a file-list + size comparison on MN5 (`<name>.XFER_OK`).
-  - Measured ~230 MB/s, i.e. ~3.7 h for the four models.
+  - Measured ~230 MB/s with one driver.
+  - Resume: re-run `ssh -R <sock>:$SSH_AUTH_SOCK jupiter "SSH_AUTH_SOCK=<sock> bash
+    /e/scratch/e-sta-openeurollm/poeppel1/models/xfer_models_remote.sh <names>"`. Finished files are skipped,
+    and partial files are continued.
 - **JUPITER location:**
   - Downloaded to `/e/scratch/e-sta-openeurollm/poeppel1/models/<name>`.
   - Then copied to `/e/data1/datasets/playground/mmlaion/oellm/production/hybrid_moe_bsc2/models/<name>`
@@ -157,13 +172,27 @@ datasets' own responses.
 - may not be redistributed: `lmsys/lmsys-chat-1m`;
 - the `lcbv5` config of DeepCoder, which consists of LiveCodeBench problems.
 
+**Mappings checked on real data:** `config/posttrain/traces/pool_v0.yaml`, run on 200-row samples of each source
+(2026-12-10).
+
+| source | kept / rows | main skip reason |
+|---|---|---|
+| nemo_omr | 197 / 200 | answer too long |
+| numina15 | 74 / 200 | 113 filtered (question type / validity / synthetic), 12 proofs |
+| webinstruct | 126 / 200 | 69 non-exact answer types |
+| nemo_mcqa | 200 / 200 | – |
+| nemo_cc | 100 / 100 | – |
+| taco_verified | 59 / 59 | – |
+| if_multi | 29 / 200 | IFTrain constraints we cannot check |
+| nemo_if | 44 / 200 | IFTrain constraints we cannot check |
+
 **Licence caveat:**
 - Most strong math and code sets take their prompts from AoPS, StackExchange (CC-BY-SA), Codeforces, AtCoder
   and similar sites. The datasets are CC-BY/Apache, but the sites' terms are a legal question for the release.
 - **Gap:** IF_multi_constraints and the Nemotron IF sets use ~29 IFTrain constraint ids (`copy:*`,
   `first_word:*`, `count:*`, …). Our checker set (`rl/rewards/instruction.py`, owned by the RL track) covers
   the IFEval ids only, so the adapter skips rows with unmapped ids and counts them. The RL track is asked for
-  those checkers.
+  those checkers. On the samples, only 15 % (if_multi) and 22 % (nemo_if) of the rows survive without them.
 
 ---
 

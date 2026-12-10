@@ -260,7 +260,10 @@ def stage_select(work: str, out: str, hard_keep: int = 2, max_tokens: int = 3276
 
 
 def stage_convert(selected: str, out: str, modes: Sequence[str] = ("think",), identity: str = "drop",
-                  pool: str | None = None) -> dict:
+                  pool: str | None = None, exclude_teachers: Sequence[str] = (), split_by_teacher: bool = False) -> dict:
+    """Selected traces -> SFT rows. ``exclude_teachers`` drops a teacher's traces (licence decisions);
+    ``split_by_teacher`` also writes <out stem>.<teacher>.jsonl, one SFT source per teacher, so the SFT mix
+    can include / exclude / weight teachers without re-converting."""
     meta_by_id = {}
     if pool:
         for it in load_pool(pool):
@@ -268,6 +271,9 @@ def stage_convert(selected: str, out: str, modes: Sequence[str] = ("think",), id
     rows, stats = [], Counter()
     norm_stats: dict = {}
     for tr in read_jsonl(selected):
+        if tr.get("teacher") in exclude_teachers:
+            stats[f"excluded_teacher_{tr['teacher']}"] += 1
+            continue
         if tr["item_id"] in meta_by_id:
             tr["pool_meta"] = {k: v for k, v in meta_by_id[tr["item_id"]].items() if k != "decontam"}
         for mode in modes:
@@ -277,6 +283,13 @@ def stage_convert(selected: str, out: str, modes: Sequence[str] = ("think",), id
             except ValueError as e:
                 stats[f"rejected: {str(e)[:50]}"] += 1
     write_jsonl(out, rows)
+    if split_by_teacher:
+        by_t: dict[str, list] = defaultdict(list)
+        for r in rows:
+            by_t[r["meta"].get("teacher", "unknown")].append(r)
+        stem = str(out)[:-6] if str(out).endswith(".jsonl") else str(out)
+        for t, rs in by_t.items():
+            write_jsonl(f"{stem}.{t}.jsonl", rs)
     st = {**dict(stats), **norm_stats, "rows": len(rows)}
     write_stats(out, st)
     return st
