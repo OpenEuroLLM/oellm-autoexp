@@ -1,0 +1,205 @@
+"""Minimal async client for OpenAI-compatible inference servers (vLLM, SGLang, any other
+server with ``/v1/chat/completions`` + ``/v1/completions``), so the engine behind a teacher or
+the student is swappable.
+
+* chat(): one request with ``n`` samples; returns normalized choices
+  {content, reasoning, tool_calls, finish_reason} + usage. ``reasoning`` is read from
+  ``message.reasoning_content`` (vLLM <= 0.10 / SGLang) or ``message.reasoning`` (newer vLLM);
+  servers without a reasoning parser leave it in ``content`` (convert.py splits it).
+* completions(): raw completions, e.g. ``prompt`` = token ids + ``prompt_logprobs`` for the
+  student-NLL stage (vLLM extension), ``echo`` + ``logprobs`` elsewhere.
+* Several base URLs (replicas) are used round-robin by least in-flight requests; a request
+  that fails with a connection error / 5xx is retried on another replica with backoff.
+
+Transport: ``httpx`` when importable (the vLLM env has it), otherwise stdlib urllib in worker
+threads (no third-party dependency).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import random
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Mapping, Sequence
+
+try:  # pragma: no cover - depends on the env
+    import httpx
+
+    HAVE_HTTPX = True
+except ImportError:  # pragma: no cover
+    HAVE_HTTPX = False
+
+
+class ServerError(RuntimeError):
+    def __init__(self, status: int, body: str):
+        super().__init__(f"HTTP {status}: {body[:500]}")
+        self.status = status
+        self.body = body
+
+
+@dataclasses.dataclass
+class Choice:
+    content: str
+    reasoning: str | None
+    tool_calls: list[dict]
+    finish_reason: str
+    raw: dict = dataclasses.field(default_factory=dict, repr=False)
+
+
+@dataclasses.dataclass
+class ChatResult:
+    choices: list[Choice]
+    usage: dict
+    latency_s: float
+    endpoint: str
+
+
+def parse_choice(c: Mapping[str, Any]) -> Choice:
+    msg = c.get("message") or {}
+    calls = []
+    for tc in msg.get("tool_calls") or []:
+        fn = tc.get("function") or {}
+        args = fn.get("arguments")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args) if args.strip() else {}
+            except ValueError:
+                pass  # kept as the raw string; convert.py records it as invalid
+        calls.append({"id": tc.get("id"), "name": fn.get("name"), "arguments": args})
+    reasoning = msg.get("reasoning_content")
+    if reasoning is None:
+        reasoning = msg.get("reasoning")
+    return Choice(content=msg.get("content") or "", reasoning=reasoning, tool_calls=calls,
+                  finish_reason=c.get("finish_reason") or "stop", raw=dict(c))
+
+
+class _Endpoint:
+    def __init__(self, url: str):
+        self.url = url.rstrip("/")
+        if not self.url.endswith("/v1"):
+            self.url += "/v1"
+        self.inflight = 0
+        self.failures = 0
+
+
+class OpenAIClient:
+    def __init__(self, base_urls: str | Sequence[str], model: str, api_key: str = "EMPTY",
+                 timeout_s: float = 3600.0, max_retries: int = 4, max_concurrency: int = 256):
+        urls = [base_urls] if isinstance(base_urls, str) else list(base_urls)
+        if not urls:
+            raise ValueError("no base url")
+        self.endpoints = [_Endpoint(u) for u in urls]
+        self.model = model
+        self.api_key = api_key
+        self.timeout_s = timeout_s
+        self.max_retries = max_retries
+        self.sem = asyncio.Semaphore(max_concurrency) if max_concurrency else None
+        self._http = None
+
+    # ---------------------------------------------------------------- transport
+    async def _post(self, ep: _Endpoint, path: str, payload: dict) -> dict:
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"}
+        if HAVE_HTTPX:
+            if self._http is None:
+                self._http = httpx.AsyncClient(timeout=self.timeout_s,
+                                               limits=httpx.Limits(max_connections=None,
+                                                                   max_keepalive_connections=512))
+            r = await self._http.post(ep.url + path, json=payload, headers=headers)
+            if r.status_code != 200:
+                raise ServerError(r.status_code, r.text)
+            return r.json()
+
+        def call():
+            req = urllib.request.Request(ep.url + path, data=json.dumps(payload).encode(),
+                                         headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                    return json.loads(resp.read())
+            except urllib.error.HTTPError as e:
+                raise ServerError(e.code, e.read().decode("utf-8", "replace")) from None
+        return await asyncio.to_thread(call)
+
+    def _pick(self, exclude: set[int]) -> int:
+        cands = [i for i in range(len(self.endpoints)) if i not in exclude] or list(range(len(self.endpoints)))
+        return min(cands, key=lambda i: (self.endpoints[i].inflight, self.endpoints[i].failures, random.random()))
+
+    async def post(self, path: str, payload: dict) -> tuple[dict, str, float]:
+        tried: set[int] = set()
+        delay = 2.0
+        for attempt in range(self.max_retries + 1):
+            i = self._pick(tried)
+            ep = self.endpoints[i]
+            ep.inflight += 1
+            t0 = time.perf_counter()
+            try:
+                if self.sem is not None:
+                    async with self.sem:
+                        out = await self._post(ep, path, payload)
+                else:
+                    out = await self._post(ep, path, payload)
+                return out, ep.url, time.perf_counter() - t0
+            except ServerError as e:
+                if e.status < 500 and e.status != 429:
+                    raise  # bad request: retrying will not help
+                err = e
+            except (OSError, asyncio.TimeoutError) as e:  # connection refused / reset / timeout
+                err = e
+            except Exception as e:  # httpx transport errors
+                if HAVE_HTTPX and isinstance(e, httpx.HTTPError):
+                    err = e
+                else:
+                    raise
+            finally:
+                ep.inflight -= 1
+            ep.failures += 1
+            tried.add(i)
+            if attempt < self.max_retries:
+                await asyncio.sleep(delay * (0.5 + random.random()))
+                delay = min(delay * 2, 60.0)
+        raise RuntimeError(f"request failed after {self.max_retries + 1} attempts: {err!r}")
+
+    async def aclose(self):
+        if self._http is not None:
+            await self._http.aclose()
+            self._http = None
+
+    # ---------------------------------------------------------------- API
+    async def chat(self, messages: Sequence[Mapping], n: int = 1, sampling: Mapping | None = None,
+                   tools: Sequence[Mapping] | None = None, extra_body: Mapping | None = None) -> ChatResult:
+        payload: dict[str, Any] = {"model": self.model, "messages": list(messages), "n": n,
+                                   **dict(sampling or {}), **dict(extra_body or {})}
+        if tools:
+            payload["tools"] = list(tools)
+        out, url, dt = await self.post("/chat/completions", payload)
+        return ChatResult([parse_choice(c) for c in sorted(out.get("choices", []),
+                                                          key=lambda c: c.get("index", 0))],
+                          out.get("usage") or {}, dt, url)
+
+    async def completions(self, prompt: str | Sequence[int], **kw) -> dict:
+        payload = {"model": self.model, "prompt": prompt if isinstance(prompt, str) else list(prompt), **kw}
+        out, _url, _dt = await self.post("/completions", payload)
+        return out
+
+    async def embeddings(self, texts: Sequence[str]) -> list[list[float]]:
+        out, _url, _dt = await self.post("/embeddings", {"model": self.model, "input": list(texts)})
+        return [d["embedding"] for d in sorted(out["data"], key=lambda d: d["index"])]
+
+
+def wait_ready(base_url: str, timeout_s: float = 1800.0, poll_s: float = 5.0) -> bool:
+    """Block until GET <base>/v1/models answers (server startup)."""
+    url = base_url.rstrip("/")
+    url = (url if url.endswith("/v1") else url + "/v1") + "/models"
+    t_end = time.time() + timeout_s
+    while time.time() < t_end:
+        try:
+            with urllib.request.urlopen(url, timeout=10) as r:
+                if r.status == 200:
+                    return True
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(poll_s)
+    return False
