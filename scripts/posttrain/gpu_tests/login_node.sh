@@ -1,0 +1,25 @@
+#!/bin/bash
+# Run scripts/posttrain/gpu_tests/run_gpu_tests.sh on an MN5 login node's own 4 H100s (alogin1 / alogin2), inside
+# the training image, detached from the ssh session -- no Slurm job. The login nodes kill any process after 300 s
+# of CPU time (hard RLIMIT_CPU, per process), so only the short tiny-model suites fit (refit; rl / sft pieces may
+# be killed); the full run is the acc_interactive job (posttrain_gpu_tests_mn5).
+#
+#   bash scripts/posttrain/gpu_tests/login_node.sh <workdir> <suites>      (from the snapshot root)
+#   -> <workdir>/login_run.log, <workdir>/results.txt
+set -uo pipefail
+cd "$(dirname "$0")/../../.."
+WORK=${1:?login_node.sh <workdir> <suites>}
+SUITES=${2:-refit}
+HYB=/gpfs/projects/ehpc533/users/korbip/hybrid_v019
+mkdir -p "$WORK"
+nvidia-smi --query-compute-apps=pid --format=csv,noheader | grep -q . && { echo "GPUs busy on $(hostname), not starting"; exit 1; }
+module load singularity/4.1.5 > /dev/null 2>&1
+export HF_HOME=$HYB/cache/hf TRITON_CACHE_DIR=$HYB/cache/triton TORCHINDUCTOR_CACHE_DIR=$HYB/cache/inductor
+export TRITON_LIBCUDA_PATH=/.singularity.d/libs HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 TRANSFORMERS_OFFLINE=1
+export CXX=g++-13 CC=gcc-13 OMP_NUM_THREADS=8 TORCHINDUCTOR_COMPILE_THREADS=1 NCCL_DEBUG=WARN WANDB_MODE=offline
+export NCCL_IB_DISABLE=1 NCCL_NVLS_ENABLE=0 CUDA_DEVICE_MAX_CONNECTIONS=1 NVIDIA_PYTORCH_VERSION=25.12
+export PYTHONPATH=.:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:$HYB/retention:$HYB/pylibs_ep
+setsid nohup singularity exec --nv --bind /gpfs \
+  "$HYB/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif" \
+  bash scripts/posttrain/gpu_tests/run_gpu_tests.sh "$WORK" "$SUITES" > "$WORK/login_run.log" 2>&1 < /dev/null &
+echo "started on $(hostname) (pid $!), log $WORK/login_run.log"
