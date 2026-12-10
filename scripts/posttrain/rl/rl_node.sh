@@ -18,6 +18,8 @@
 #   RL_SANDBOX_CONFIG   JSON SandboxConfig overrides of the service, e.g. '{"allow_connect_ports": [8765],
 #                       "env": {"http_proxy": "http://127.0.0.1:8765"}}' (isolation is the service's, not the env's)
 #   RL_VLLM_CPUS        optional taskset core list for the vLLM server (default: unpinned)
+#   RL_WEB_STORE        optional offline-web store dir (GPFS): staged + served on every rollout node before the
+#                       sandbox service (failure ends the step); RL_SANDBOX_CONFIG defaults to its netem settings
 #   RL_ROLLOUT_NODE_HOOK  optional bash command started in the background on every rollout node before the
 #                       services (e.g. a node-local web proxy); killed at the end
 # The trainer gets --rl-vllm-endpoints @$RL_RUN_DIR/vllm_endpoints.<job>_<step> (one "url workers" per line) and
@@ -54,6 +56,18 @@ if [ "$NODE" -ge "$TRAIN" ]; then
   if [ -n "${RL_ROLLOUT_NODE_HOOK:-}" ]; then
     bash -c "$RL_ROLLOUT_NODE_HOOK" > "$RUN/vllm_logs/$(hostname).hook.log" 2>&1 &
     HOOK_PID=$!
+  fi
+  # offline web (docs/nucleus_hybrid_posttraining/network_emulation.md): stage the store and start the replay
+  # proxy before the sandbox service; a node that cannot serve it fails the step instead of running unproxied.
+  # The sandbox isolation settings (proxy port + CA env) come from the netem tool unless RL_SANDBOX_CONFIG is set.
+  if [ -n "${RL_WEB_STORE:-}" ]; then
+    bash scripts/posttrain/rl/web/stage_and_serve.sh "$RL_WEB_STORE" \
+      > "$RUN/vllm_logs/$(hostname).web.log" 2>&1 || { echo "[rl_node] offline web failed, see $RUN/vllm_logs/$(hostname).web.log" >&2; exit 1; }
+    if [ -z "${RL_SANDBOX_CONFIG:-}" ]; then
+      RL_SANDBOX_CONFIG=$(python -m oellm_autoexp.rl.web.netem env --proxy http://127.0.0.1:8765 \
+        --dir /tmp/oellm_rl_web/netem_ca --compact --assume-files) || { echo "[rl_node] netem env failed" >&2; exit 1; }
+    fi
+    echo "[rl_node] offline web up (store $RL_WEB_STORE); sandbox config $RL_SANDBOX_CONFIG"
   fi
   SBX_PID=
   if [ "$SANDBOX" = 1 ]; then

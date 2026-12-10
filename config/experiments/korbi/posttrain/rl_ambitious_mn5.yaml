@@ -74,6 +74,10 @@ aux:
   overlong_buffer: 2048
   length_coef: 0.0
   weight_sync: nccl
+  # offline web for the tool-use envs (docs/nucleus_hybrid_posttraining/network_emulation.md): a staged store dir,
+  # e.g. ${aux.rl_root}/web/web_v1; "" = off. rl_node.sh stages + serves it on every rollout node (hard failure)
+  # and derives the sandbox service's proxy / CA settings (RL_SANDBOX_CONFIG) from it.
+  web_store: ""
   wandb_project: hybrid_posttrain
 
 backend:
@@ -85,6 +89,7 @@ backend:
     RL_RUN_DIR: ${job.base_output_dir}
     RL_VLLM_MAX_MODEL_LEN: "${aux.seq}"
     OELLM_RL_DATA: ${aux.rl_data}
+    RL_WEB_STORE: "${aux.web_store}"
     # the main run's path + pylibs_rl: openai / fastapi / uvicorn (Megatron-RL imports them; the image has none),
     # installed --no-deps from wheels_vllm032 so nothing in the image is shadowed
     PYTHONPATH: "/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_moonep_e9e8238:.:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/retention:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_ep:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_rl"
