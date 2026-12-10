@@ -75,7 +75,9 @@ if [ "$NODE" -ge "$TRAIN" ]; then
   if [ "$SANDBOX" = 1 ]; then
     curl -sf "http://127.0.0.1:$SBX_PORT/health" > /dev/null || {
       echo "[rl_node] sandbox service not healthy, see $SBX_LOG" >&2; tail -40 "$SBX_LOG" >&2; kill $PID; exit 1; }
-    ( umask 077; flock 9; echo "http://$ADDR:$SBX_PORT $SBX_TOKEN" >> "$SBX_ENDPOINTS" ) 9> "$SBX_ENDPOINTS.lock"
+    # umask alone is not enough on GPFS dirs with default ACLs (the group would inherit read access)
+    ( umask 077; flock 9; echo "http://$ADDR:$SBX_PORT $SBX_TOKEN" >> "$SBX_ENDPOINTS"; chmod 600 "$SBX_ENDPOINTS"
+    ) 9> "$SBX_ENDPOINTS.lock"
     echo "[rl_node] sandbox service http://$ADDR:$SBX_PORT up: $(curl -sf "http://127.0.0.1:$SBX_PORT/health")"
   fi
   ( flock 9; echo "http://$ADDR:$PORT ${RL_VLLM_DP:-4}" >> "$ENDPOINTS" ) 9> "$ENDPOINTS.lock"
