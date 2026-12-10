@@ -1,5 +1,9 @@
 # First R1 mix (doc §6.2 order: math, code, IF, reading comprehension, tool use).
 # Weights are a starting point, to be set from the R0 pass rates.
+# reward_shaping (per entry, keyed by agent_args.env_id) overrides the trainer's --rl-overlong-* /
+# --rl-length-* flags for that env (docs/nucleus_hybrid_posttraining/rl_algorithms.md), e.g.
+#   reward_shaping: {overlong_buffer: 1024, length_penalty_coef: 0.05}
+# Multi-turn groups get no length terms unless their entry sets reward_shaping: {multi_turn: true}.
 - agent_type: OellmMathAgent
   agent_args:
     env_id: math
