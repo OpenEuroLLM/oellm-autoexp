@@ -112,3 +112,24 @@ def test_expected_tokens_matches_paper_form():
     for T in (679, 3072):
         approx = cfg.n_mcmc * T**2 / (4 * cfg.block_size)
         assert approx < expected_tokens(cfg, T) - T < 1.6 * approx
+
+
+def test_partial_and_resume_matches_bookkeeping():
+    model = ToyModel(vocab=6, seed=4, scale=0.7)
+    cfg = PowerConfig(alpha=4.0, max_new_tokens=24, block_size=6, n_mcmc=3)
+
+    async def run(seed):
+        be = ToyBackend(model, random.Random(seed))
+        part = await power_sample(be, PROMPT, cfg, random.Random(seed), stop_at=0.0)  # stops at once
+        assert part.partial and part.attempts == 0 and part.blocks == 1 and part.block_steps == 0
+        res = await power_sample(be, PROMPT, cfg, random.Random(seed), resume=part.to_dict())
+        return part, res, be
+
+    for seed in range(10):
+        part, res, be = asyncio.run(run(seed))
+        assert not res.partial and res.attempts == res.blocks * cfg.n_mcmc
+        assert res.total_tokens == be.tokens  # the extension of block 1 is not repeated
+        ctx = list(PROMPT)
+        for tok, lp in zip(res.tokens, res.logp):
+            assert lp == pytest.approx(model.logprobs(ctx)[tok])
+            ctx.append(tok)

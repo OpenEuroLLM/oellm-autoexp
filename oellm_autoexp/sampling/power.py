@@ -35,7 +35,8 @@ from __future__ import annotations
 import asyncio
 import math
 import random
-from dataclasses import dataclass, field
+import time
+from dataclasses import asdict, dataclass, field
 from typing import Protocol, Sequence
 
 
@@ -110,6 +111,11 @@ class PowerResult:
     proposal_tokens: int  # tokens sampled by MH proposals
     init_tokens: int  # tokens sampled by block extensions
     blocks: int
+    partial: bool = False  # stopped at ``stop_at``; pass ``asdict(result)`` as ``resume`` to continue
+    block_steps: int = 0  # MH steps done in the last (current) block when partial
+
+    def to_dict(self) -> dict:
+        return asdict(self)
 
     @property
     def acceptance(self) -> float:
@@ -170,31 +176,53 @@ async def power_sample(
     prompt: Sequence[int],
     cfg: PowerConfig,
     rng: random.Random | None = None,
+    resume: dict | None = None,
+    stop_at: float | None = None,
 ) -> PowerResult:
-    """Block-wise power sampling of one completion (Algorithm 1 of the paper)."""
+    """Block-wise power sampling of one completion (Algorithm 1 of the paper).
+
+    ``stop_at`` (a time.time() deadline) makes the chain return a ``partial`` result before its next MH
+    step once the deadline has passed; ``resume=partial.to_dict()`` continues it (time-limited jobs).
+    """
     rng = rng or random.Random()
     tau = 1.0 / cfg.alpha
-    state = ChainState()
-    attempts = accepts = prop_tokens = init_tokens = blocks = 0
-    for cap in cfg.block_caps():
-        blocks += 1
+    r = resume or {}
+    state = ChainState(list(r.get("tokens", [])), list(r.get("logp", [])), list(r.get("logq", [])),
+                       bool(r.get("eos", False)))
+    attempts, accepts = r.get("attempts", 0), r.get("accepts", 0)
+    prop_tokens, init_tokens = r.get("proposal_tokens", 0), r.get("init_tokens", 0)
+    first_block = max(r.get("blocks", 1), 1) - 1 if resume else 0
+    first_step = r.get("block_steps", 0) if resume else 0
+    blocks = first_block
+
+    def result(partial: bool = False, steps: int = 0) -> PowerResult:
+        return PowerResult(
+            tokens=state.tokens, logp=state.logp, logq=state.logq, eos=state.eos, attempts=attempts,
+            accepts=accepts, proposal_tokens=prop_tokens, init_tokens=init_tokens, blocks=blocks,
+            partial=partial, block_steps=steps,
+        )
+
+    for k, cap in enumerate(cfg.block_caps()):
+        if k < first_block:
+            continue
+        blocks = k + 1
+        # idempotent on resume: after an extension or any MH step the state has EOS or length == cap
         if not state.eos and len(state) < cap:
             seg = await backend.sample(list(prompt) + state.tokens, cap - len(state), tau)
             state.extend(seg)
             init_tokens += len(seg.tokens)
         if len(state) == 0:
             break
-        for _ in range(cfg.n_mcmc):
-            ok, k = await mh_step(backend, prompt, state, cap, cfg, rng)
+        for j in range(first_step if k == first_block else 0, cfg.n_mcmc):
+            if stop_at is not None and time.time() > stop_at:
+                return result(True, j)
+            ok, n_tok = await mh_step(backend, prompt, state, cap, cfg, rng)
             attempts += 1
             accepts += ok
-            prop_tokens += k
+            prop_tokens += n_tok
         if state.eos:
             break
-    return PowerResult(
-        tokens=state.tokens, logp=state.logp, logq=state.logq, eos=state.eos, attempts=attempts,
-        accepts=accepts, proposal_tokens=prop_tokens, init_tokens=init_tokens, blocks=blocks,
-    )
+    return result()
 
 
 async def run_chains(
