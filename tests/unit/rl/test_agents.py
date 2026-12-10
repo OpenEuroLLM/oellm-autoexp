@@ -308,3 +308,35 @@ def test_tool_use_exact_token_budget_with_tokenizer(data_root, monkeypatch):
     monkeypatch.setenv("OELLM_RL_TOKENIZER", tok)
     agent = get_agent_class("OellmToolUseAgent")(**config[2]["agent_args"])
     assert 0 < agent._runner.count_tokens("<tool_response>\nhello world\n</tool_response>") < 20
+
+
+def test_verifiable_rollout_carries_info_budget_and_infra_error(data_root, monkeypatch):
+    from oellm_autoexp.rl import agents
+    from oellm_autoexp.rl.sandbox_service import SandboxServiceUnavailable
+
+    rows = [{"id": "m0", "problem": "What is 1+3?", "answer": "4", "length_budget": 512}]
+    _jsonl(data_root / "math/budget.jsonl", rows)
+    agent = get_agent_class("OellmMathAgent")(tasks_path=str(data_root / "math/budget.jsonl"))
+    groups = _collect(agent, FakeChatMLInterface(policy=SolverPolicy()), num_groups=1)
+    for r in groups[0].rollouts:
+        assert r.length_budget == 512 and r.infra_error is None
+        assert isinstance(r.verifier_info, dict)
+    # the reward is computed once per rollout (no second verifier run)
+    calls = []
+    orig = agents.OellmVerifiableAgent.score
+
+    async def counting(self, *a, **k):
+        calls.append(1)
+        return await orig(self, *a, **k)
+
+    monkeypatch.setattr(agents.OellmVerifiableAgent, "score", counting)
+    _collect(agent, FakeChatMLInterface(policy=SolverPolicy()), num_groups=1)
+    assert len(calls) == 2  # one per rollout of the group (K = 2)
+
+    async def unavailable(*a, **k):
+        raise SandboxServiceUnavailable("no server")
+
+    code = get_agent_class("OellmVerifiableAgent")(tasks_path=str(data_root / "code/train.jsonl"))
+    monkeypatch.setattr(code, "_pool", lambda: types.SimpleNamespace(verify=unavailable))
+    reward, info = asyncio.run(code.score("```python\nx=1\n```", code.get_dataset().sample(), "stop"))
+    assert reward == 0.0 and "SandboxServiceUnavailable" in info["infra_error"]

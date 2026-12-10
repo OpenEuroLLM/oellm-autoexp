@@ -19,6 +19,7 @@ Importing this module requires Megatron (``megatron.rl``) on the path.
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import logging
 import os
@@ -87,6 +88,28 @@ def _verifier(task: dict, default: str | None) -> dict:
     if default == "math" or "answer" in task:
         return {"type": "math", "answer": task["answer"]}
     raise ValueError(f"task {task.get('id')} has no verifier")
+
+
+# the reward OellmVerifiableAgent._rollout_from_episode already computed (per asyncio task)
+_PENDING_REWARD: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "oellm_pending_reward", default=None)
+
+
+def task_length_budget(task: dict) -> int | None:
+    """Per-task generation budget in tokens (``length_budget`` / ``token_budget``), used by
+    Megatron-RL's L1-style length penalty (``--rl-length-target-coef``)."""
+    value = task.get("length_budget", task.get("token_budget"))
+    return int(value) if value is not None else None
+
+
+def annotate_rollout(rollout, task: dict, info: dict | None):
+    """Attach what Megatron-RL reads besides the reward: ``infra_error`` (drop from the group),
+    ``length_budget`` (L1 length penalty) and the verifier ``info`` (error messages)."""
+    info = dict(info or {})
+    rollout.infra_error = info.get("infra_error")
+    rollout.length_budget = task_length_budget(task)
+    rollout.verifier_info = info
+    return rollout
 
 
 def _needs_sandbox(spec: dict) -> bool:
@@ -181,20 +204,48 @@ class OellmVerifiableAgent(_RemoteSandboxMixin, RewardOnlyAgent):
     async def evaluation_prompts(self, num_prompts: int, validation: bool = False):
         return [(self._prompt(t), t) for t in self.get_dataset(validation).first(num_prompts)]
 
-    async def get_reward(self, response: str, golden: Any, finish_reason: str) -> float:
+    async def score(self, response: str, golden: Any, finish_reason: str) -> tuple[float, dict]:
+        """(reward, verifier info). A sandbox that cannot run the check is an infrastructure
+        error (``info["infra_error"]``): Megatron-RL drops such rollouts from the GRPO group."""
+        from .sandbox import SandboxUnavailable
+        from .sandbox_service import SandboxServiceUnavailable
+
         spec = dict(_verifier(golden, self.default_verifier))
         if spec["type"] == "math" and self.format_reward:
             spec.setdefault("format_reward", self.format_reward)
         _thinking, visible, closed = split_thinking(response)
-        pool = self._pool() if _needs_sandbox(spec) else None
-        if pool is not None:  # model code runs on a vLLM node, not next to the trainer
-            reward, _info = await pool.verify(spec, sandbox=self.sandbox_config, visible=visible,
-                                              finish_reason=finish_reason, think_closed=closed)
-            return reward
-        sandbox = shared_sandbox(self.sandbox_config) if spec["type"] == "code" else None
-        reward, _info = await compute_reward(spec, visible=visible, finish_reason=finish_reason,
-                                             think_closed=closed, sandbox=sandbox)
-        return reward
+        try:
+            pool = self._pool() if _needs_sandbox(spec) else None
+            if pool is not None:  # model code runs on a vLLM node, not next to the trainer
+                return await pool.verify(spec, sandbox=self.sandbox_config, visible=visible,
+                                         finish_reason=finish_reason, think_closed=closed)
+            sandbox = shared_sandbox(self.sandbox_config) if spec["type"] == "code" else None
+            return await compute_reward(spec, visible=visible, finish_reason=finish_reason,
+                                        think_closed=closed, sandbox=sandbox)
+        except (SandboxServiceUnavailable, SandboxUnavailable) as exc:
+            logger.warning("infrastructure error verifying task %s: %s", golden.get("id"), exc)
+            return 0.0, {"infra_error": f"{type(exc).__name__}: {exc}"}
+
+    async def get_reward(self, response: str, golden: Any, finish_reason: str) -> float:
+        return (await self.score(response, golden, finish_reason))[0]
+
+    async def _rollout_from_episode(self, request, episode, golden):
+        """RewardOnlyAgent's rollout plus the verifier info (feedback for insight generation),
+        an infrastructure error flag and the task's token budget (``length_budget``)."""
+        last = episode.responses[-1]
+        reward, info = await self.score(last.response.content, golden, last.finish_reason)
+        token = _PENDING_REWARD.set(reward)
+        try:
+            rollout = await super()._rollout_from_episode(request, episode, golden)
+        finally:
+            _PENDING_REWARD.reset(token)
+        return annotate_rollout(rollout, golden, info)
+
+    async def get_trajectory_reward(self, responses, conversation, golden) -> float:
+        pending = _PENDING_REWARD.get()
+        if pending is not None:  # scored once in _rollout_from_episode
+            return pending
+        return await super().get_trajectory_reward(responses, conversation, golden)
 
 
 class OellmMathAgent(OellmVerifiableAgent):
@@ -373,14 +424,16 @@ class OellmToolUseAgent(_RemoteSandboxMixin, RewardOnlyAgent):
     async def _build_rollout(self, request, task: dict, episode: OellmEpisodeResult):
         responses = episode.responses
         common = dict(reward=episode.reward, env_id=self.env_id, problem_id=task["problem_id"])
+        info = getattr(episode, "info", None)
         if isinstance(request.inference_interface, ReturnsTokens):
             fields = rollout_fields(responses, self.episode_config.rollout_mode,
                                     self.episode_config.eod_token_id)
-            return TokenRollout(**fields, **common)
-        return Rollout(trajectory=[r.raw_text for r in responses],
-                       policy_epoch=[r.policy_epoch for r in responses],
-                       kv_cache_epoch=[r.kv_cache_epoch for r in responses],
-                       num_evictions=[r.num_evictions for r in responses], **common)
+            return annotate_rollout(TokenRollout(**fields, **common), task, info)
+        return annotate_rollout(
+            Rollout(trajectory=[r.raw_text for r in responses],
+                    policy_epoch=[r.policy_epoch for r in responses],
+                    kv_cache_epoch=[r.kv_cache_epoch for r in responses],
+                    num_evictions=[r.num_evictions for r in responses], **common), task, info)
 
     async def prepare_group_rollout(self, request: GroupedRolloutRequest | RolloutRequest
                                     ) -> GroupRolloutParams:
