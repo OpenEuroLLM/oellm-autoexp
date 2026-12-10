@@ -17,7 +17,8 @@ module load singularity/4.1.5 > /dev/null 2>&1
 export HF_HOME=$HYB/cache/hf TRITON_CACHE_DIR=$HYB/cache/triton TORCHINDUCTOR_CACHE_DIR=$HYB/cache/inductor
 export TRITON_LIBCUDA_PATH=/.singularity.d/libs HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 export CXX=g++-13 CC=gcc-13 OMP_NUM_THREADS=8 TORCHINDUCTOR_COMPILE_THREADS=1 NCCL_DEBUG=WARN WANDB_MODE=offline
-export NCCL_IB_DISABLE=1 NCCL_NVLS_ENABLE=0 CUDA_DEVICE_MAX_CONNECTIONS=1 NVIDIA_PYTORCH_VERSION=25.12
+export NCCL_IB_DISABLE=1 NCCL_NVLS_ENABLE=0 NVIDIA_PYTORCH_VERSION=25.12
+unset CUDA_DEVICE_MAX_CONNECTIONS  # Megatron-FSDP refuses 1
 export PYTHONPATH=.:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:$HYB/retention:$HYB/pylibs_ep
 setsid nohup singularity exec --nv --bind /gpfs \
   "$HYB/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif" \

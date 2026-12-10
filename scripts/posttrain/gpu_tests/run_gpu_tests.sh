@@ -50,6 +50,14 @@ start_server() {  # model gpus port dp log [env...]
 
 stop_server() { kill "$1" 2> /dev/null; wait "$1" 2> /dev/null; sleep 3; }
 
+report_check() {  # log tag: its REFIT_CHECK lines, or a FAIL with the log's tail when it printed none
+  if grep -q REFIT_CHECK "$1"; then
+    grep REFIT_CHECK "$1" | sed "s/^/[$2] /" | tee -a "$RESULTS"
+  else
+    note "REFIT FAIL $2: no result ($1)"; tail -25 "$1"
+  fi
+}
+
 # ------------------------------------------------------------------ sandbox probe (MN5 compute node)
 # which isolation the RL tool sandbox gets here (user / net / pid namespaces, Landlock, bwrap, apptainer)
 note "== sandbox probe"
@@ -81,10 +89,11 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
       PID=$(start_server "$EXP" "$GPUS" 8310 "$DP" "$LOG" "${ENVS[@]}" RL_VLLM_TRANSFER=oellm_nccl \
             "RL_VLLM_EXTRA_ARGS=$EXTRA")
       if wait_health http://127.0.0.1:8310 "$PID" "$LOG"; then
+        CHK=$WORK/refit_${variant}_dp$DP.log
         ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
           CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
-            --server http://127.0.0.1:8310 --mode nccl --workers "$DP" ) 2>&1 | grep REFIT_CHECK | \
-          sed "s/^/[$variant dp$DP] /" | tee -a "$RESULTS"
+            --server http://127.0.0.1:8310 --mode nccl --workers "$DP" ) > "$CHK" 2>&1
+        report_check "$CHK" "$variant dp$DP"
       else
         note "REFIT FAIL $variant dp$DP: server did not start ($LOG)"
       fi
@@ -95,10 +104,11 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
     PID=$(start_server "$EXP" 1 8311 1 "$LOG" "${ENVS[@]}" RL_VLLM_TRANSFER=oellm_disk \
           "RL_VLLM_EXTRA_ARGS=--skip-tokenizer-init")
     if wait_health http://127.0.0.1:8311 "$PID" "$LOG"; then
+      CHK=$WORK/refit_${variant}_disk.log
       ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
         CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
-          --server http://127.0.0.1:8311 --mode disk --sync-dir "$WORK/refit_sync_$variant" ) 2>&1 | \
-        grep REFIT_CHECK | sed "s/^/[$variant disk] /" | tee -a "$RESULTS"
+          --server http://127.0.0.1:8311 --mode disk --sync-dir "$WORK/refit_sync_$variant" ) > "$CHK" 2>&1
+      report_check "$CHK" "$variant disk"
     else
       note "REFIT FAIL $variant disk: server did not start ($LOG)"
     fi
