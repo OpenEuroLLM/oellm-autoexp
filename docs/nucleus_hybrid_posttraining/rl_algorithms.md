@@ -207,6 +207,158 @@ The new options are per-token weights (`advantages.loss_token_weights`) with per
   ~1-3 with std scaling, so the effective step is smaller.
 - Re-check `rl/pi_over_pi_old` and the gradient norm in the first iterations; consider raising lr ×1.5-2.
 
+## 8. Routing replay with threshold compression (phase 2)
+
+**Problem.** The trainer recomputes π_old with its own MoE router. Where vLLM and Megatron rank two experts
+differently (near-tied selection scores, different kernels), the trainer scores experts the rollout never
+used. This inflates the π_old / π_inference mismatch, which the IS correction then has to absorb.
+
+**Mechanism.**
+
+| step | where |
+|---|---|
+| vLLM records the routed experts (`--enable-return-routed-experts`, the stock capture covers OellmMoE's custom router) | vLLM `fused_moe/routed_experts_capturer.py` |
+| threshold mode: only (token, layer) pairs whose selection margin (k-th selected minus best unselected score, `sigmoid(logit) + bias`) is below τ; other rows become sentinels, and the response carries sparse int32 rows `(position, layer, experts)` | vLLM `model_executor/layers/oellm_routing_replay.py`, hooks in `OellmMoE._route` / `.forward`, `serving.py` |
+| decode dense or sparse rows per completion; merged across generation segments (each token from the segment that generated it) | Megatron `rl/inference/vllm_remote.py` (`decode_routed_experts`, `merge_routed_segments`) |
+| per-turn rows on the rollout (`TokenRollout.routed_experts`) | `reward_only_agent.py`, `oellm_autoexp/rl/episode.py` |
+| before each packed bin's old-logprob and training forward: `{layer_number: ids [tokens, k]}`; engine layer l → Megatron layer_number l + 1 (one HF layer per pattern symbol) | `rl_utils.build_replay_targets`, `set_routing_replay_for_bin` |
+| the router uses the forced ids where given and its own top-k elsewhere. The weights are its own differentiable scores at the chosen experts, renormalised. Activation recompute in the backward pass sees the same targets (PP 1). | Megatron `core/transformer/moe/rl_routing_replay.py`, `TopKRouter.routing` |
+
+**Settings.**
+
+| | setting |
+|---|---|
+| server | `OELLM_ROUTING_REPLAY=off\|full\|threshold` and `OELLM_ROUTING_REPLAY_TAU` (`vllm_server.sh` adds the capture flag) |
+| trainer | `--rl-routing-replay on`, `--rl-routing-replay-tau` (statistics), `--rl-routing-replay-compare` (diagnostic: an extra π_old forward without replay) |
+| config | `aux.routing_replay` (default `off`), `aux.replay_tau` (0.02) |
+| requirements | sequence packing; PP 1, CP 1, no SP; no fused router top-k; the expert-bias router (quantile balancing is refused) |
+
+**Metrics.**
+
+| metric | meaning |
+|---|---|
+| `replay_forced_fraction` | share of routed (token, layer) pairs that are forced |
+| `replay_flip_rate` | forced pairs whose trainer top-k differed |
+| `replay_flip_above_tau_rate` | flips where the trainer's own margin ≥ τ: in full mode, the choices threshold mode would leave unfixed |
+| `replay_flip_margin_p50/p99/max` | the trainer's own margin at flipped pairs; this is the τ calibration |
+| `mean_abs_logprob_diff` vs `noreplay_mean_abs_logprob_diff` | \|log π_old − log π_inf\| with / without replay |
+
+**GPU result** (tiny model, alogin2, 2026-12-10, `rlimp_1210_0958`, 2 collections each, `GPU_TESTS PASS`):
+
+| server mode | forced fraction | flips | \|logp_old − logp_inf\| without → with replay |
+|---|---|---|---|
+| full | 0.9995 | 2.96 % of pairs | 0.01312 → 0.01141, 0.01282 → 0.01123 (−13 %) |
+| threshold τ 0.02 | 0.455 | 6.5 % of forced pairs = the same absolute flips; 0 above τ | 0.01312 → 0.01141, 0.01294 → 0.01129 |
+
+- Flip margins: p50 0.0015, p99 0.0089, max 0.0148. τ = 0.02 therefore captures every flip with less than
+  half the entries; **default τ = 0.02**.
+- The remaining mismatch (0.011) is kernel numerics, not routing.
+- The random tiny router has small margins, so 45 % of pairs are recorded. A trained 84B router should need
+  far fewer.
+- **Re-measure on the 84B:** one collection with `full` + `--rl-routing-replay-compare`, then set τ just
+  above `replay_flip_margin_max`.
+- Not tested: DP4 × EP servers (the capture's DP/EP row layouts are vLLM's stock logic) and the transport
+  size at 16k tokens.
+- Unit tests: `tests/unit_tests/transformer/moe/test_rl_routing_replay.py` (forced rows, own weights, flip
+  statistics, own choice replayed = unchanged); written, but not yet run (see §7). CPU tests (margin,
+  sentinel capture, sparse rows, decode, packed targets) are in `test_rl_algorithms.py`.
+
+## 9. Async-lite collections: segments, deadline, marker-gated abort (phase 2)
+
+**Segmented generation** (`--rl-generation-segment-tokens S`):
+- `vllm_remote` generates S tokens per request and re-sends prompt + partial tokens for the next segment.
+- `policy_epoch` records (generated-token index, weight epoch) per segment, so a completion continued after a
+  weight push carries its earlier tokens' older logprobs. The per-token IS weight π_old/π_inf is then the
+  correction.
+- Cost: one prefill per segment (no prefix caching assumed for the hybrid model). Use S ≥ 1-2k on the 84B.
+
+**Deadline** (CoPRIS, arXiv 2511.05589), `--rl-collection-deadline-frac f`:
+- Once a fraction f of the collection's groups are complete, in-flight completions stop at their next segment
+  boundary (`finish_reason="deadline"`).
+- Without carry, cut completions are masked: they are dropped from their group, with no penalty.
+- With `--rl-deadline-carry` (single-turn agents with the default episode), the slot emits nothing. Its
+  prompt, the round's finished rollouts and the cut episodes go to the agent's pending queue. The next
+  collection continues the cut completions (`InferenceRequest.resume_from`) and then classifies the round.
+- Carried completions older than `--rl-deadline-max-staleness` collections are dropped.
+- Requires adaptive sampling (any of its options turns it on) and segments.
+
+**Marker-gated abort** (DUET, arXiv 2605.08441):
+- `--rl-abort-after-tokens N` stops a completion that still shows no answer marker (`--rl-abort-markers`,
+  default `</think>` and `\boxed`) after N tokens.
+- `--rl-abort-trailing-tokens M` stops M tokens after the first marker.
+- Aborted rollouts carry `truncated=True` and train as truncated negatives; the overlong filter masks them
+  if enabled.
+
+**Caveat, Budget Internalization (arXiv 2611.26172).** A fixed generation cap, abort threshold or deadline is
+learned as a budget and suppresses test-time scaling. Keep caps at or above the evaluation budget, or raise
+them on a curriculum. The deadline only masks or carries; it does not penalise.
+
+**GPU result** (tiny model, alogin2, `rlimp_1210_1019`, mode `async`, 3 collections, `RL_TRAIN PASS async`):
+- Settings: 64-token segments, deadline at 75 % of groups with carry, abort after 160 tokens, dynamic sampling.
+- Collection 0: 4 samples cut at the deadline, prompt carried, 7 groups emitted.
+- Collection 1: the 4 cut samples resumed and the group accepted (`deadline_resumed_samples=4`).
+- Collection 2: cut and carried again.
+- Every collection: batch shapes OK, `pi_over_pi_old` 1.00003.
+
+**Defaults:** all off. Full asynchronous rollouts (in-flight weight updates, generation overlapping training)
+are still not implemented.
+
+## 10. RLTL;DR (arXiv 2609.37633, phase 2)
+
+`--rl-tldr` (needs the vLLM backend and sequence packing; single-turn agents with the default episode, so
+multi-turn tool agents keep plain sampling).
+
+**Sampling** (`adaptive_sampling._fill_slot_tldr`):
+- K = `grpo_group_size` sequential attempts per task.
+- After a failed attempt, the policy itself writes an insight in a separate generation with the paper's
+  verifier prompt (summary → feedback → wrong step → corrected step → JSON TL;DR), budget
+  `--rl-tldr-insight-tokens` 4096. Only the one-sentence `hint` is kept.
+- Later attempts see all insights as extra user messages ("==> A previous Attempt i on this same task FAILED
+  the verifier. <==\nHint on what went wrong: …") while the task's running success rate is
+  ≤ `--rl-tldr-success-cap` (0.5).
+- The K attempts form one GRPO group.
+
+**Insight SFT loss:**
+- One SFT sample per group: the task (chat template), then one hint message per insight. Its mask marks
+  exactly the insight tokens (built from separately tokenized pieces, `VLLMRemote.insight_sft_sample`).
+- The sample carries `sft_weight` = λ (`--rl-tldr-sft-weight` 0.5) and is kept out of every GRPO group.
+- `train_rl` replaces the GRPO token loss with −λ·log π on its insight tokens. This is the paper's
+  L_GRPO + λ·L_SFT on π(f₁…f_I | g).
+
+**Other details:**
+- Positive-ratio filtering (`--grpo-positive-ratio-filter 0.75`): randomly chosen negative advantages are
+  zeroed until 75 % of the nonzero ones are positive.
+- Evaluation never shows insights (the evaluation path is unchanged).
+- Verifier feedback without ground truth: `oellm_autoexp/rl/rewards.verifier_feedback` adds `info.feedback`
+  ("The final answer X is wrong.", "No final answer was given in \boxed{}.", test stderr, failed workspace
+  checks, …). `OellmVerifiableAgent` puts it on `rollout.verifier_info`.
+- SFTL;DR: `--rl-tldr-export <jsonl>` appends each collection's (task messages, insights) pairs on rank 0,
+  as SFT data for `build_sft_jsonl.py` (prompt = task, target = the insights).
+- Known gap: the SFT rows' missing engine logprobs enter the π_old / π_inf mismatch statistics as zeros
+  (statistics only, not the loss).
+
+**GPU result** (`rlimp_1210_1054`, mode `tldr`, 2 collections, `RL_TRAIN PASS tldr`):
+- 22 / 27 insights, conditioned attempts 20 / 23, 8 SFT samples per collection (batch 32 + 8 rows);
+  `pi_over_pi_old` 1.00002, grad norm 0.47.
+- The untrained model writes no parseable JSON, so `MEGATRON_RL_TLDR_TEST_INSIGHT` (test only) stands in for
+  the hint text.
+- The insight generation call, hint conditioning, the SFT rows and their loss ran end to end. Learning value is
+  untested (that needs a real policy).
+
+## 11. Infrastructure errors, per-task budgets, offline web (phase 2)
+
+- **Infrastructure errors.** An episode whose sandbox failed (`info.infra_error`, e.g. a lost sandbox
+  server, or `SandboxServiceUnavailable` in a verifier) gets `rollout.infra_error`. Megatron-RL drops it
+  from the GRPO group and from NGU's counts instead of training a 0 reward. Logged as `infra_error_samples`.
+- **Per-task token budget.** The task field `length_budget` / `token_budget` becomes `rollout.length_budget`,
+  used by the L1 penalty (`--rl-length-target-coef`).
+- **Offline web on the rollout nodes.** `aux.web_store` (default `""`, off) → `RL_WEB_STORE`. Before the
+  sandbox service, `rl_node.sh` stages and serves the store and fails the step if that fails.
+  `RL_SANDBOX_CONFIG` defaults to `netem env --proxy http://127.0.0.1:8765 --dir /tmp/oellm_rl_web/netem_ca
+  --compact --assume-files`. Checked on alogin2 with the `netem_test` store: staged in 1 s, service healthy
+  (161,735 pages), sandbox config with proxy + CA bundle. See
+  [`network_emulation.md`](network_emulation.md).
+
 ## 7. Tests
 
 **CPU** (`~/.miniconda3/envs/oellm/bin/python -m pytest submodules/Megatron-LM/tests/unit_tests/rl/test_rl_algorithms.py`),

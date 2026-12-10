@@ -182,8 +182,15 @@ EOF
   LOG=$RLW/vllm.log
   for MODE in ${RL_MODES:-disk nccl}; do
     PORT=8320; [ "$MODE" = nccl ] && PORT=8321; [ "$MODE" = ngu ] && PORT=8322
-    PUSH=$MODE; [ "$MODE" = ngu ] && PUSH=nccl
-    PID=$(start_server "$RLW/export" $RL_SERVER_GPUS $PORT $RL_SERVER_DP "$LOG.$MODE" RL_VLLM_TRANSFER=oellm_$PUSH)
+    [ "$MODE" = replay_full ] && PORT=8323; [ "$MODE" = replay_threshold ] && PORT=8324
+    [ "$MODE" = async ] && PORT=8325; [ "$MODE" = tldr ] && PORT=8326
+    PUSH=$MODE; [ "$MODE" != disk ] && PUSH=nccl
+    # replay_*: the server records the routed experts (all / those with a selection margin < RL_REPLAY_TAU)
+    SRV_ENV=()
+    [[ "$MODE" == replay_* ]] && SRV_ENV=(OELLM_ROUTING_REPLAY=${MODE#replay_} OELLM_ROUTING_REPLAY_TAU=${RL_REPLAY_TAU:-0.02})
+    # tldr: the untrained model writes no insight JSON; a fixed test insight exercises the hint / SFT paths
+    TRAIN_ENV=(); [ "$MODE" = tldr ] && TRAIN_ENV=(MEGATRON_RL_TLDR_TEST_INSIGHT="Re-check the arithmetic.")
+    PID=$(start_server "$RLW/export" $RL_SERVER_GPUS $PORT $RL_SERVER_DP "$LOG.$MODE" RL_VLLM_TRANSFER=oellm_$PUSH "${SRV_ENV[@]}")
     if ! wait_health http://127.0.0.1:$PORT "$PID" "$LOG.$MODE"; then note "RL_SERVER FAIL $MODE"; stop_server "$PID"; continue; fi
     # disk: logprobs from full logits; nccl: through the Liger fused head (--rl-fused-logprobs)
     # disk: the reference model path (KL 0.001, reference weights from --pretrained-checkpoint);
@@ -199,7 +206,19 @@ EOF
       --grpo-advantage-mode ngu_anchor --no-grpo-adv-std-norm --grpo-loss-aggregation token_mean
       --grpo-clamp-eps-lower 0.2 --grpo-clamp-eps-upper 0.28 --rl-importance-sampling-truncation-coef 2.0
       --rl-use-sequence-packing)
-    CUDA_VISIBLE_DEVICES=$RL_TRAIN_GPUS torchrun --standalone --nproc-per-node $NTRAIN submodules/Megatron-LM/train_rl.py \
+    # replay_*: routing replay in the old-logprob and training passes, plus the same pi_old forward without
+    # replay (--rl-routing-replay-compare) to measure the engine/trainer logprob mismatch both ways
+    [[ "$MODE" == replay_* ]] && ITERS=2 FUSED+=(--rl-use-sequence-packing --rl-routing-replay on
+      --rl-routing-replay-compare --rl-routing-replay-tau ${RL_REPLAY_TAU:-0.02})
+    # async: 64-token segments, deadline once 75 % of the groups are done with carry-over, marker-gated abort
+    # after 160 tokens (the random model never writes </think> / \boxed), dynamic sampling, hash_coin rewards
+    [ "$MODE" = async ] && ITERS=3 ENVS_YAML=$RLW/envs_ngu.yaml FUSED+=(--rl-use-sequence-packing
+      --grpo-filter-groups-with-same-reward --rl-generation-segment-tokens 64 --rl-collection-deadline-frac 0.75
+      --rl-deadline-carry --rl-abort-after-tokens 160)
+    # tldr: RLTL;DR sequential attempts + insight generation (64-token budget) + positive-ratio filtering
+    [ "$MODE" = tldr ] && ITERS=2 ENVS_YAML=$RLW/envs_ngu.yaml FUSED+=(--rl-use-sequence-packing --rl-tldr
+      --rl-tldr-insight-tokens 64 --grpo-positive-ratio-filter 0.75)
+    env "${TRAIN_ENV[@]}" CUDA_VISIBLE_DEVICES=$RL_TRAIN_GPUS torchrun --standalone --nproc-per-node $NTRAIN submodules/Megatron-LM/train_rl.py \
       "${COMMON[@]}" --load "$RLW/ckpt" --no-load-optim --finetune --perform-rl-step \
       --langrl-env-config "$ENVS_YAML" --grpo-prompts-per-step 8 --grpo-group-size 4 --grpo-iterations 1 \
       --global-batch-size 32 --train-iters "$ITERS" --inference-max-seq-length 256 \
@@ -218,6 +237,23 @@ EOF
       NCOLL=$(grep -c "RL collection" "$RLW/train_rl_$MODE.log")
       [ "$NCOLL" -ge "$ITERS" ] && grep -q "ngu_samples_generated" "$RLW/train_rl_$MODE.log" \
         && note "RL_NGU PASS ($NCOLL collections)" || note "RL_NGU FAIL ($NCOLL collections, $RLW/train_rl_$MODE.log)"
+    fi
+    if [ "$MODE" = async ] || [ "$MODE" = tldr ]; then
+      grep -o "RL collection .*" "$RLW/train_rl_$MODE.log" | grep -oE "(deadline|tldr|ngu_carried|num_samples|num_groups|infra)[a-z_]*=[^ ]*" \
+        | paste -sd' ' | sed "s/^/[$MODE] /" | tee -a "$RESULTS"
+    fi
+    if [[ "$MODE" == replay_* ]]; then  # mismatch with replay (mean_abs_logprob_diff) vs without (noreplay_)
+      grep -o "RL collection .*" "$RLW/train_rl_$MODE.log" | grep -oE "(noreplay_)?mean_abs_logprob_diff=[^ ]*|replay_[a-z_0-9]*=[^ ]*|(noreplay_)?mean_inf_train_prob_abs_diff=[^ ]*" \
+        | paste -sd' ' | sed "s/^/[$MODE] /" | tee -a "$RESULTS"
+      python3 - "$RLW/train_rl_$MODE.log" "$MODE" <<'PY' | tee -a "$RESULTS"
+import re, sys
+text = open(sys.argv[1]).read()
+rep = [float(x) for x in re.findall(r" mean_abs_logprob_diff=([0-9.e+-]+)", text)]
+plain = [float(x) for x in re.findall(r"noreplay_mean_abs_logprob_diff=([0-9.e+-]+)", text)]
+forced = re.findall(r"replay_forced_fraction=([0-9.e+-]+)", text)
+ok = rep and plain and len(rep) == len(plain) and sum(rep) <= sum(plain) and forced
+print(f"RL_REPLAY {'PASS' if ok else 'FAIL'} {sys.argv[2]}: |logp_old - logp_inf| with replay {rep} vs without {plain}, forced fraction {forced}")
+PY
     fi
     if [ "$MODE" = disk ]; then
       FIRST=$(ls -d "$RLW"/push_disk/v* 2> /dev/null | head -1)
