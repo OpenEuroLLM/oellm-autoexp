@@ -40,6 +40,7 @@ while read -r gpus name rest; do
   singularity exec --nv --bind /gpfs \
     --env PYTHONPATH=$PYTHONPATH --env HF_HOME=$HF_HOME --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 \
     --env OMP_NUM_THREADS=$OMP_NUM_THREADS --env TOKENIZERS_PARALLELISM=false --env CUDA_VISIBLE_DEVICES=$gpus \
+    --env NCCL_IB_DISABLE=1 --env NCCL_NVLS_ENABLE=0 \
     "$SIF" "${launcher[@]}" --model "$MODEL" --data "$LATENT/data" --out "$out" --time-budget "$BUDGET" $rest \
     >> "$out/train.log" 2>&1 &
   pids+=($!)
