@@ -158,8 +158,11 @@ EOF
     PID=$(start_server "$RLW/export" 2,3 8320 2 "$LOG.$MODE" RL_VLLM_TRANSFER=oellm_$MODE)
     if ! wait_health http://127.0.0.1:8320 "$PID" "$LOG.$MODE"; then note "RL_SERVER FAIL $MODE"; stop_server "$PID"; continue; fi
     # disk: logprobs from full logits; nccl: through the Liger fused head (--rl-fused-logprobs)
-    ITERS=1 FUSED=()
-    [ "$MODE" = nccl ] && ITERS=3 FUSED=(--liger-fused-linear-cross-entropy --rl-fused-logprobs --output-z-loss-coeff 0)
+    # disk: the reference model path (KL 0.001, reference weights from --pretrained-checkpoint);
+    # nccl: the production settings (no KL, so no reference model)
+    ITERS=1 FUSED=(--grpo-kl-beta 0.001 --pretrained-checkpoint "$RLW/ckpt")
+    [ "$MODE" = nccl ] && ITERS=3 FUSED=(--liger-fused-linear-cross-entropy --rl-fused-logprobs --output-z-loss-coeff 0
+                                         --grpo-kl-beta 0.0)
     CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node 2 submodules/Megatron-LM/train_rl.py \
       "${COMMON[@]}" --load "$RLW/ckpt" --no-load-optim --finetune --perform-rl-step \
       --langrl-env-config "$RLW/envs.yaml" --grpo-prompts-per-step 8 --grpo-group-size 4 --grpo-iterations 1 \
