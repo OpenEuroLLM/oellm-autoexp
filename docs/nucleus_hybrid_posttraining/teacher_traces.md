@@ -469,3 +469,5 @@ assumptions:
 5. **Prompt licences:** the AoPS / StackExchange / contest-site provenance of the strong math and code sets.
 6. **IFTrain checkers** in `rl/rewards/instruction.py` (RL track).
 7. **Language list** and the reasoning-translation share (plan §11 item 4).
+
+Serving env (upstream vLLM 0.35.0, separate from our fork), smoke tests and multi-node serve commands: [`teacher_serving.md`](teacher_serving.md).
