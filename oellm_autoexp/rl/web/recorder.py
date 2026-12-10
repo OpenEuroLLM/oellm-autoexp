@@ -16,14 +16,26 @@ Search backends (``--search-backend``):
   static:FILE     {query: [{"url", "title", "snippet"}]} json (tests / curated SERPs)
   none            URLs only
 
-Polite by default: robots.txt honoured, >= 1 s between requests to one host, 2 MB cap.
-The cache is then copied to MN5 (hpctransfer) and served read-only there.
+Polite by default: robots.txt honoured (incl. Crawl-delay, capped at 30 s), >= 1 s between
+requests to one host, seeds interleaved across hosts so the workers spread over sites, pages
+over the size cap (2 MB) skipped. Resumable: cached URLs are skipped, and misses (robots,
+too large, non-text, network errors, 5xx) go to the store's ``fetch_log`` and are skipped on
+the next run unless ``--retry-failed``. Redirect hops are recorded as 3xx rows, so the replay
+proxy answers them with the same status + ``Location``; the page is stored under its final
+URL. ``--follow-links N`` takes links that pass ``--follow-policy`` (same host by default, or
+the url policy of ``urls.py``).
+
+Seed lists from training data: ``python -m oellm_autoexp.rl.web.urls extract``.
+The cache is then copied to MN5 (``scripts/posttrain/rl/web/stage_to_mn5.sh``) and served
+read-only there.
 """
 
 from __future__ import annotations
 
 import argparse
+import collections
 import concurrent.futures
+import dataclasses
 import json
 import logging
 import os
@@ -37,7 +49,7 @@ import urllib.request
 import urllib.robotparser
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Iterable, Mapping
+from typing import Callable, Iterable, Mapping
 
 from .store import Page, PageStore, html_to_text
 
@@ -119,19 +131,49 @@ def make_search_backend(spec: str | None) -> SearchBackend:
 # ------------------------------------------------------------------ fetching
 
 
+class TooLarge(ValueError):
+    pass
+
+
+class _RecordingRedirects(urllib.request.HTTPRedirectHandler):
+    max_redirections = 10
+
+    def __init__(self):
+        self.chain: list[tuple[str, int, str]] = []  # (from, status, to)
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self.chain.append((req.full_url, int(code), newurl))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _get(url: str, accept: str = "*/*", headers: Mapping[str, str] | None = None,
-         timeout: float = 20.0, max_bytes: int = 2 << 20) -> tuple[int, str, str, str]:
-    """(status, final_url, body_text, content_type). Raises URLError on network errors."""
+         timeout: float = 20.0, max_bytes: int = 2 << 20, truncate: bool = True,
+         chain: list | None = None) -> tuple[int, str, str, str]:
+    """(status, final_url, body_text, content_type). Raises URLError on network errors and
+    :class:`TooLarge` for bodies over ``max_bytes`` unless ``truncate``. Redirect hops are
+    appended to ``chain`` as (from, status, to)."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": accept,
                                                **(headers or {})})
+    redirects = _RecordingRedirects()
+    opener = urllib.request.build_opener(redirects)
     try:
-        resp = urllib.request.urlopen(req, timeout=timeout)
+        resp = opener.open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
         resp = exc
+    finally:
+        if chain is not None:
+            chain.extend(redirects.chain)
     with resp:
         status = resp.status if hasattr(resp, "status") else resp.code
         ctype = resp.headers.get("Content-Type", "") or ""
-        raw = resp.read(max_bytes + 1)[:max_bytes]
+        length = resp.headers.get("Content-Length")
+        if not truncate and length and length.isdigit() and int(length) > max_bytes:
+            raise TooLarge(f"{length} bytes")
+        raw = resp.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            if not truncate:
+                raise TooLarge(f"> {max_bytes} bytes")
+            raw = raw[:max_bytes]
         charset = "utf-8"
         m = re.search(r"charset=([\w-]+)", ctype)
         if m:
@@ -169,19 +211,41 @@ def extract_links(html: str, base_url: str) -> list[str]:
     return out
 
 
+@dataclasses.dataclass
+class FetchResult:
+    page: Page | None
+    html: str | None = None
+    chain: list = dataclasses.field(default_factory=list)  # redirect hops (from, status, to)
+    failure: str | None = None  # robots | network | non-text | too-large | server-error
+
+
+def same_host_filter(page_url: str) -> Callable[[str], bool]:
+    host = (urllib.parse.urlsplit(page_url).hostname or "").removeprefix("www.")
+    return lambda u: (urllib.parse.urlsplit(u).hostname or "").removeprefix("www.") == host
+
+
 class Recorder:
     def __init__(self, store: PageStore, search: SearchBackend | None = None,
                  respect_robots: bool = True, min_host_interval_s: float = 1.0,
-                 timeout_s: float = 20.0, max_bytes: int = 2 << 20):
+                 timeout_s: float = 20.0, max_bytes: int = 2 << 20,
+                 skip_failed: bool = True, max_crawl_delay_s: float = 30.0,
+                 link_filter: Callable[[str, str], bool] | None = None):
+        """``link_filter(page_url, link) -> bool`` chooses followed links (default: same
+        host). ``skip_failed``: do not retry URLs in the store's fetch_log."""
         self.store = store
         self.search_backend = search or SearchBackend()
         self.respect_robots = respect_robots
         self.min_host_interval_s = min_host_interval_s
         self.timeout_s = timeout_s
         self.max_bytes = max_bytes
+        self.skip_failed = skip_failed
+        self.max_crawl_delay_s = max_crawl_delay_s
+        self.link_filter = link_filter or (lambda page, link: same_host_filter(page)(link))
         self._robots: dict[str, urllib.robotparser.RobotFileParser | None] = {}
         self._last_hit: dict[str, float] = {}
+        self._host_interval: dict[str, float] = {}
         self._lock = threading.Lock()
+        self.counts: collections.Counter = collections.Counter()
 
     def _allowed(self, url: str) -> bool:
         if not self.respect_robots:
@@ -197,6 +261,10 @@ class Recorder:
                 except (OSError, urllib.error.URLError):
                     rp.parse([])
                 self._robots[origin] = rp
+                delay = rp.crawl_delay(USER_AGENT)
+                if delay:
+                    self._host_interval[parts.netloc] = min(float(delay),
+                                                            self.max_crawl_delay_s)
             rp = self._robots[origin]
         return rp.can_fetch(USER_AGENT, url)
 
@@ -205,51 +273,86 @@ class Recorder:
         while True:
             with self._lock:
                 now = time.monotonic()
-                wait = self._last_hit.get(host, 0) + self.min_host_interval_s - now
+                interval = max(self.min_host_interval_s, self._host_interval.get(host, 0.0))
+                wait = self._last_hit.get(host, 0) + interval - now
                 if wait <= 0:
                     self._last_hit[host] = now
                     return
             time.sleep(wait)
 
-    def fetch(self, url: str) -> tuple[Page | None, str | None]:
-        """Fetch live (no store). Returns (page, html)."""
+    def fetch_full(self, url: str) -> FetchResult:
+        """Fetch live (no store)."""
         if not self._allowed(url):
             logger.info("robots.txt disallows %s", url)
-            return None, None
+            return FetchResult(None, failure="robots")
         self._throttle(url)
+        chain: list = []
         try:
             status, final_url, body, ctype = _get(url, timeout=self.timeout_s,
-                                                  max_bytes=self.max_bytes)
+                                                  max_bytes=self.max_bytes, truncate=False,
+                                                  chain=chain)
+        except TooLarge as exc:
+            logger.info("skip too large %s (%s)", url, exc)
+            return FetchResult(None, chain=chain, failure="too-large")
         except (OSError, urllib.error.URLError, ValueError) as exc:
             logger.info("fetch failed %s: %s", url, exc)
-            return None, None
+            return FetchResult(None, chain=chain, failure="network")
+        if status >= 500 or status == 429:
+            return FetchResult(None, chain=chain, failure=f"server-error:{status}")
         base_type = ctype.split(";")[0].strip().lower()
         if base_type and base_type not in TEXT_TYPES:
             logger.info("skip non-text %s (%s)", url, base_type)
-            return None, None
+            return FetchResult(None, chain=chain, failure="non-text")
         if base_type in ("text/html", "application/xhtml+xml") or (
             not base_type and "<html" in body[:2000].lower()
         ):
             title, text = html_to_text(body)
-            return Page(url=url, final_url=final_url, status=status, content_type="text/html",
-                        title=title, text=text, html=body, fetched_at=time.time()), body
-        return Page(url=url, final_url=final_url, status=status, content_type=base_type,
-                    title="", text=body, fetched_at=time.time()), None
+            page = Page(url=final_url or url, final_url=final_url, status=status,
+                        content_type="text/html", title=title, text=text, html=body,
+                        fetched_at=time.time())
+            return FetchResult(page, body, chain)
+        page = Page(url=final_url or url, final_url=final_url, status=status,
+                    content_type=base_type or "text/plain", title="", text=body,
+                    fetched_at=time.time())
+        return FetchResult(page, None, chain)
+
+    def fetch(self, url: str) -> tuple[Page | None, str | None]:
+        """Fetch live (no store). Returns (page, html)."""
+        res = self.fetch_full(url)
+        return res.page, res.html
+
+    def _store_result(self, url: str, res: FetchResult) -> None:
+        for src, code, dst in res.chain:
+            self.store.put_redirect(src, dst, code)
+        if res.page is None:
+            self.store.log_failure(url, res.failure or "unknown")
+            return
+        aliases = [url] if not res.chain else []  # hops are redirect rows instead
+        self.store.put(res.page, aliases=aliases)
 
     def record_url(self, url: str, follow_links: int = 0) -> Page | None:
         existing = self.store.get(url)
         if existing is not None:
+            self.counts["cached"] += 1
             return existing
-        page, html = self.fetch(url)
+        if self.skip_failed and self.store.failure(url) is not None:
+            self.counts["skipped-failed"] += 1
+            return None
+        res = self.fetch_full(url)
+        self._store_result(url, res)
+        self.counts["fetched" if res.page is not None else (res.failure or "failed")] += 1
+        page = res.page
         if page is None:
             return None
-        self.store.put(page, aliases=[page.final_url] if page.final_url else [])
-        if follow_links and html:
-            for link in extract_links(html, page.final_url or url)[:follow_links]:
-                if self.store.get(link) is None:
-                    sub, _ = self.fetch(link)
-                    if sub is not None:
-                        self.store.put(sub, aliases=[sub.final_url] if sub.final_url else [])
+        if follow_links and res.html:
+            base = page.final_url or url
+            links = [u for u in extract_links(res.html, base) if self.link_filter(base, u)]
+            for link in links[:follow_links]:
+                if self.store.get(link) is None and not (
+                        self.skip_failed and self.store.failure(link) is not None):
+                    sub = self.fetch_full(link)
+                    self._store_result(link, sub)
+                    self.counts["followed" if sub.page is not None else "follow-failed"] += 1
         return page
 
     def record_query(self, query: str, k: int = 8, follow_links: int = 0) -> list[dict]:
@@ -268,8 +371,9 @@ class Recorder:
 
     def record_seeds(self, seeds: Iterable[Mapping], k: int = 8, follow_links: int = 0,
                      workers: int = 8) -> dict:
-        seeds = list(seeds)
+        seeds = interleave_by_host(list(seeds))
         counts = {"queries": 0, "urls": 0, "failed": 0}
+        t0 = time.monotonic()
 
         def one(seed):
             if "query" in seed:
@@ -278,10 +382,31 @@ class Recorder:
             return "urls", self.record_url(seed["url"], follow_links) is not None
 
         with concurrent.futures.ThreadPoolExecutor(workers) as pool:
-            for kind, ok in pool.map(one, seeds):
+            for i, (kind, ok) in enumerate(pool.map(one, seeds), 1):
                 counts[kind] += 1
                 counts["failed"] += 0 if ok else 1
+                if i % 500 == 0:
+                    logger.info("%d/%d seeds, %.1f/s, %s", i, len(seeds),
+                                i / (time.monotonic() - t0), dict(self.counts))
         return counts
+
+
+def interleave_by_host(seeds: list[Mapping]) -> list[Mapping]:
+    """Round-robin over hosts (order within a host kept), so concurrent workers hit
+    different sites instead of queueing on one host's rate limit. Queries go first."""
+    queries = [s for s in seeds if "url" not in s]
+    by_host: dict[str, collections.deque] = {}
+    for s in seeds:
+        if "url" in s:
+            host = (urllib.parse.urlsplit(s["url"]).hostname or "").removeprefix("www.")
+            by_host.setdefault(host, collections.deque()).append(s)
+    out = list(queries)
+    queues = list(by_host.values())
+    while queues:
+        queues = [q for q in queues if q]
+        for q in queues:
+            out.append(q.popleft())
+    return out
 
 
 def seeds_from_tasks(paths: Iterable[str | Path]) -> list[dict]:
@@ -307,17 +432,40 @@ def main(argv=None) -> int:
     ap.add_argument("--follow-links", type=int, default=0)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--no-robots", action="store_true")
+    ap.add_argument("--max-bytes", type=int, default=2 << 20, help="skip larger pages")
+    ap.add_argument("--min-host-interval", type=float, default=1.0, help="seconds per host")
+    ap.add_argument("--timeout", type=float, default=20.0)
+    ap.add_argument("--retry-failed", action="store_true",
+                    help="retry URLs that failed in an earlier run (fetch_log)")
+    ap.add_argument("--follow-policy", choices=["same-host", "policy", "any"],
+                    default="same-host", help="which links --follow-links may take")
+    ap.add_argument("--policy", default=None,
+                    help="url policy json (urls.py) for --follow-policy policy")
+    ap.add_argument("--limit", type=int, default=0, help="only the first N seeds")
     args = ap.parse_args(argv)
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     seeds: list[dict] = []
     for path in args.seeds:
         with open(path, encoding="utf-8") as fh:
             seeds += [json.loads(line) for line in fh if line.strip()]
     seeds += seeds_from_tasks(args.from_tasks)
+    if args.limit:
+        seeds = seeds[:args.limit]
+    link_filter = None
+    if args.follow_policy == "any":
+        link_filter = lambda page, link: True  # noqa: E731
+    elif args.follow_policy == "policy":
+        from .urls import UrlPolicy
+
+        policy = UrlPolicy.load(args.policy)
+        link_filter = lambda page, link: policy.decide(link)[0]  # noqa: E731
     store = PageStore(args.store)
     rec = Recorder(store, make_search_backend(args.search_backend),
-                   respect_robots=not args.no_robots)
+                   respect_robots=not args.no_robots, min_host_interval_s=args.min_host_interval,
+                   timeout_s=args.timeout, max_bytes=args.max_bytes,
+                   skip_failed=not args.retry_failed, link_filter=link_filter)
     print(json.dumps(rec.record_seeds(seeds, args.k, args.follow_links, args.workers)))
+    print(json.dumps(dict(rec.counts)))
     print(json.dumps(store.stats()))
     return 0
 

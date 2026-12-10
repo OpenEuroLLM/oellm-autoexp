@@ -2,14 +2,21 @@
 
 Tables
   pages(id, url_key UNIQUE, url, final_url, status, content_type, title, text, html(zlib),
-        fetched_at, source)                       -- one row per normalized URL
-  aliases(url_key PRIMARY KEY, page_id)           -- redirects / alternative URLs
+        fetched_at, source)                       -- one row per normalized URL; a recorded
+                                                  -- redirect is a row with status 3xx and
+                                                  -- final_url = its Location
+  aliases(url_key PRIMARY KEY, page_id)           -- alternative URLs of one page
   pages_fts(title, text) FTS5, external content   -- BM25 index (title weighted x3)
   serps(query_key PRIMARY KEY, query, engine, results_json, fetched_at)
                                                   -- recorded search-engine result pages
+  fetch_log(url_key PRIMARY KEY, url, reason, status, ts)
+                                                  -- recorder misses (robots, too large, ...),
+                                                  -- so a resumed run skips them
 
 ``search(query)`` returns a recorded SERP when the normalized query was recorded (only its
-cached results), else BM25 over all pages. ``fetch(url)`` returns the cached page or None.
+cached results), else BM25 over all pages. ``get(url)`` returns the cached page (following
+recorded redirects) or None; ``get(url, follow_redirects=False)`` returns the redirect row
+itself (the replay proxy answers it with 301/302 + Location).
 Both are deterministic: same store + same input -> same output.
 
 Large dumps (Wikipedia, our corpus) go into the same schema with ``source`` set; stage the
@@ -31,11 +38,18 @@ from typing import Iterable, Iterator, Mapping
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 
 TRACKING_PARAMS = re.compile(r"^(utm_.*|gclid|fbclid|mc_[a-z]+|ref|ref_src|igshid|_ga)$")
+MAX_REDIRECTS = 10
+WIKI_PROJECTS = frozenset({"wikipedia", "wiktionary", "wikibooks", "wikiquote", "wikivoyage",
+                           "wikisource", "wikinews", "wikiversity", "wikimedia", "wikidata"})
 
 
 def normalize_url(url: str, drop_www: bool = True) -> str:
     """Cache key: scheme-less, lower-case host, no default port / fragment / tracking params,
-    sorted query, no trailing slash. ``http`` and ``https`` map to the same key."""
+    sorted query, no trailing slash. ``http`` and ``https`` map to the same key.
+
+    Wikimedia projects: the mobile host (``en.m.wikipedia.org``) maps to the desktop host,
+    spaces in ``/wiki/`` titles to underscores, and ``/w/index.php?title=X`` (plain view)
+    to ``/wiki/X``, as MediaWiki itself resolves them."""
     url = url.strip()
     if "://" not in url:
         url = "http://" + url
@@ -43,6 +57,16 @@ def normalize_url(url: str, drop_www: bool = True) -> str:
     host = (parts.hostname or "").lower().rstrip(".")
     if drop_www and host.startswith("www."):
         host = host[4:]
+    labels = host.split(".")
+    if len(labels) >= 2 and labels[-1] == "org" and labels[-2] in WIKI_PROJECTS:
+        if len(labels) == 4 and labels[1] == "m":  # en.m.wikipedia.org
+            host = ".".join(labels[:1] + labels[2:])
+        if parts.path == "/w/index.php":
+            q = dict(parse_qsl(parts.query))
+            if set(q) == {"title"}:
+                parts = parts._replace(path="/wiki/" + q["title"], query="")
+        if parts.path.startswith("/wiki/"):
+            parts = parts._replace(path=unquote(parts.path).replace(" ", "_"))
     port = parts.port
     if port and not (
         (parts.scheme == "http" and port == 80) or (parts.scheme == "https" and port == 443)
@@ -125,9 +149,14 @@ class Page:
     status: int = 200
     content_type: str = "text/html"
     html: str | None = None
-    final_url: str | None = None
+    final_url: str | None = None  # after redirects; for a redirect row (3xx): its Location
     fetched_at: float = 0.0
     source: str = "web"
+    aliases: tuple[str, ...] = ()  # put_many only: alternative URLs of this page
+
+    @property
+    def is_redirect(self) -> bool:
+        return 300 <= self.status < 400 and bool(self.final_url)
 
 
 @dataclasses.dataclass
@@ -170,6 +199,9 @@ CREATE TABLE IF NOT EXISTS serps(
   query_key TEXT PRIMARY KEY, query TEXT, engine TEXT, results_json TEXT, fetched_at REAL
 );
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS fetch_log(
+  url_key TEXT PRIMARY KEY, url TEXT, reason TEXT, status INTEGER, ts REAL
+);
 """
 
 
@@ -187,6 +219,8 @@ class PageStore:
         self.path = Path(path)
         self.readonly = readonly
         self._local = threading.local()
+        self._all_conns: list[sqlite3.Connection] = []
+        self._conns_lock = threading.Lock()
         if not readonly:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self._conn() as conn:
@@ -204,13 +238,21 @@ class PageStore:
                 conn.execute("PRAGMA synchronous=NORMAL")
             conn.row_factory = sqlite3.Row
             self._local.conn = conn
+            with self._conns_lock:
+                self._all_conns.append(conn)
         return conn
 
     def close(self) -> None:
-        conn = getattr(self._local, "conn", None)
-        if conn is not None:
-            conn.close()
-            self._local.conn = None
+        """Close the connections of every thread (call when no other thread uses the store;
+        ``finalize`` needs the only connection)."""
+        with self._conns_lock:
+            conns, self._all_conns = self._all_conns, []
+        for conn in conns:
+            try:
+                conn.close()
+            except sqlite3.ProgrammingError:
+                pass
+        self._local = threading.local()
 
     # ------------------------------------------------------------------ writes
     def put(self, page: Page, aliases: Iterable[str] = ()) -> int:
@@ -238,20 +280,57 @@ class PageStore:
                 )
         return page_id
 
+    def put_redirect(self, url: str, location: str, status: int = 301,
+                     source: str = "web") -> None:
+        """Record ``url`` -> ``location``. Skipped when both normalize to the same key
+        (http -> https, www, trailing slash), or when ``url`` already holds a real page."""
+        key = normalize_url(url)
+        if key == normalize_url(location):
+            return
+        row = self._conn().execute("SELECT status FROM pages WHERE url_key=?", (key,)).fetchone()
+        if row is not None and not 300 <= row[0] < 400:
+            return
+        self.put(Page(url=url, title="", text="", status=int(status), content_type="",
+                      final_url=location, source=source))
+
+    def log_failure(self, url: str, reason: str, status: int | None = None) -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT OR REPLACE INTO fetch_log VALUES (?,?,?,?,?)",
+                         (normalize_url(url), url, reason, status, time.time()))
+
+    def failure(self, url: str) -> str | None:
+        """The recorded failure reason for ``url`` (None if never failed)."""
+        try:
+            row = self._conn().execute("SELECT reason FROM fetch_log WHERE url_key=?",
+                                       (normalize_url(url),)).fetchone()
+        except sqlite3.OperationalError:  # store written before fetch_log existed
+            return None
+        return None if row is None else row[0]
+
     def put_many(self, pages: Iterable[Page], batch: int = 1000) -> int:
+        """Bulk insert (first one wins on duplicate keys); keeps ``html`` and ``aliases``."""
         n = 0
         conn = self._conn()
         buf: list[Page] = []
 
         def flush():
+            rows = [(normalize_url(p.url), p.url, p.final_url, p.status, p.content_type,
+                     p.title, p.text,
+                     zlib.compress(p.html.encode("utf-8", "replace")) if p.html else None,
+                     p.fetched_at or time.time(), p.source) for p in buf]
             with conn:
                 conn.executemany(
-                    """INSERT OR IGNORE INTO pages(url_key, url, status, content_type, title,
-                                                  text, fetched_at, source)
-                       VALUES (?,?,?,?,?,?,?,?)""",
-                    [(normalize_url(p.url), p.url, p.status, p.content_type, p.title, p.text,
-                      p.fetched_at or time.time(), p.source) for p in buf],
-                )
+                    """INSERT OR IGNORE INTO pages(url_key, url, final_url, status, content_type,
+                                                  title, text, html, fetched_at, source)
+                       VALUES (?,?,?,?,?,?,?,?,?,?)""", rows)
+                alias_rows = []
+                for p, row in zip(buf, rows):
+                    for alias in {normalize_url(a) for a in p.aliases if a} - {row[0]}:
+                        alias_rows.append((alias, row[0]))
+                if alias_rows:
+                    conn.executemany(
+                        """INSERT OR IGNORE INTO aliases(url_key, page_id)
+                           SELECT ?, id FROM pages WHERE url_key=?""", alias_rows)
             buf.clear()
 
         for page in pages:
@@ -285,14 +364,30 @@ class PageStore:
                     final_url=row["final_url"], fetched_at=row["fetched_at"] or 0.0,
                     source=row["source"] or "")
 
-    def get(self, url: str, with_html: bool = False) -> Page | None:
-        key = normalize_url(url)
+    def _get_row(self, key: str) -> sqlite3.Row | None:
         conn = self._conn()
         row = conn.execute("SELECT * FROM pages WHERE url_key=?", (key,)).fetchone()
         if row is None:
             alias = conn.execute("SELECT page_id FROM aliases WHERE url_key=?", (key,)).fetchone()
             if alias is not None:
                 row = conn.execute("SELECT * FROM pages WHERE id=?", (alias[0],)).fetchone()
+        return row
+
+    def get(self, url: str, with_html: bool = False,
+            follow_redirects: bool = True) -> Page | None:
+        """The cached page for ``url``. Recorded redirects are followed (up to
+        ``MAX_REDIRECTS``; None if the chain ends outside the cache or loops), unless
+        ``follow_redirects=False``, which returns the redirect row itself."""
+        key = normalize_url(url)
+        row = self._get_row(key)
+        seen = {key}
+        while (follow_redirects and row is not None and 300 <= row["status"] < 400
+               and row["final_url"]):
+            key = normalize_url(row["final_url"])
+            if key in seen or len(seen) > MAX_REDIRECTS:
+                return None
+            seen.add(key)
+            row = self._get_row(key)
         return None if row is None else self._row_to_page(row, with_html)
 
     def __contains__(self, url: str) -> bool:
@@ -338,14 +433,20 @@ class PageStore:
         return self.bm25(query, k)
 
     def stats(self) -> dict:
+        """Counts (cached for read-only stores: /health calls this and a full Wikipedia
+        store takes ~1 s to count)."""
+        cached = getattr(self, "_stats_cache", None)
+        if self.readonly and cached is not None:
+            return dict(cached)
         conn = self._conn()
-        return {
+        self._stats_cache = {
             "pages": conn.execute("SELECT count(*) FROM pages").fetchone()[0],
             "aliases": conn.execute("SELECT count(*) FROM aliases").fetchone()[0],
             "serps": conn.execute("SELECT count(*) FROM serps").fetchone()[0],
             "sources": dict(conn.execute(
                 "SELECT coalesce(source,''), count(*) FROM pages GROUP BY source").fetchall()),
         }
+        return dict(self._stats_cache)
 
     def iter_pages(self) -> Iterator[Page]:
         for row in self._conn().execute("SELECT * FROM pages ORDER BY id"):
