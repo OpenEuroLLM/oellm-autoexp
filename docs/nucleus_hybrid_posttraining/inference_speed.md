@@ -20,7 +20,7 @@ node, DP4 x EP4 on 4 H100 64 GB, through `scripts/posttrain/rl/vllm_server.sh`.
 | Need more batch? | Use the FP8 experts that already exist (`OELLM_MOE_FP8=w8a16 OELLM_MOE_FP8_DIRECT=1`). The KV budget goes from 7.8 to 26 GiB per GPU, i.e. 113 instead of 33 sequences at 16k. Experts also read half the bytes per step. The rollouts then run an FP8-quantized policy; the IS correction absorbs that. **This is a user decision.** |
 | Layerwise expert offload / prefetch? | **No.** With uniform routing (expert bias), a decode step touches 5 experts per layer per GPU at 1 request/GPU and 53 at 16. Over PCIe that takes 2.2x to 9x the step time, even with perfect overlap. There is no hot set to cache. FP8 frees the same memory without moving any weights. |
 | Speculative decoding? | **Yes, and the hard part is done.** The fork now verifies 1 + k tokens per request with CKDA and Engram state rollback, for any proposer: ngram and ngram_gpu today, an MTP head (inference path implemented), and EAGLE-3 / DFlash (aux hidden states exposed). **Measured** on an 18-layer real-weight slice of the 84B (§F.4): `ngram_gpu`, k = 3, gives 1.3-1.7x per generated token at 1-128 requests per GPU (mean accepted length 1.5-2.4). The CPU `ngram` method loses that gain to host overhead because it turns async scheduling off. Real drafters need training (§C). |
-| General vLLM throughput? | Profiled per kernel at production shapes (§F). Fixed: a CUDA-graph illegal-address crash (router kernel on NaN padding rows) and the prefill mHC coefficient kernel (+33 % prefill, bit-identical). Decode is at the bandwidth roofline per component: fp8 MoE weights 47 %, CKDA state about 14 % at 128 requests. Prefix caching for GRPO groups is worth < 1 % for RL (§F.3). |
+| General vLLM throughput? | Profiled per kernel at production shapes (§F). Fixed: a CUDA-graph illegal-address crash (router kernel on NaN padding rows) and the prefill mHC coefficient kernel (+33 % prefill, bit-identical). Decode is at the bandwidth roofline per component: fp8 MoE weights 47 %, CKDA state about 14 % at 128 requests. Prefix caching for GRPO groups is worth < 1 % for RL (§F.3); for agentic multi-turn it is the main prefill saving ([`prefix_caching.md`](prefix_caching.md)). |
 
 ---
 
@@ -449,9 +449,14 @@ It is not the rejection sampler, the processed / raw logprob mode, or the CKDA /
     correctly.
   - The power-sampling probe's numbers (Δ 0.093 warm vs cold, up to 0.5 nats vs no cache) were bf16 on the
     random tiny export. Its own decode-vs-prefill noise reaches 12 nats (§D.3), so they fit this explanation.
-- **Server default:** `vllm_server.sh` keeps prefix caching off (`RL_VLLM_PREFIX_CACHING=1` turns it on). It
-  saves under 1 % of rollout time, and off keeps the rollout numerics independent of which requests share
-  prefixes. Turning it on is safe.
+- **Server default (updated 2026-12-10, [`prefix_caching.md`](prefix_caching.md)):** `vllm_server.sh` turns prefix
+  caching **on**, with dense retention (`RL_VLLM_PREFIX_CACHING=0` turns it off).
+  - The block is 544 tokens on the 84B. The 144 above is a tiny export's value.
+  - A resend is bit-identical in fp32 (tiny) and bf16 (slice), also with `ngram_gpu`. CKDA and Engram negative
+    controls are detected.
+  - Single-turn GRPO gains < 1 %. Agentic multi-turn: the prefill share of rollout time drops from ~36 % to ~5 %,
+    provided an episode stays on one server + DP rank.
+  - Natural-boundary checkpoints would add ≤ 2 % and are not implemented.
 - **Past evals: no rerun needed.** Affected are all vLLM evals of the ambitious exports: FLAG suite rows through
   lm-eval / evalchemy / oellm-eval, the fast panel, recall-surgery evals, and `humaneval_sampling.py`, which
   sets the flag explicitly.
@@ -492,7 +497,9 @@ It is not the rejection sampler, the processed / raw logprob mode, or the CKDA /
    refit.
 4. **DFlash / EAGLE-3 drafter.** Generate the data with vLLM `extract_hidden_states` on our policy, train with
    the DFlash / speculators recipe, and add the config mapping.
-5. **Prefix caching / `mamba_cache_mode align` with spec decoding:** untested. RL does not use prefix caching.
+5. **Prefix caching / `mamba_cache_mode align` with spec decoding:** exact on the tiny export, eager
+   (`login_pcache_check.sh`, [`prefix_caching.md`](prefix_caching.md) §2). Not yet run on the slice with CUDA graphs,
+   nor with DP + EP.
 6. **KronLSTM layers** still refuse speculative decoding. The v4b policy has none.
 7. ~~Spec-decode logprobs at temperature > 0~~: resolved, not a speculative-decoding bug (§G.1). The regression
    test is `login_spec_check.sh <work> build logprob`.
