@@ -34,6 +34,7 @@ note() { echo "$*" | tee -a "$RESULTS"; }
 nvidia-smi -L
 
 wait_health() {  # url pid log
+  [ "$2" = 0 ] && { cat "$3"; return 1; }
   for _ in $(seq 1 240); do
     curl -sf "$1/health" > /dev/null && return 0
     kill -0 "$2" 2> /dev/null || { tail -60 "$3"; return 1; }
@@ -44,12 +45,18 @@ wait_health() {  # url pid log
 
 start_server() {  # model gpus port dp log [env...]
   local model=$1 gpus=$2 port=$3 dp=$4 log=$5; shift 5
+  if curl -s -m 3 "http://127.0.0.1:$port/health" > /dev/null; then  # a leftover server would answer instead
+    echo "port $port is busy (a leftover server?)" > "$log"; echo 0; return
+  fi
   env "$@" CUDA_VISIBLE_DEVICES=$gpus RL_VLLM_DP=$dp RL_VLLM_MAX_MODEL_LEN=4096 RL_VLLM_GPU_MEM=0.5 \
     bash scripts/posttrain/rl/vllm_server.sh "$model" "$port" > "$log" 2>&1 &
   echo $!
 }
 
-stop_server() { kill "$1" 2> /dev/null; wait "$1" 2> /dev/null; sleep 3; }
+stop_server() {  # the server and its engine / worker processes
+  [ "$1" = 0 ] && return
+  pkill -TERM -P "$1" 2> /dev/null; kill "$1" 2> /dev/null; wait "$1" 2> /dev/null; sleep 5
+}
 
 report_check() {  # log tag: its REFIT_CHECK lines, or a FAIL with the log's tail when it printed none
   if grep -q REFIT_CHECK "$1"; then
@@ -155,8 +162,9 @@ if [[ ",$SUITES," == *",rl,"* ]]; then
 EOF
   LOG=$RLW/vllm.log
   for MODE in disk nccl; do
-    PID=$(start_server "$RLW/export" 2,3 8320 2 "$LOG.$MODE" RL_VLLM_TRANSFER=oellm_$MODE)
-    if ! wait_health http://127.0.0.1:8320 "$PID" "$LOG.$MODE"; then note "RL_SERVER FAIL $MODE"; stop_server "$PID"; continue; fi
+    PORT=8320; [ "$MODE" = nccl ] && PORT=8321
+    PID=$(start_server "$RLW/export" 2,3 $PORT 2 "$LOG.$MODE" RL_VLLM_TRANSFER=oellm_$MODE)
+    if ! wait_health http://127.0.0.1:$PORT "$PID" "$LOG.$MODE"; then note "RL_SERVER FAIL $MODE"; stop_server "$PID"; continue; fi
     # disk: logprobs from full logits; nccl: through the Liger fused head (--rl-fused-logprobs)
     # disk: the reference model path (KL 0.001, reference weights from --pretrained-checkpoint);
     # nccl: the production settings (no KL, so no reference model)
@@ -168,7 +176,7 @@ EOF
       --langrl-env-config "$RLW/envs.yaml" --grpo-prompts-per-step 8 --grpo-group-size 4 --grpo-iterations 1 \
       --global-batch-size 32 --train-iters "$ITERS" --inference-max-seq-length 256 \
       --rl-default-temperature 1.0 --rl-inference-logprobs-is-correction \
-      --rl-inference-backend vllm --rl-vllm-endpoints "http://127.0.0.1:8320 2" --rl-vllm-weight-sync "$MODE" \
+      --rl-inference-backend vllm --rl-vllm-endpoints "http://127.0.0.1:$PORT 2" --rl-vllm-weight-sync "$MODE" \
       --rl-vllm-sync-dir "$RLW/push_$MODE" --rl-vllm-sync-keep 4 --rl-vllm-tokenizer "$RLW/export" \
       --rl-vllm-packed-buffer-mb 64 --moe-router-bias-update-rate 0.0 --engram-lr-mult 0.0 "${FUSED[@]}" \
       > "$RLW/train_rl_$MODE.log" 2>&1
