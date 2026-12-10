@@ -236,3 +236,5 @@ RL sandbox hardening (seccomp, Landlock signal scope) and the sandbox service on
 **Rollout inference speed** (batch-size limits, why no expert offload, speculative decoding with CKDA / Engram state rollback, the MTP drafter path, the 84B benchmark to run): [`inference_speed.md`](inference_speed.md).
 
 **Judges and reward models** (where a judge is needed, candidates, biases, validation, rubric rewards in RL, phases J0-J5, decisions): [`judges.md`](judges.md).
+
+**Distillation traces from self-hosted teachers** (teacher survey + licences + downloads, prompt pool, decontamination, pass@k difficulty, diversity, adaptive multi-teacher generation incl. agentic traces through our RL envs, verification, student-NLL selection, ChatML conversion, post-translation, compute estimate): [`teacher_traces.md`](teacher_traces.md).
