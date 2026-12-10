@@ -1,0 +1,28 @@
+# Chat / reasoning evals of one model on an MN5 pool node (scripts/evals/chat_launch.py; suite
+# config/eval_tasks/chat_suite_v1.yaml; docs/nucleus_hybrid_posttraining/chat_evals.md).
+#   cd $R/autoexp_<snapshot>   # synced: the job runs this snapshot's code
+#   $R/autoexp_env/bin/python scripts/evals/chat_launch.py config/evals/chat_suite_mn5.yaml \
+#       --set model.path=/gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_105000 \
+#       --set model.label=amb_105000 --set 'profiles=[base]'
+# Reference model: --set model.kind=ref --set model.path=/gpfs/projects/ehpc533/models/Qwen3-30B-A3B-Thinking-2507
+#   --set model.label=qwen3_30b_a3b_thinking_2507 --set 'profiles=[thinking]'
+model:
+  path: null
+  kind: oellm          # oellm (our exports: --trust-remote-code, fast model-code switches, our ChatML) | ref
+  label: null
+profiles: [thinking]   # profiles of chat_suite_v1 (thinking | nothink | base | smoke), run in sequence
+data_dir: /gpfs/projects/ehpc533/users/korbip/data/chat_evals/chat_v1
+out_root: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/chat_evals
+# serve_vllm.sh settings (env): DP4 x EP over the node, 40k window (32k reasoning + prompt)
+serve:
+  VLLM_DP: 4
+  VLLM_TP: 1
+  VLLM_MAX_MODEL_LEN: 40960
+args: []               # extra chat_eval.py args, e.g. ["--tasks", "aime24,math500", "--limit", "50"]
+pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264
+priority: 55
+est_hours: 3
+slurm:
+  account: ehpc533
+  qos: acc_xehpc
+  time: "06:00:00"

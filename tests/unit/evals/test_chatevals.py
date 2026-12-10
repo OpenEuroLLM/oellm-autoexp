@@ -389,3 +389,40 @@ def test_ruler_lite_deterministic():
     assert a == b and len(a) == 8
     for r in a:
         assert all(e in r["context"] for e in r["expected"])
+
+
+# --------------------------------------------------------------------------- MN5 launcher + scripts
+
+
+def test_shell_scripts_parse():
+    import subprocess
+
+    for s in ("chat_eval_node.sh", "chat_job.sh", "jupiter_chat_eval.sbatch"):
+        assert subprocess.run(["bash", "-n", str(EVALS / s)]).returncode == 0, s
+
+
+@pytest.mark.skipif(not (ROOT / "oellm_autoexp").is_dir(), reason="needs the autoexp package")
+def test_chat_launch_composes_in_a_run_autoexp_dry_run(tmp_path):
+    import os
+    import subprocess
+
+    sys.path.insert(0, str(ROOT / "scripts" / "evals"))
+    import chat_launch
+    import yaml
+
+    spec = yaml.safe_load((ROOT / "config/evals/chat_suite_mn5.yaml").read_text())
+    spec = chat_launch.apply_sets(spec, ["model.path=/gpfs/x/hf_exports/amb_1", "model.label=amb_1",
+                                         "profiles=[base, thinking]", f"out_root={tmp_path}/out"])
+    chat_launch.validate(spec)
+    d = tmp_path / "launch"
+    chat_launch.render(spec, d)
+    job = json.loads((d / "job.json").read_text())
+    assert job["profiles"] == ["base", "thinking"] and job["env"]["VLLM_DP"] == "4"
+    r = subprocess.run([sys.executable, "scripts/run_autoexp.py", "--dry-run", "--dry-run-root", str(tmp_path / "dry"),
+                        "-C", str(d), "--config-name", "launch"], cwd=ROOT,
+                       env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-3000:]
+    sb = next((tmp_path / "dry").rglob("job.sbatch")).read_text()
+    assert f"scripts/posttrain/evals/chat_job.sh {d}/job.json" in sb
+    with pytest.raises(SystemExit):
+        chat_launch.validate(chat_launch.apply_sets(dict(spec), ["model.kind=bad"]))
