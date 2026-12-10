@@ -113,7 +113,8 @@ class OpenAIBackend:
         self.calls += 1
         self.tokens += len(seg.tokens)
         self.prefill_tokens += len(prefix)
-        self.max_logz_gap = max(self.max_logz_gap, gap)
+        if temperature < 1:  # only sharpened proposals need the normaliser (the bound is loose at T = 1)
+            self.max_logz_gap = max(self.max_logz_gap, gap)
         return seg
 
     async def aclose(self) -> None:
