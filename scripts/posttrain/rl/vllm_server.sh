@@ -31,10 +31,14 @@ if [ "$TRANSFER" = oellm_nccl ] && [ -z "${VLLM_NCCL_SO_PATH:-}" ] && [ -e /usr/
   export VLLM_NCCL_SO_PATH=$(readlink -f /usr/lib/x86_64-linux-gnu/libnccl.so.2)
 fi
 rm -f /dev/shm/oellm_engram_* 2>/dev/null  # stale tables of a killed server
+# RL routing replay (docs/nucleus_hybrid_posttraining/rl_algorithms.md): OELLM_ROUTING_REPLAY=full|threshold makes
+# the server return the routed experts (all / those with a selection margin < OELLM_ROUTING_REPLAY_TAU)
+REPLAY=()
+[ "${OELLM_ROUTING_REPLAY:-off}" != off ] && REPLAY=(--enable-return-routed-experts)
 PAR=(--data-parallel-size "$DP")
 [ "$DP" -gt 1 ] && PAR+=(--enable-expert-parallel)
 exec "$INFER_PY" -m vllm.entrypoints.openai.api_server --model "$MODEL" --trust-remote-code \
   --host 0.0.0.0 --port "$PORT" "${PAR[@]}" \
   --max-model-len "${RL_VLLM_MAX_MODEL_LEN:-32768}" --gpu-memory-utilization "${RL_VLLM_GPU_MEM:-0.85}" \
   --weight-transfer-config "{\"backend\": \"$TRANSFER\"}" \
-  --served-model-name policy ${RL_VLLM_EXTRA_ARGS:-} "$@"
+  --served-model-name policy "${REPLAY[@]}" ${RL_VLLM_EXTRA_ARGS:-} "$@"

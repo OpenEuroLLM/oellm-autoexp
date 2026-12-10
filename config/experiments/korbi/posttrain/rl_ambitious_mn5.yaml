@@ -73,6 +73,11 @@ aux:
   loss_aggregation: token_mean
   overlong_buffer: 2048
   length_coef: 0.0
+  # routing replay (rl_algorithms.md): off | full | threshold. The servers record the routed experts (threshold:
+  # only where the selection margin < replay_tau) and the trainer forces them. Off until validated at 84B scale
+  # (DP4 x EP servers); re-measure replay_flip_margin_p99 / max with one full-mode run, then pick replay_tau.
+  routing_replay: "off"
+  replay_tau: 0.02
   weight_sync: nccl
   # offline web for the tool-use envs (docs/nucleus_hybrid_posttraining/network_emulation.md): a staged store dir,
   # e.g. ${aux.rl_root}/web/web_v1; "" = off. rl_node.sh stages + serves it on every rollout node (hard failure)
@@ -89,6 +94,8 @@ backend:
     RL_RUN_DIR: ${job.base_output_dir}
     RL_VLLM_MAX_MODEL_LEN: "${aux.seq}"
     OELLM_RL_DATA: ${aux.rl_data}
+    OELLM_ROUTING_REPLAY: ${aux.routing_replay}
+    OELLM_ROUTING_REPLAY_TAU: "${aux.replay_tau}"
     RL_WEB_STORE: "${aux.web_store}"
     # the main run's path + pylibs_rl: openai / fastapi / uvicorn (Megatron-RL imports them; the image has none),
     # installed --no-deps from wheels_vllm032 so nothing in the image is shadowed
@@ -154,6 +161,8 @@ backend:
     rl_overlong_penalty: 1.0
     rl_overlong_filter: false
     rl_length_penalty_coef: ${aux.length_coef}
+    rl_routing_replay: "${oc.eval:'\"off\" if \"${aux.routing_replay}\" == \"off\" else \"on\"'}"
+    rl_routing_replay_tau: ${aux.replay_tau}
     rl_inference_logprobs_is_correction: true
     rl_importance_sampling_truncation_coef: ${aux.is_truncation}
     rl_default_temperature: ${aux.temperature}
