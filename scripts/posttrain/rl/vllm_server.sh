@@ -35,7 +35,11 @@ rm -f /dev/shm/oellm_engram_* 2>/dev/null  # stale tables of a killed server
 # the server return the routed experts (all / those with a selection margin < OELLM_ROUTING_REPLAY_TAU)
 REPLAY=()
 [ "${OELLM_ROUTING_REPLAY:-off}" != off ] && REPLAY=(--enable-return-routed-experts)
+# prefix caching OFF by default: vLLM turns it on for hybrid models (mamba_cache_mode align), and on oellm_ambitious
+# a prefix hit restores wrong recurrent / Engram state (warm != cold run; docs/nucleus_hybrid_posttraining/
+# inference_speed.md). RL_VLLM_PREFIX_CACHING=1 re-enables it (only once that is fixed and tested).
 PAR=(--data-parallel-size "$DP")
+[ "${RL_VLLM_PREFIX_CACHING:-0}" = 1 ] || PAR+=(--no-enable-prefix-caching)
 [ "$DP" -gt 1 ] && PAR+=(--enable-expert-parallel)
 exec "$INFER_PY" -m vllm.entrypoints.openai.api_server --model "$MODEL" --trust-remote-code \
   --host 0.0.0.0 --port "$PORT" "${PAR[@]}" \
