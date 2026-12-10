@@ -172,6 +172,15 @@ def test_compute_reward_dispatch(workspace):
         asyncio.run(compute_reward({"type": "nope"}, visible=""))
 
 
+def test_hash_coin_test_reward():
+    rewards = [asyncio.run(compute_reward({"type": "hash_coin", "rate": 0.25}, visible=f"r{i}",
+                                          finish_reason="length"))[0] for i in range(2000)]
+    assert set(rewards) == {0.0, 1.0}
+    assert sum(rewards) / len(rewards) == pytest.approx(0.25, abs=0.03)
+    again = asyncio.run(compute_reward({"type": "hash_coin", "rate": 0.25}, visible="r7"))[0]
+    assert again == rewards[7]  # deterministic
+
+
 def test_command_reward_hidden_tests(workspace):
     box = _sandbox()
     workspace.write_files({"calc.py": "def add(a, b):\n    return a + b\n",

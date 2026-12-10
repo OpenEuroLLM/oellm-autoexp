@@ -1,11 +1,13 @@
 """Reward dispatch: ``await compute_reward(verifier_spec, ...) -> (reward, info)``.
 
-Verifier types: math, code, ifeval, qa, answer, fs_state, command, calls, composite.
-See the submodules for each spec. Rewards are in [0, 1] before agent-level penalties.
+Verifier types: math, code, ifeval, qa, answer, fs_state, command, calls, composite, and the
+test-only ``hash_coin``. See the submodules for each spec. Rewards are in [0, 1] before agent-level
+penalties.
 """
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Mapping
 
 from .code_tests import code_reward
@@ -32,6 +34,15 @@ def answer_reward(visible: str, spec: Mapping[str, Any]) -> float:
         low = visible.lower()
         return float(all(s.lower() in low for s in spec["contains"]))
     raise ValueError(f"answer verifier needs exact/f1/math/contains: {dict(spec)}")
+
+
+def hash_coin_reward(visible: str, rate: float) -> float:
+    """TEST ONLY (never train on it): a deterministic pseudo-random 0/1 reward with success rate
+    ``rate``, from a hash of the response. It gives an untrained model mixed, all-failed and
+    all-solved groups, so the GPU smoke test exercises dynamic sampling / NGU resampling /
+    variable group sizes (scripts/posttrain/gpu_tests/run_gpu_tests.sh, RL mode ngu)."""
+    h = int.from_bytes(hashlib.sha256(visible.encode("utf-8", "replace")).digest()[:8], "big")
+    return float(h / 2**64 < rate)
 
 
 async def compute_reward(
@@ -93,6 +104,8 @@ async def compute_reward(
         return await command_reward(workspace, sandbox, spec)
     if kind == "calls":
         return calls_reward(call_log or [], spec, mock_state)
+    if kind == "hash_coin":
+        return hash_coin_reward(visible, float(spec.get("rate", 0.5))), {"test_only": True}
     raise ValueError(f"unknown verifier type {kind!r}")
 
 
