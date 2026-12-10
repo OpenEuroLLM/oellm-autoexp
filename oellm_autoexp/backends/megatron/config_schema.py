@@ -3119,8 +3119,79 @@ class MegatronConfig(ConfigInterface):
     # Entropy term weight in GRPO loss.
     grpo_entropy_term_weight: float = 0.0
 
-    # Filter groups with same reward.
+    # DAPO dynamic sampling: drop groups whose rewards are all equal and draw new prompts
+    # until grpo_prompts_per_step informative groups are collected
+    # (megatron/rl/agent/adaptive_sampling.py; synchronous collections only).
     grpo_filter_groups_with_same_reward: bool = False
+
+    # Never Give Up (arXiv 2609.13443): probability of sampling another round of
+    # grpo_group_size completions for a prompt whose completions all failed (geometric, mean
+    # K/(1-p) samples). 0 disables NGU. Implies dynamic sampling.
+    grpo_ngu_p: float = 0.0
+
+    # NGU: hard cap on the samples drawn for one prompt (default 8 x grpo_group_size).
+    grpo_ngu_max_samples: int | None = None
+
+    # NGU: completions generated more than this many collections ago leave the trainable group
+    # (their rewards stay in the baseline).
+    grpo_ngu_staleness: int = 1
+
+    # A completion with reward >= this counts as correct (NGU easy-prompt filter, Kimi length
+    # reward). For partial rewards set it to the full score.
+    grpo_ngu_success_threshold: float = 1.0
+
+    # NGU: rounds a prompt may use within one collection before it is carried over to the next
+    # collection (async-lite). 0: keep sampling within the collection until solved, given up
+    # or capped (synchronous NGU).
+    grpo_ngu_rounds_per_collection: int = 0
+
+    # Dynamic sampling / NGU: prompts one output group may draw per collection before it
+    # accepts an uninformative group.
+    grpo_dynamic_sampling_max_draws: int = 4
+
+    # group_mean: A = r - mean(r); ngu_anchor: baseline over every sample of the prompt incl.
+    # evicted stale ones, positives kept, negatives rescaled so the group sums to zero (NGU
+    # "anchoring the positives").
+    grpo_advantage_mode: Literal["group_mean", "ngu_anchor"] = "group_mean"
+
+    # Divide group advantages by the group reward std (GRPO). --no-grpo-adv-std-norm is Dr.
+    # GRPO (arXiv 2503.20783).
+    grpo_adv_std_norm: bool = True
+
+    # legacy: token mean per microbatch / packing bin, averaged over microbatches; token_mean:
+    # every loss token of the collection weighs the same (DAPO); seq_mean_token_mean: mean of
+    # per-sequence token means (GRPO); seq_sum_const: per-sequence token sums / --grpo-loss-
+    # const-length (Dr. GRPO).
+    grpo_loss_aggregation: Literal[
+        "legacy", "token_mean", "seq_mean_token_mean", "seq_sum_const"
+    ] = "legacy"
+
+    # Constant length of seq_sum_const (default: seq_length).
+    grpo_loss_const_length: int | None = None
+
+    # DAPO overlong reward shaping: soft penalty ramping to -rl_overlong_penalty over the last
+    # this-many tokens before the response budget. 0 disables.
+    rl_overlong_buffer: int = 0
+
+    # DAPO overlong reward shaping: penalty at / beyond the budget.
+    rl_overlong_penalty: float = 1.0
+
+    # DAPO overlong L_max (default: each rollout's own budget, seq_length - prompt).
+    rl_overlong_max_tokens: int | None = None
+
+    # DAPO overlong filtering: truncated responses get advantage 0.
+    rl_overlong_filter: bool = False
+
+    # Kimi k1.5 group-relative length reward weight (correct: lambda, incorrect: min(0,
+    # lambda), lambda = 0.5 - (len - min)/(max - min)). 0 disables.
+    rl_length_penalty_coef: float = 0.0
+
+    # L1-Exact length control: reward -= coef x |len - target| for rollouts with a token
+    # budget (rollout.length_budget or --rl-length-target). 0 disables.
+    rl_length_target_coef: float = 0.0
+
+    # Default token budget of --rl-length-target-coef.
+    rl_length_target: int | None = None
 
     # Path to YAML config file for RL environment configuration.
     langrl_env_config: str | None = None

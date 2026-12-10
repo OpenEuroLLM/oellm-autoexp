@@ -404,13 +404,23 @@ grad_reduce_in_bf16: false  # Reduce gradients in bfloat16.
 gradient_accumulation_fusion: true  # Disable fusing gradient accumulation to weight gradient computation of linear layers
 gradient_reduce_div_fusion: true  # If not set, fuse the division in gradient reduce.
 group_query_attention: false  # Use group-query attention.
+grpo_adv_std_norm: true  # Divide group advantages by the group reward std (GRPO). --no-grpo-adv-std-norm is Dr. GRPO (arXiv 2503.20783).
+grpo_advantage_mode: group_mean  # choices: ['group_mean', 'ngu_anchor'] | group_mean: A = r - mean(r); ngu_anchor: baseline over every sample of the prompt incl. evicted stale ones, positives kept, negatives rescaled so the group sums to zero (NGU "anchoring the positives").
 grpo_clamp_eps_lower: 0.01  # Lower GRPO clipping bound.
 grpo_clamp_eps_upper: 0.01  # Upper GRPO clipping bound. In vanilla implementation, equals to the lower one.
+grpo_dynamic_sampling_max_draws: 4  # Dynamic sampling / NGU: prompts one output group may draw per collection before it accepts an uninformative group.
 grpo_entropy_term_weight: 0.0  # Entropy term weight in GRPO loss.
-grpo_filter_groups_with_same_reward: false  # Filter groups with same reward.
+grpo_filter_groups_with_same_reward: false  # DAPO dynamic sampling: drop groups whose rewards are all equal and draw new prompts until grpo_prompts_per_step informative groups are collected (megatron/rl/agent/adaptive_sampling.py; synchronous collections only).
 grpo_group_size: 2  # Number of samples per a GRPO group.
 grpo_iterations: 2  # Number of iterations per a GRPO implementation.
 grpo_kl_beta: 0.001  # KL term weight in the GRPO loss.
+grpo_loss_aggregation: legacy  # choices: ['legacy', 'token_mean', 'seq_mean_token_mean', 'seq_sum_const'] | legacy: token mean per microbatch / packing bin, averaged over microbatches; token_mean: every loss token of the collection weighs the same (DAPO); seq_mean_token_mean: mean of per-sequence token means (GRPO); seq_sum_const: per-sequence token sums / --grpo-loss-const-length (Dr. GRPO).
+grpo_loss_const_length: null  # Constant length of seq_sum_const (default: seq_length).
+grpo_ngu_max_samples: null  # NGU: hard cap on the samples drawn for one prompt (default 8 x grpo_group_size).
+grpo_ngu_p: 0.0  # Never Give Up (arXiv 2609.13443): probability of sampling another round of grpo_group_size completions for a prompt whose completions all failed (geometric, mean K/(1-p) samples). 0 disables NGU. Implies dynamic sampling.
+grpo_ngu_rounds_per_collection: 0  # NGU: rounds a prompt may use within one collection before it is carried over to the next collection (async-lite). 0: keep sampling within the collection until solved, given up or capped (synchronous NGU).
+grpo_ngu_staleness: 1  # NGU: completions generated more than this many collections ago leave the trainable group (their rewards stay in the baseline).
+grpo_ngu_success_threshold: 1.0  # A completion with reward >= this counts as correct (NGU easy-prompt filter, Kimi length reward). For partial rewards set it to the full score.
 grpo_prompts_per_step: 32  # Number of GRPO groups (G in the paper).
 head_lr_mult: 1.0  # learning rate multiplier for head during finetuning
 heterogeneous_layers_config_encoded_json: null  # This is encoded json string of the heterogeneous model configuration. Used to keep the content of the heterogeneous model specification in args when the model is loaded from a checkpoint. Use the format of the HuggingFace config files in llama nemotron models, e.g. https://huggingface.co/nvidia/Llama-3_3-Nemotron-Super-49B-v1/resolve/main/config.json.
@@ -1013,8 +1023,15 @@ rl_inference_parsers: []  # List of response parsers to enable for RL inference 
 rl_inference_pipeline_model_parallel_size: null  # Degree of pipeline model parallelism for inference for RL.
 rl_inference_tensor_model_parallel_size: null  # Degree of tensor model parallelism for inference for RL.
 rl_kv_cache_management_mode: persist  # choices: ['persist', 'offload', 'recompute'] | KV cache management mode during RL training: persist: leave KV cache in GPU memory (default), offload: offload KV cache to CPU during training, recompute: deallocate KV cache and recompute from scratch each cycle
+rl_length_penalty_coef: 0.0  # Kimi k1.5 group-relative length reward weight (correct: lambda, incorrect: min(0, lambda), lambda = 0.5 - (len - min)/(max - min)). 0 disables.
+rl_length_target: null  # Default token budget of --rl-length-target-coef.
+rl_length_target_coef: 0.0  # L1-Exact length control: reward -= coef x |len - target| for rollouts with a token budget (rollout.length_budget or --rl-length-target). 0 disables.
 rl_offload_inference_model_weights_when_idle: false  # When using a separate RL inference model, offload its weights to CPU when not doing rollout inference, and restore to GPU right before inference. Works with two backends: 1) UVM (when --rl-inference-model-unified-memory-level=1), or 2) torch_memory_saver (when UVM is not enabled; requires torch_memory_saver to be installed).
 rl_offload_optimizer_during_inference: false  # Offload optimizer state to CPU during inference/rollout to save GPU memory
+rl_overlong_buffer: 0  # DAPO overlong reward shaping: soft penalty ramping to -rl_overlong_penalty over the last this-many tokens before the response budget. 0 disables.
+rl_overlong_filter: false  # DAPO overlong filtering: truncated responses get advantage 0.
+rl_overlong_max_tokens: null  # DAPO overlong L_max (default: each rollout's own budget, seq_length - prompt).
+rl_overlong_penalty: 1.0  # DAPO overlong reward shaping: penalty at / beyond the budget.
 rl_partial_rollouts: false  # Allow inference to continue generating rollouts while training updates the policy weights. This enables off-policy training where rollouts may be generated with a stale version of the policy. Use --rl-generation-lag to control the degree of staleness.
 rl_persist_cuda_graphs: false  # Persist CUDA graphs when the inference engine is suspended. If False, CUDA graphs are deleted on suspend and re-captured on resume.
 rl_profile: false  # Enable RL profiling to collect detailed timer data (JSONL + CSV).
