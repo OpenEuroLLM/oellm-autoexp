@@ -62,6 +62,14 @@ def counters(llm) -> dict:
 
 
 def run(a) -> int:
+    if a.dtype == "float32":
+        # true fp32: no TF32 in cuDNN convs (Engram's dilated conv) or cuBLAS; the engine in this process so the
+        # flags reach it
+        os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
+        import torch
+
+        torch.backends.cudnn.allow_tf32 = False
+        torch.backends.cuda.matmul.allow_tf32 = False
     from vllm import LLM, SamplingParams
 
     spec = None
@@ -72,6 +80,11 @@ def run(a) -> int:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         os.environ["PYTHONPATH"] = os.path.dirname(os.path.abspath(__file__)) + ":" + os.environ.get("PYTHONPATH", "")
         spec = {"method": "custom_class", "model": "oracle_proposer.OracleProposer", "num_speculative_tokens": a.k}
+    elif a.spec == "repeat":
+        # test proposer: always k drafts (the last token repeated) -> constant rejections / recovered tokens
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        os.environ["PYTHONPATH"] = os.path.dirname(os.path.abspath(__file__)) + ":" + os.environ.get("PYTHONPATH", "")
+        spec = {"method": "custom_class", "model": "oracle_proposer.RepeatProposer", "num_speculative_tokens": a.k}
     elif a.spec != "none":
         spec = {"method": a.spec, "num_speculative_tokens": a.k}
         if a.spec in ("ngram", "ngram_gpu"):
@@ -122,6 +135,10 @@ def run(a) -> int:
               f"logprobs: mean |d| {mean_d:.4f}, max {max(d):.4f}, >0.05: {sum(x > 0.05 for x in d)}/{len(d)}")
         res["runs"][str(temp)]["decode_vs_prefill"] = {"mean": mean_d, "max": max(d),
                                                        "n_gt_0.05": sum(x > 0.05 for x in d), "n": len(d)}
+        if a.tol:
+            bad = sum(x > a.tol for x in d)
+            print(f"SPEC_CHECK logprobs_{a.spec}_T{temp} {'PASS' if bad == 0 else 'FAIL'}: {bad} of {len(d)} sampled "
+                  f"tokens with |returned - re-scored| > {a.tol} (max {max(d):.2e})")
         print(f"[{a.spec} T={temp}] counters {res['runs'][str(temp)]['counters']}")
     with open(a.out, "w") as f:
         json.dump(res, f)
@@ -165,7 +182,7 @@ def main() -> int:
     r = sub.add_parser("run")
     r.add_argument("--model", required=True)
     r.add_argument("--out", required=True)
-    r.add_argument("--spec", default="none", help="none | ngram | ngram_gpu | mtp | oracle | <any vLLM method>")
+    r.add_argument("--spec", default="none", help="none | ngram | ngram_gpu | mtp | oracle | repeat | <any vLLM method>")
     r.add_argument("--oracle-ref", default="", help="--spec oracle: the reference run's json")
     r.add_argument("--k", type=int, default=3)
     r.add_argument("--lookup-min", type=int, default=2)
@@ -183,6 +200,7 @@ def main() -> int:
     r.add_argument("--dtype", default="auto", help="float32: no bf16 noise (tiny models; correctness checks)")
     r.add_argument("--sampled", action="store_true", help="also a temperature-1 run")
     r.add_argument("--seed", type=int, default=0)
+    r.add_argument("--tol", type=float, default=0.0, help="print a PASS/FAIL line: every |returned - re-scored| <= tol")
     r.add_argument("--only", default="", help="comma list: run only these prompt indices")
     c = sub.add_parser("compare")
     c.add_argument("a")

@@ -14,6 +14,9 @@
 #         position (every accepted length 1..k+1 occurs); greedy must stay identical to the reference
 # mtp     --spec mtp (the oellm_ambitious_mtp drafter, random weights: acceptance ~0, proves the plumbing)
 # dp2     the oracle run with DP2 + EP over both GPUs (the RL server layout), eager
+# logprob regression test (spec_dense: every expert routed, fp32, eager): none / ngram_gpu / repeat (always k drafts:
+#         constant rejections) / oracle, T = 0 and 1, 12 x 192 tokens each; every returned sampled-token logprob must
+#         equal prefill re-scoring within 0.5 nats (LOGPROB_TOL; the no-spec run's own decode-vs-prefill floor is up to 0.18: TF32 chunk-kernel prefill vs fp32 recurrent decode)
 # SPEC_NGRAM: the greedy step's proposer (default ngram; ngram_gpu keeps async scheduling)
 # SPEC_ENV: extra "VAR=value ..." exported for every run (e.g. OELLM_DECODE_KERNELS_OFF=mhc_split)
 # SPEC_EXTRA: more spec_decode_check.py run flags for every run (e.g. "--eager --max-batched 4096 --long-every 0")
@@ -99,6 +102,27 @@ if step dp2; then
     --out $WORK/oracle_dp2.json > $WORK/oracle_dp2.log 2>&1
   grep -h "^\[" $WORK/oracle_dp2.log >> \$R || tail -30 $WORK/oracle_dp2.log >> \$R
   [ -f $WORK/oracle_dp2.json ] && "\$INFER_PY" $C compare $WORK/none.json $WORK/oracle_dp2.json >> \$R 2>&1
+fi
+if step logprob; then
+  echo "== logprob regression (spec_dense, fp32)" >> \$R
+  D=$WORK/tiny/spec_dense
+  # fp32 Triton dots in IEEE precision (tl.dot defaults to TF32 for fp32 inputs: fused MoE, attention), so decode,
+  # verify and prefill agree to fp32 noise instead of TF32 noise
+  export TRITON_F32_DEFAULT=\${TRITON_F32_DEFAULT:-ieee}
+  L="$C run --model \$D --dtype float32 --eager --max-batched 2048 --max-tokens 192 --sampled --tol \${LOGPROB_TOL:-0.5}"
+  CUDA_VISIBLE_DEVICES=$G0 "\$INFER_PY" \$L --spec none --out $WORK/lp_none.json > $WORK/lp_none.log 2>&1 &
+  P0=\$!
+  CUDA_VISIBLE_DEVICES=$G1 "\$INFER_PY" \$L --spec ngram_gpu --k 3 --out $WORK/lp_ngramg.json > $WORK/lp_ngramg.log 2>&1
+  wait \$P0
+  CUDA_VISIBLE_DEVICES=$G0 "\$INFER_PY" \$L --spec repeat --k 3 --out $WORK/lp_repeat.json > $WORK/lp_repeat.log 2>&1 &
+  P0=\$!
+  CUDA_VISIBLE_DEVICES=$G1 "\$INFER_PY" \$L --spec oracle --k 3 --oracle-ref $WORK/lp_none.json --out $WORK/lp_oracle.json \
+    > $WORK/lp_oracle.log 2>&1
+  wait \$P0
+  for s in none ngramg repeat oracle; do grep -h "SPEC_CHECK\|counters" $WORK/lp_\$s.log >> \$R || tail -20 $WORK/lp_\$s.log >> \$R; done
+  for s in ngramg repeat oracle; do
+    "\$INFER_PY" $C compare $WORK/lp_none.json $WORK/lp_\$s.json --tol \${LOGPROB_TOL:-0.5} 2>&1 | grep -v decode_vs >> \$R
+  done
 fi
 echo DONE >> \$R
 EOF

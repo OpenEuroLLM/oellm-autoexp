@@ -5,6 +5,13 @@ router (router_std 2: no top-k flips from bf16 noise, so decode / prefill / veri
 randomly initialised MTP depth (attention + MoE, the oellm_ambitious_mtp layout) so the MTP drafter path loads.
 
     python make_spec_tiny.py <out dir>      -> <out>/spec_bf16 (and the same tensors + mtp.* in its own shard)
+                                               <out>/spec_dense: the same weights with top-k = all experts
+
+spec_dense exists for logprob checks: a random tiny model's router saturates (several sigmoid scores round to
+1.0), so the decode and prefill paths -- whose router logits differ in the last fp32 bit -- pick different top-k
+sets at a few positions and their logprobs then differ by up to ~10 nats (seen with and without speculative
+decoding). With every expert routed there is no discrete choice left, and decode, verify and prefill logprobs
+must agree to fp32 noise.
 """
 
 import json
@@ -73,7 +80,15 @@ def main() -> int:
         if (tok / f).exists():
             shutil.copy2(tok / f, d / f)
     add_random_mtp(d, src_attn=0, src_moe=1)
-    print(f"built {d}")
+    dense = out / "spec_dense"
+    dense.mkdir(exist_ok=True)
+    for f in d.iterdir():
+        if f.name != "config.json" and not (dense / f.name).exists():
+            os.symlink(f.resolve(), dense / f.name)
+    cfg = json.loads((d / "config.json").read_text())
+    cfg["num_experts_per_tok"] = cfg["num_experts"]
+    (dense / "config.json").write_text(json.dumps(cfg, indent=1))
+    print(f"built {d} and {dense}")
     return 0
 
 
