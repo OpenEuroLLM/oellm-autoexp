@@ -180,7 +180,7 @@ def main(argv=None):
     out = Path(args.out)
     if rank == 0:
         out.mkdir(parents=True, exist_ok=True)
-        (out / "args.json").write_text(json.dumps(vars(args), indent=1))
+        (out / "args.json").write_text(json.dumps({**vars(args), "_gpus": world}, indent=1))
     t_start = time.time()
     model, tok, sp = load_model(args.model, device, args)
     paths = data_paths(args.data)
