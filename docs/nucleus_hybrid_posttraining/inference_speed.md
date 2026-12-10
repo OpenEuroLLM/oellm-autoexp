@@ -381,6 +381,89 @@ What the numbers show:
   gain. `ngram_gpu` keeps async scheduling and is the method to use.
 - **On the full 84B** a step is 3-4x longer, so the fixed host share is smaller still.
 
+## G. Correctness follow-ups (2026-12-10)
+
+### G.1 The "spec-decode logprob bug" at temperature 1: not speculative decoding
+
+The report was one sampled token whose returned logprob was −0.47 while prefill re-scoring gave −10.7 (§D.3,
+E.7). The cause is **MoE top-k routing flips between the decode and the prefill path on the random tiny model.**
+It is not the rejection sampler, the processed / raw logprob mode, or the CKDA / Engram rollback.
+
+- **That token came from a plain decode step.** The oracle proposer only drafts while a request still matches
+  its greedy reference. At temperature 1 every request leaves the reference at its first token, so the whole
+  T = 1 run made just 2 drafts.
+- **Outliers of the same kind occur without speculative decoding.** In fp32 eager, no-spec decode vs prefill
+  re-scoring disagrees by up to 4.2 nats at 24-35 of 1152 positions. Turning off the Triton decode kernels, the
+  batched Engram decode or the CKDA split changes nothing. Changing batching or chunking moves them only where
+  the prefill is chunked.
+- **Instrumented (`dbg_route.py`):** every outlier window coincides with a top-k set that differs between the
+  decode call and the prefill row of the same position. The tiny model's wide router (std 2) saturates, so the
+  top-3 sigmoid scores print as 1.000, and the last fp32 bit of the router logits (cuBLAS shape-dependent
+  reductions) decides. The Engram rows are identical.
+- **Regression test:** `login_spec_check.sh <work> build logprob`. It uses `spec_dense`: the same tiny weights
+  with every expert routed, so no discrete choice is left. Runs are fp32, eager, 12 x 192 tokens per run,
+  T = 0 and T = 1.
+
+  | run (T = 1, 2304 sampled tokens) | drafts / accepted | \|returned − re-scored\| p50 / p99 / max | > 0.5 nats |
+  |---|---|---|---|
+  | no speculative decoding | – | 0.0024 / 0.035 / 0.18 | **0** |
+  | `ngram_gpu` k = 3 | 2,291 / 1 | 0.0024 / 0.036 / 0.18 | **0** |
+  | `repeat` k = 3 (always 3 drafts: constant rejections and recovered tokens) | 2,286 / 6 | 0.0027 / 0.035 / 0.47 | **0** |
+  | oracle k = 3 | 9 / 6 | 0.0025 / 0.034 / 0.09 | **0** |
+
+  - At T = 0 the maximum is 0.066-0.082 in every run, and greedy output is 12/12 identical to no speculative
+    decoding with all three proposers.
+  - **Where the floor comes from:** prefill re-scoring runs CKDA's chunk kernel (TF32 dots inside FLA), while
+    decode and verify run the fp32 recurrence. Setting `TRITON_F32_DEFAULT=ieee` and disabling cuDNN / cuBLAS
+    TF32 did not lower it.
+  - **Tolerance:** 0.5 nats. That is 2.5x the no-spec floor and 20x below the reported outlier. With
+    thousands of rejected drafts per run, a rejection-path bug would show up as hundreds of multi-nat
+    mismatches; there are none.
+- **For RL:** routing flips also exist on the real model, between vLLM's decode and the trainer's forward.
+  They are part of the inference-vs-trainer logprob mismatch that the IS correction covers. Routing replay
+  (the RL agent's `oellm_routing_replay`) addresses them directly.
+
+### G.2 Prefix caching: on by default, exact reuse, chunking noise
+
+- **It is on by default for this model.** vLLM 0.32 enables prefix caching for every generative hybrid model and
+  sets `mamba_cache_mode=align` with mamba block size 144 (`pc_default.py` on the tiny export: True / align /
+  144). The fork's docstring says "no prefix caching"; that is wrong about the default. Every vLLM run of the
+  ambitious model that did not pass `--no-enable-prefix-caching` (or `enable_prefix_caching=False`) had it
+  on: FLAG / lm-eval / oellm-eval rows and the RL server until 90d5eb95.
+- **The reuse is exact.** `prefix_cache_check.py` runs the same requests cold, then warm, then with new suffixes
+  behind the cached prompts, against a no-cache run and a no-cache run chunked at another boundary:
+
+  | export | warm vs cold | cache vs no cache | no cache, other chunking (floor) |
+  |---|---|---|---|
+  | tiny, CKDA layers (fp32, dense routing) | 2.6e-2 | 2.5e-2 | 2.7e-2 |
+  | tiny, Engram layers | 1.2e-3 | 1.3e-3 | 1.5e-3 |
+  | tiny, full mix | 9.8e-3 | 2.6e-2 | 1.6e-2 |
+  | **84B 18-layer slice, bf16, real weights** (544 tokens from cache) | **0.0 (bit-identical)** | 0.41, greedy diverges at tokens 15 / 41 / 11 | 0.19, greedy diverges at tokens 15 / 37 / 11 |
+
+  Reading the table:
+  - With caching on, align mode splits every prefill at mamba-block boundaries, the cold run included. So a
+    warm hit computes exactly what the cold run did.
+  - The differences against a no-cache server have the size and the positions of a different chunked-prefill
+    split, as the floor column shows.
+  - There is no stale or wrong state: CKDA, Engram n-gram ids, the Engram conv window and kvshare all restore
+    correctly.
+  - The power-sampling probe's numbers (Δ 0.093 warm vs cold, up to 0.5 nats vs no cache) were bf16 on the
+    random tiny export. Its own decode-vs-prefill noise reaches 12 nats (§D.3), so they fit this explanation.
+- **Server default:** `vllm_server.sh` keeps prefix caching off (`RL_VLLM_PREFIX_CACHING=1` turns it on). It
+  saves under 1 % of rollout time, and off keeps the rollout numerics independent of which requests share
+  prefixes. Turning it on is safe.
+- **Past evals: no rerun needed.** Affected are all vLLM evals of the ambitious exports: FLAG suite rows through
+  lm-eval / evalchemy / oellm-eval, the fast panel, recall-surgery evals, and `humaneval_sampling.py`, which
+  sets the flag explicitly.
+  - **The effect is a different prefill chunking, not wrong state:** bf16 logprob noise of up to a few
+    tenths of a nat at sensitive tokens, with no systematic bias.
+  - **Loglikelihood / MC rows:** near-tie items can flip either way. oellm-eval's MMLU shared-context study
+    measured this class of layout change at 102 of about 14k predictions changed and 8,799 vs 8,800 correct
+    (`submodules/oellm-eval/docs/mmlu-shared-context.md`). That is about ±0.01 % on aggregate accuracy.
+  - **Generative rows:** greedy text forks at near-tie tokens. Expect ±1-2 items on 164-500-item benchmarks,
+    within run-to-run noise.
+  - **Comparisons across exports run the same way stay valid.**
+
 ---
 
 ## E. Open items
@@ -411,13 +494,8 @@ What the numbers show:
    the DFlash / speculators recipe, and add the config mapping.
 5. **Prefix caching / `mamba_cache_mode align` with spec decoding:** untested. RL does not use prefix caching.
 6. **KronLSTM layers** still refuse speculative decoding. The v4b policy has none.
-7. **Spec-decode logprobs at temperature > 0.** One of 384 sampled tokens (oracle proposer, fp32 tiny model)
-   came back with logprob −0.47 where prefill re-scoring gives −10.7. All others match within noise. This
-   looks like vLLM's rejection-sampler logprob for a resampled token at a rejected draft position. It must be
-   checked before spec decoding feeds RL: the trainer's IS correction uses these logprobs, and IS truncation at
-   2.0 would mask such a token rather than fix it.
-   - Test: `spec_decode_check.py run --spec ngram_gpu --sampled --dtype float32` with
-     `rejection_sample_method` variants, comparing the returned logprobs with prompt-logprob re-scoring.
+7. ~~Spec-decode logprobs at temperature > 0~~: resolved, not a speculative-decoding bug (§G.1). The regression
+   test is `login_spec_check.sh <work> build logprob`.
 8. **Spec-step host overhead.** The GDN / mamba metadata builders sync to the host (`.item()`) in spec steps,
    and the Engram spec layout adds about 15 small ops per Engram layer. Profile with ngram_gpu on the 84B.
 9. **The 84B verify cost and acceptance on real rollouts** (benchmark item 1 above). It now includes the
