@@ -165,7 +165,8 @@ are served from a recorded corpus:
      query is replayed verbatim (only results whose page is cached); other queries fall back to
      BM25.
    - Local dumps (Wikipedia via WikiExtractor, our corpus) are ingested as `{url, title, text}`
-     jsonl(.gz/.zst): `service.py ingest`.
+     jsonl(.gz/.zst): `service.py ingest`. Wikipedia dumps (HF parquet text, Enterprise HTML):
+     `wiki.py`. Seed URLs from training data: `urls.py` (see `network_emulation.md`).
 2. **Service** (`service.py serve`): stdlib `ThreadingHTTPServer`, `/search`, `/fetch`, `/health`.
    - One per node, started by the first agent under a file lock (`web_autostart`), or by the
      step script.
@@ -173,10 +174,12 @@ are served from a recorded corpus:
      serve SQLite from GPFS).
    - Run `finalize` before copying: it checkpoints the WAL, sets journal_mode=DELETE, optimizes
      FTS and vacuums.
-3. **Replay proxy** (`serve --proxy`): plain-HTTP absolute-form proxy requests (`http_proxy=`)
-   are served from the cache, or get a deterministic "not cached" 404 page [V]. `CONNECT` is
-   refused: HTTPS cannot be replayed without a MITM CA, so tasks use `web_fetch`, which maps
-   https URLs to the same keys.
+3. **Replay proxy** (`serve --proxy [--ca-dir]`): HTTP proxy requests (`http_proxy=`) and, with
+   the offline CA, HTTPS via `CONNECT` (`https_proxy=`; TLS terminated with per-host leaf
+   certificates) are served from the cache. Recorded redirects replay as 3xx, and everything
+   else gets a deterministic "not cached" 404 [V]. Sandboxed processes reach it through
+   `allow_connect_ports` plus the proxy / CA environment. See
+   [`network_emulation.md`](network_emulation.md).
 4. **Recorder** (`recorder.py`, on the workstation with internet):
    - Input: seeds (`{"query"}` / `{"url"}`, or the `web_seeds` of task files).
    - Searches through a backend (SearXNG self-hosted, the Brave API, or static curated SERPs),

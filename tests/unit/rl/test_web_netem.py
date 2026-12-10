@@ -442,7 +442,7 @@ def test_ensure_service_stages_from_shared(tmp_path, monkeypatch, ca):
     local = tmp_path / "local" / "web.sqlite"
     kw = autostart_kwargs({"store": str(local), "stage_from": str(shared / "web.sqlite")}, {})
     assert kw["proxy"] and kw["ca_dir"].endswith("local/netem_ca")
-    base = ensure_service(str(local), port, wait_s=60, **kw)
+    assert ensure_service(str(local), port, wait_s=60, **kw).endswith(str(port))
     pid = int((tmp_path / f"oellm_offline_web_{port}.lock.pid").read_text())
     try:
         assert local.exists() and (local.parent / "netem_ca" / "public" / "ca-bundle.pem").exists()

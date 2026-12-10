@@ -238,3 +238,5 @@ RL sandbox hardening (seccomp, Landlock signal scope) and the sandbox service on
 **Judges and reward models** (where a judge is needed, candidates, biases, validation, rubric rewards in RL, phases J0-J5, decisions): [`judges.md`](judges.md).
 
 **Distillation traces from self-hosted teachers** (teacher survey + licences + downloads, prompt pool, decontamination, pass@k difficulty, diversity, adaptive multi-teacher generation incl. agentic traces through our RL envs, verification, student-NLL selection, ChatML conversion, post-translation, compute estimate): [`teacher_traces.md`](teacher_traces.md).
+
+**Network emulation for tool use** (HTTPS replay proxy with an offline CA, sandbox proxy / CA env, cache built from training-data URLs + Wikipedia dumps, staging to the rollout nodes): [`network_emulation.md`](network_emulation.md).
