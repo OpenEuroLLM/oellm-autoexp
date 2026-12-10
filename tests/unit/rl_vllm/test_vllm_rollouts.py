@@ -255,3 +255,60 @@ def test_insight_sft_sample_spans_and_hint_conditioning():
     msgs = seen[-1].prompt
     assert [m.role for m in msgs] == ["user", "user"]
     assert msgs[1].content == hint_message(1, "Add the numbers.")
+
+
+def test_vllm_remote_prefix_affinity():
+    """GRPO samples of one prompt and the turns of one episode (affinity_key) go to the same server
+    and data-parallel engine (X-data-parallel-rank); an overloaded slot falls back to the least
+    loaded one."""
+    httpx = pytest.importorskip("httpx")
+    from megatron.rl.inference.vllm_remote import VLLMRemote
+
+    hits = []
+
+    def handler(request):
+        if request.url.path == "/v1/models":
+            return httpx.Response(200, json={"data": [{"id": "policy"}]})
+        hits.append((request.url.host, request.headers.get("X-data-parallel-rank")))
+        return httpx.Response(200, json={"choices": [{
+            "text": "", "token_ids": [1000, 20], "finish_reason": "stop",
+            "logprobs": {"token_logprobs": [-0.5, -0.25]}}]})
+
+    remote = VLLMRemote(endpoints=["http://a:1", "http://b:2", "http://c:3"],
+                        tokenizer_path=str(TOKENIZER), enable_thinking=False, dp_ranks=4)
+    remote._setup()
+    template = Path(__file__).resolve().parents[3] / "oellm_autoexp/hf_export/chat_template_oellm.jinja"
+    remote._tokenizer.chat_template = template.read_text()
+    remote._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    remote._sems = [asyncio.Semaphore(64) for _ in range(3)]
+    gen = dict(temperature=1.0, top_p=0.0, top_k=-1, max_tokens=8)
+
+    def req(content, key=None):
+        return InferenceRequest(prompt=[LLMChatMessage(role="user", content=content)],
+                                generation_args=gen, affinity_key=key)
+
+    async def group(content, n=8, key=None):
+        await asyncio.gather(*(remote.base_generate(req(content, key)) for _ in range(n)))
+
+    asyncio.run(group("prompt A"))
+    assert len(set(hits)) == 1 and hits[0][1] is not None  # one server, one DP engine
+    hits.clear()
+    # one episode: different prompts per turn, same key -> same slot
+    for turn in range(5):
+        asyncio.run(remote.base_generate(req("history " * (turn + 1), key="episode-1")))
+    assert len(set(hits)) == 1
+    hits.clear()
+    # many prompts spread over the 12 slots
+    async def many():
+        await asyncio.gather(*(remote.base_generate(req(f"prompt {i}")) for i in range(200)))
+
+    asyncio.run(many())
+    assert len(set(hits)) >= 10
+    # overload: the preferred slot more than affinity_slack above the least loaded -> fallback
+    key = "episode-2"
+    pref = remote._pick(key)
+    remote._slot_inflight[pref] = remote.affinity_slack + 1
+    assert remote._pick(key) != pref
+    remote._slot_inflight[pref] = 0
+    remote.affinity = False
+    assert remote._pick(key) == min(range(12), key=lambda j: remote._slot_inflight[j])

@@ -36,6 +36,7 @@ import json
 import logging
 import math
 import re
+import uuid
 from typing import Any, Callable, Sequence
 
 from .chat import render_tool_responses, split_thinking, wrap_tool_response
@@ -259,6 +260,7 @@ class EpisodeRunner:
         visible, closed = "", True
         appended = False  # last response already in `conversation` (followed by tool turn)
 
+        episode_key = uuid.uuid4().hex
         for turn_idx in range(cfg.max_turns):
             if used_tokens is None:
                 text = conversation if isinstance(conversation, str) else "".join(
@@ -278,6 +280,9 @@ class EpisodeRunner:
                 budget = cfg.min_turn_tokens
 
             request = interface.prepare_request(conversation, _with_max_tokens(generation_args, budget))
+            if hasattr(request, "affinity_key"):
+                # all turns on one engine: each turn re-sends the history, its prefix cache hits
+                request.affinity_key = episode_key
             conversation = list(request.prompt)
             response = await interface.agenerate(request)
             responses.append(response)

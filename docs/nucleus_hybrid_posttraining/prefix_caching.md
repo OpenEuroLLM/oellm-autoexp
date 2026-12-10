@@ -169,3 +169,20 @@ prefix_ckpt_check.py check --model <export> --configs default,dense --dtype bflo
   --solo 0 --tol 100 --grpo-lens 1000,2000,3000,4000 --gen 512 --system-len 1500 --episodes 16 --turns 8 \
   --turn-gen 256 --tool-max 600
 ```
+
+## Routing for cache hits (2026-12-11)
+
+The cache only helps if a request reaches the engine that holds its prefix. `VLLMRemote`
+(`megatron/rl/inference/vllm_remote.py`, Megatron 2d6b726d1) now routes each request to a fixed
+(server, data-parallel rank) slot:
+- **Key:** `request.affinity_key` if set; otherwise a hash of the prompt token ids.
+  - All samples of a GRPO group share the prompt, so they share the slot.
+  - The episode runner (`oellm_autoexp/rl/episode.py`) sets one key per tool episode, so all its turns
+    share a slot.
+  - The segments of one completion share the slot too.
+- **Rank:** the slot's DP rank is sent as `X-data-parallel-rank`.
+- **Fallback:** if the preferred slot has more than `affinity_slack` (16) requests above the least-loaded
+  slot, the request goes to the least-loaded slot.
+- **Knobs:** `OELLM_RL_VLLM_AFFINITY=0` turns it off. `OELLM_RL_VLLM_DP_RANKS` overrides the number of
+  DP engines per server; the default is `--rl-vllm-workers-per-server`, since TP is 1.
+- **Test:** `tests/unit/rl_vllm/test_vllm_rollouts.py::test_vllm_remote_prefix_affinity`.
