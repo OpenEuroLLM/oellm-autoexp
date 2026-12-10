@@ -3,7 +3,7 @@
     <work>/queue/pending/<shard>          empty marker files
     <work>/queue/running/<shard>@<owner>  claimed; mtime is the heartbeat
     <work>/queue/done/<shard>             finished
-    <work>/queue/failed/<shard>           failed twice
+    <work>/queue/failed/<shard>           finished with failed items (queued again by init)
 
 A worker claims by renaming pending/<shard> -> running/<shard>@<owner>; a claim whose
 heartbeat is older than ``lease_s`` goes back to pending (the work it did is kept: every
@@ -39,6 +39,7 @@ class ShardQueue:
                 done.discard(s)
             if s in done or s in running:
                 continue
+            (self.root / "failed" / s).unlink(missing_ok=True)  # failed shards are queued again
             p = self.root / "pending" / s
             if not p.exists():
                 p.touch()

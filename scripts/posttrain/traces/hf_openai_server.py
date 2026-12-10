@@ -123,7 +123,8 @@ class Engine:
         if b0.get("seed") is not None:
             torch.manual_seed(int(b0["seed"]))
         with self.lock, torch.no_grad():
-            out = self.model.generate(**enc, **gen_kw)
+            out = self.model.generate(**enc, **gen_kw).cpu()
+            torch.cuda.empty_cache()  # two servers share one small GPU: give cached blocks back
         L = enc["input_ids"].shape[1]
         k = 0
         for b in batch:
@@ -172,6 +173,7 @@ class Engine:
         x = torch.tensor([ids], device=self.device)
         with self.lock, torch.no_grad():
             logits = self.model(x).logits[0].float()
+            torch.cuda.empty_cache()
         out = {"choices": [{"index": 0, "text": "", "finish_reason": "length"}],
                "usage": {"prompt_tokens": len(ids), "completion_tokens": 0}}
         if body.get("prompt_logprobs") is not None:

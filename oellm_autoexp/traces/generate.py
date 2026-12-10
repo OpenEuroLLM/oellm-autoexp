@@ -225,6 +225,7 @@ class Generator:
         self.seed = seed
         self.records_subdir = records_subdir
         self.counters: dict[str, int] = defaultdict(int)
+        self._shard_failures: dict[str, int] = {}
 
     def _messages(self, item: PoolItem, t: TeacherConfig) -> list[dict]:
         msgs = item.chat_messages(t.system)
@@ -309,6 +310,7 @@ class Generator:
             except Exception as exc:  # one bad item must not kill the shard
                 logger.warning("item %s round %d on %s failed: %r", item.id, rnd, t.name, exc)
                 self.counters["failed_requests"] += 1
+                self._shard_failures[shard_name] = self._shard_failures.get(shard_name, 0) + 1
                 return
             for r in recs:
                 v = r["verify"]
@@ -351,7 +353,8 @@ class Generator:
         finally:
             if hb_task is not None:
                 hb_task.cancel()
-        return {"shard": shard_name, "items": len(items), "wall_s": round(time.time() - t0, 1)}
+        return {"shard": shard_name, "items": len(items), "wall_s": round(time.time() - t0, 1),
+                "failed_items": self._shard_failures.get(shard_name, 0)}
 
     async def run_queue(self, queue: ShardQueue, max_shards: int | None = None) -> list[dict]:
         done = []
@@ -361,8 +364,10 @@ class Generator:
                 if s is None:
                     break
                 try:
-                    done.append(await self.run_shard(s, heartbeat=lambda s=s: queue.heartbeat(s)))
-                    queue.finish(s, ok=True)
+                    res = await self.run_shard(s, heartbeat=lambda s=s: queue.heartbeat(s))
+                    done.append(res)
+                    # items whose requests failed are retried when the queue is initialised again
+                    queue.finish(s, ok=res["failed_items"] == 0)
                 except Exception:
                     logger.exception("shard %s failed", s)
                     queue.release(s)
