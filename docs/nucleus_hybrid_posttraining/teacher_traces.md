@@ -120,7 +120,39 @@ tok/s per 8×H20). They are to be measured with the first job: `traces.py stats`
     (user request: not purged; group `datasets`), with a file-list + size check.
   - The scratch copy of a model is deleted only after both its data1 copy and its MN5 transfer are verified
     (`move_to_data1.sh`).
-- Status at the time of writing: see the final report of this track.
+- **Status, 2026-12-10 ~10:00.** JUPITER went into maintenance at ~09:50, which interrupted the transfer.
+  Below: MN5 file sizes against the HF file sizes; files still in progress are rsync temp files and are not
+  counted.
+
+  | model | files complete on MN5 | GB complete / total | remaining GB |
+  |---|---|---|---|
+  | DeepSeek-V4.1-Flash-1017 | 82/84 | 307.2 / 510.3 | 203.1 |
+  | MiniMax-M3.1-Flash | 0/74 | 0 / 252.4 | 252.4 |
+  | GLM-5.3 | 0/156 | 0 / 755.7 | 755.7 |
+  | Kimi-K3.1-Pro | 62/112 | 863.2 / 1561.4 | 698.2 |
+
+  - All four downloads on JUPITER are complete (file counts and bytes are in `<name>.dl.log`).
+  - Only DeepSeek is copied to /e/data1 (verified). `move_to_data1.sh` was still copying when the maintenance
+    started, and no scratch copy has been deleted.
+- **Resume in the next JUPITER window**, from the workstation, with the MN5 key in the agent
+  (`ssh-add ~/.ssh/id_ed25519_marenostrum` and `ssh-add` for the key BSC's transfer hosts accept,
+  `poeppel@ml.jku.at`):
+  ```bash
+  D=/e/scratch/e-sta-openeurollm/poeppel1/models
+  # 1. transfers (resumable; finished files skipped; each model verified by file list + sizes -> <name>.XFER_OK)
+  ssh -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes -R /tmp/poeppel1_xa.sock:$SSH_AUTH_SOCK jupiter \
+    "SSH_AUTH_SOCK=/tmp/poeppel1_xa.sock bash $D/xfer_models_remote.sh DeepSeek-V4.1-Flash-1017 MiniMax-M3.1-Flash GLM-5.3" &
+  ssh -o ExitOnForwardFailure=yes -o StreamLocalBindUnlink=yes -R /tmp/poeppel1_xb.sock:$SSH_AUTH_SOCK jupiter \
+    "SSH_AUTH_SOCK=/tmp/poeppel1_xb.sock bash $D/xfer_models_remote.sh Kimi-K3.1-Pro" &
+  # 2. data1 copies; a scratch copy is deleted only after its MN5 transfer is verified
+  ssh jupiter "cd $D && setsid nohup bash move_to_data1.sh DeepSeek-V4.1-Flash-1017 MiniMax-M3.1-Flash GLM-5.3 Kimi-K3.1-Pro > move.out 2>&1 < /dev/null &"
+  # progress: ssh jupiter "tail $D/xfer.log $D/move_to_data1.log"
+  ```
+  - The transfer sessions must stay open: they carry the agent socket. Run them in a terminal or tmux on the
+    workstation.
+  - At ~230 MB/s per driver, the remaining 1.9 TB take ~2.5 h with two drivers.
+  - If the copy in /e/scratch was purged, the downloads repeat in minutes: `dl_teachers.sh`, pinned
+    revisions; it skips models that have `<name>.DONE`.
 
 ---
 
@@ -387,7 +419,39 @@ Failures are counted per reason.
 - the HTTP client against a real local server: `n`, both reasoning field names, tool calls, retry on 503, no
   retry on 400.
 
-**End-to-end smoke:** `scripts/posttrain/traces/smoke_e2e.py`. Results are in §8.1.
+**End-to-end smoke** (`scripts/posttrain/traces/smoke_e2e.py`, 2026-12-10). Setup: the workstation GPU
+(RTX 3090 Ti, shared via flock), teacher stand-in Qwen3-1.7B (thinking) and student stand-in Qwen3-0.6B, both
+behind `hf_openai_server.py`.
+
+Inputs:
+- 136 GSM8K train rows, with 15 GSM8K test items planted as the positive control and one duplicate;
+- 40 TACO-verified stdin/stdout problems;
+- 40 Dolci chat prompts, plus 40 more with programmatic IF constraints;
+- 30 synthetic file-system tool tasks (`rl/synth_fs.py`).
+
+| stage | result |
+|---|---|
+| pool | 286 items (math 136, code 40, chat 40, IF 40, tool 30) |
+| decontamination | **15/15 planted GSM8K-test items caught**. Before the fix it was 14/15: the math suffix diluted the matched fraction of a 22-word item. Prompt and reference are now matched separately. |
+| dedup | 1 exact + 9 near duplicates |
+| cluster caps (6 per cluster) | 169 items |
+| student pass@4 (688 samples, 490 s) | unsolved 64, hard 12, medium 18, easy 54 (dropped), none 24 → 121 items |
+| generation, adaptive (274 samples) | 203 of 274 hit the 1,536-token cap ("length"). The 1.7B thinks long. These samples are unverifiable and rejected ("empty answer"), which the stage reports. Verified correct: math 31, tool 9 (agentic episodes through `rl.EpisodeRunner` with real tool results), IF 4, code 0; 8 chat samples acceptable. |
+| score | student NLL on CPU (`--hf-model`, 49 samples) |
+| select | 44 traces for 89 items; 8 hard and 16 unsolved items got traces; ties → shorter; 3 convert rejects (malformed tool call, empty answer) |
+| convert | 44 SFT rows (math 26, chat 8, tool 6, IF 4), accepted by `build_sft_jsonl.py`; `--split-by-teacher` files written |
+| translate (MN5 alogin2 GPU 3, vLLM fork env, Qwen3-4B as translator, de + fr, 16 rows) | **19 of 32 pass every check.** Examples: math answer `\boxed{19}` re-verified, LID de 0.48 / fr 0.66, length ratio 1.05-1.09. The 13 failures all lost a placeholder ("placeholders lost in translation"): the 4B model drops `⟦Pn⟧` markers. The production translator (EuroLLM-22B) still has to be measured. |
+
+**Known limitation.** `\text{…}` inside protected LaTeX stays English, e.g. `\text{Knockouts in the first round}`.
+An option to translate `\text{}` contents separately is a possible follow-up.
+
+**MN5 vLLM API probe** (`vllm_api_probe_mn5.sh`, alogin2 GPU 3, our fork's env, Qwen3-0.6B) checked these
+assumptions:
+- chat `n=3`;
+- reasoning returned in `message.reasoning` (the new field name; the client reads both);
+- hermes tool calls parsed to `{name, arguments}`;
+- completions with token-id prompts + `prompt_logprobs=0` return the logprob of each prompt token; the student
+  NLL path works (mean 1.90 over 16 loss tokens).
 
 ## 9. Open decisions and next steps
 

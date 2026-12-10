@@ -75,7 +75,13 @@ def run(a) -> None:
     t0 = time.time()
     summary = {}
 
+    order = ["pool", "decon", "dedup", "embed", "cluster", "shard_student", "student_pass@k", "difficulty",
+             "shard_gen", "generate", "score", "select", "convert", "translate"]
+    start = order.index(a.from_stage) if a.from_stage else 0
+
     def step(name, fn, *args, **kw):
+        if order.index(name) < start:
+            return {}
         t = time.time()
         st = fn(*args, **kw)
         summary[name] = {"s": round(time.time() - t, 1), **({k: v for k, v in st.items() if k != "shards"}
@@ -83,15 +89,16 @@ def run(a) -> None:
         print(f"== {name} ({summary[name]['s']} s): {json.dumps(summary[name], default=str)[:600]}", flush=True)
         return st
 
-    step("pool", P.stage_pool, str(out / "pool_smoke.yaml"), str(out / "pool.jsonl"))
-    # IF prompts with programmatic constraints, appended to the pool
-    from oellm_autoexp.traces.schema import PoolItem
-    from oellm_autoexp.traces.synth import augment_if
+    if start == 0:
+        step("pool", P.stage_pool, str(out / "pool_smoke.yaml"), str(out / "pool.jsonl"))
+        # IF prompts with programmatic constraints, appended to the pool
+        from oellm_autoexp.traces.schema import PoolItem
+        from oellm_autoexp.traces.synth import augment_if
 
-    base = [PoolItem(id=f"ifbase:{i}", source="dolci_if", domain="chat", prompt=r["prompt"], licence="odc-by")
-            for i, r in enumerate(read_jsonl(out / "src/if_base.jsonl"))]
-    pool = load_pool(out / "pool.jsonl") + augment_if(base, (1, 2), seed=0)
-    write_pool(out / "pool.jsonl", pool)
+        base = [PoolItem(id=f"ifbase:{i}", source="dolci_if", domain="chat", prompt=r["prompt"], licence="odc-by")
+                for i, r in enumerate(read_jsonl(out / "src/if_base.jsonl"))]
+        pool = load_pool(out / "pool.jsonl") + augment_if(base, (1, 2), seed=0)
+        write_pool(out / "pool.jsonl", pool)
     step("decon", P.stage_decon, str(out / "pool.jsonl"), str(out / "pool.decon.jsonl"),
          [str(out / "src/refs_gsm8k_test.jsonl")], dropped_out=str(out / "pool.decon_dropped.jsonl"))
     step("dedup", P.stage_dedup, str(out / "pool.decon.jsonl"), str(out / "pool.dedup.jsonl"), 0.8)
@@ -116,6 +123,7 @@ def run(a) -> None:
     policy = SamplingPolicy(first_round=2, step=2, budget={"easy": 2, "medium": 4, "hard": 4, "unsolved": 6, "none": 2},
                             target_correct={"easy": 1, "medium": 1, "hard": 2, "unsolved": 2, "none": 1})
     step("generate", P.stage_generate, str(out / "gen"), [teacher], policy, "teacher", max_items_inflight=64,
+         max_shards=a.max_generate_shards,
          sandbox={"backend": "rlimit", "require": []},
          episode={"max_turns": 8, "max_context_tokens": 16384, "max_tokens_per_turn": a.teacher_max_tokens})
     if a.hf_scorer:
@@ -126,7 +134,7 @@ def run(a) -> None:
     step("select", P.stage_select, str(out / "gen"), str(out / "selected.jsonl"), max_tokens=16384)
     step("convert", P.stage_convert, str(out / "selected.jsonl"), str(out / "sft_en.jsonl"), ["think"],
          pool=str(out / "pool.diff.jsonl"))
-    if a.translator_url:
+    if a.translator_url and order.index("translate") >= start:
         rows = list(read_jsonl(out / "sft_en.jsonl"))
         rng = random.Random(0)
         sub = [r for r in rows if r["meta"].get("domain") in ("math", "chat", "code")]
@@ -174,6 +182,8 @@ def main(argv=None) -> int:
     p.add_argument("--teacher-max-tokens", type=int, default=2048)
     p.add_argument("--languages", nargs="+", default=["de", "fr"])
     p.add_argument("--n-translate", type=int, default=12)
+    p.add_argument("--from-stage", help="skip the stages before this one (their outputs exist)")
+    p.add_argument("--max-generate-shards", type=int, help="stop generation after this many shards")
     a = ap.parse_args(argv)
     prep(a) if a.cmd == "prep" else run(a)
     return 0
