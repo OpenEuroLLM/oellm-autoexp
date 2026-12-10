@@ -7,6 +7,8 @@ inserted V layer with its learned residual gate rho; bf16 and fp8 (E4M3 tiles) r
 """
 
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -21,4 +23,11 @@ for name, fp8 in (("vlayer_bf16", False), ("vlayer_fp8", True)):
     cfg = json.loads((d / "config.json").read_text())
     cfg["kv_share_res_gate"] = {"5": 0.35, "11": 0.6}  # the V layers' rho (a buffer in vLLM, refittable)
     (d / "config.json").write_text(json.dumps(cfg, indent=1))
+    # vLLM's completions endpoint needs a tokenizer even for token-id prompts: the agent tokenizer (ids < 1024
+    # of the tiny vocabulary are real tokens of it)
+    tok = Path(os.environ.get("OELLM_AGENT_TOKENIZER",
+                              "/gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent"))
+    for f in ("tokenizer.json", "tokenizer.model", "tokenizer_config.json", "special_tokens_map.json"):
+        if (tok / f).exists():
+            shutil.copy2(tok / f, d / f)
     print(f"built {d}")

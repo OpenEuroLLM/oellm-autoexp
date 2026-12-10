@@ -83,8 +83,8 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
     for layout in "1 1 graphs" "2,3 2 eager"; do
       set -- $layout
       GPUS=$1 DP=$2 MODE=$3
-      EXTRA="--skip-tokenizer-init"
-      [ "$MODE" = eager ] && EXTRA="$EXTRA --enforce-eager"
+      EXTRA=""
+      [ "$MODE" = eager ] && EXTRA="--enforce-eager"
       LOG=$WORK/vllm_${variant}_dp$DP.log
       PID=$(start_server "$EXP" "$GPUS" 8310 "$DP" "$LOG" "${ENVS[@]}" RL_VLLM_TRANSFER=oellm_nccl \
             "RL_VLLM_EXTRA_ARGS=$EXTRA")
@@ -101,8 +101,7 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
     done
     # disk transfer (one layout)
     LOG=$WORK/vllm_${variant}_disk.log
-    PID=$(start_server "$EXP" 1 8311 1 "$LOG" "${ENVS[@]}" RL_VLLM_TRANSFER=oellm_disk \
-          "RL_VLLM_EXTRA_ARGS=--skip-tokenizer-init")
+    PID=$(start_server "$EXP" 1 8311 1 "$LOG" "${ENVS[@]}" RL_VLLM_TRANSFER=oellm_disk)
     if wait_health http://127.0.0.1:8311 "$PID" "$LOG"; then
       CHK=$WORK/refit_${variant}_disk.log
       ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null

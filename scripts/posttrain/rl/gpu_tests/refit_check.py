@@ -24,6 +24,7 @@ import base64
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -39,8 +40,11 @@ TABLE = ".mixer.table"
 
 def post_json(url: str, body: dict) -> dict:
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=600) as r:
-        return json.loads(r.read())
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"{url}: {e.code} {e.read()[:500]!r}") from e
 
 
 def vllm_score(server: str, prompt: list[int], max_tokens: int) -> tuple[list[int], list[float], list[float]]:
@@ -156,15 +160,15 @@ def main() -> int:
 
     dev = torch.device("cuda", 0)
     torch.cuda.set_device(dev)
-    if (a.export / "tokenizer_config.json").exists():
+    vocab = json.loads((a.export / "config.json").read_text())["vocab_size"]
+    if (a.export / "tokenizer_config.json").exists() and vocab >= 32000:
         tok = AutoTokenizer.from_pretrained(a.export)
         msgs = [{"role": "user", "content": "Name three rivers in Europe and one fact about each."}]
         prompt = tok.apply_chat_template(msgs, add_generation_prompt=True, tokenize=True, enable_thinking=False)
         if hasattr(prompt, "keys"):
             prompt = prompt["input_ids"]
         prompt = [tok.bos_token_id] + list(prompt)
-    else:  # a tiny random export (vllm_parity.build_tiny): no tokenizer, a fixed id prompt
-        vocab = json.loads((a.export / "config.json").read_text())["vocab_size"]
+    else:  # a tiny random export (vllm_parity.build_tiny, 1024-token vocabulary): a fixed id prompt
         g = torch.Generator().manual_seed(7)
         prompt = [1] + torch.randint(3, vocab, (47,), generator=g).tolist()
     model = AutoModelForCausalLM.from_pretrained(a.export, trust_remote_code=True, torch_dtype=torch.bfloat16).to(dev)
