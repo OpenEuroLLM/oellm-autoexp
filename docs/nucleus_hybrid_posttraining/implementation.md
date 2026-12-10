@@ -246,3 +246,5 @@ RL sandbox hardening (seccomp, Landlock signal scope) and the sandbox service on
 Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first numbers): [`chat_evals.md`](chat_evals.md).
 
 **llama.cpp / GGUF** (fork submodule `submodules/llama.cpp`, architecture `oellm-ambitious`, tiny-model parity, Q4 sizes and the prepared 84B conversion): [`llama_cpp.md`](llama_cpp.md).
+
+**Power sampling** (Karan & Du "Reasoning with Sampling": block-wise MH towards p^alpha, HF / vLLM backends, Qwen2.5-Math-1.5B MATH500 reproduction, equal-budget comparison, hybrid prefix-cache finding, the 84B command, uses for eval / data / RL): [`power_sampling.md`](power_sampling.md).
