@@ -1,5 +1,5 @@
 #!/bin/bash
-# One MN5 Slurm job (1 node, 4 H100) that trains several latent-reasoning runs side by side.
+# One MN5 Slurm job (1 node, up to 4 H100; acc_interactive allows 2) that trains several latent-reasoning runs side by side.
 #
 #   sbatch [...] scripts/posttrain/latent/job.sh <plan file>      (submit with scripts/posttrain/latent/submit.sh)
 #
@@ -28,6 +28,7 @@ while read -r gpus name rest; do
   [[ -z "${gpus:-}" || "$gpus" == \#* ]] && continue
   out=$LATENT/runs/$name
   [ -f "$out/DONE" ] && { echo "skip $name (DONE)"; continue; }
+  [ -n "${ONLY:-}" ] && [[ ",$ONLY," != *",$name,"* ]] && continue
   mkdir -p "$out"
   n=$(echo "$gpus" | tr ',' '\n' | wc -l)
   if [ "$n" -gt 1 ]; then
@@ -37,7 +38,9 @@ while read -r gpus name rest; do
   fi
   port=$((port + 1))
   echo "start $name on GPUs $gpus: $rest"
-  singularity exec --nv --bind /gpfs \
+  # flock: never two jobs on one run dir (a later job of the same plan waits / skips while one trains it)
+  flock -n "$out/.lock" true || { echo "skip $name (locked by another job)"; continue; }
+  flock -n "$out/.lock" singularity exec --nv --bind /gpfs \
     --env PYTHONPATH=$PYTHONPATH --env HF_HOME=$HF_HOME --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1 \
     --env OMP_NUM_THREADS=$OMP_NUM_THREADS --env TOKENIZERS_PARALLELISM=false --env CUDA_VISIBLE_DEVICES=$gpus \
     --env NCCL_IB_DISABLE=1 --env NCCL_NVLS_ENABLE=0 \

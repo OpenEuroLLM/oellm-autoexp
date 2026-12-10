@@ -1,7 +1,0 @@
-# Llama-3.2-1B, full GSM8K-Aug (385,620), global batch 128, LoRA r128 on q/v, equal 3-epoch budget.
-# <gpus> <run name> <train.py args>
-0     l1b_nocot_e3    --method nocot --epochs 3
-1     l1b_cot_e3      --method cot --epochs 3
-2     l1b_rim_e2p1    --method rim --epochs 2 --epochs2 1
-# ablation: RiM without stage 1 (one stage-1 step), 3 epochs of stage 2
-3     l1b_rim_s2only_e3 --method rim --epochs 0 --epochs2 3

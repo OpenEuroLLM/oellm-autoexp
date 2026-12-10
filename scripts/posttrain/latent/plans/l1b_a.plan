@@ -1,0 +1,4 @@
+# Llama-3.2-1B, full GSM8K-Aug (385,620), global batch 128, LoRA r128 on q/v, equal 3-epoch budget. 2 GPUs per job.
+# <gpus> <run name> <train.py args>
+0     nocot_e3        --method nocot --epochs 3
+1     rim_e2p1        --method rim --epochs 2 --epochs2 1

@@ -1,0 +1,2 @@
+0     cot_e3          --method cot --epochs 3
+1     rim_s2only_e3   --method rim --epochs 0 --epochs2 3
