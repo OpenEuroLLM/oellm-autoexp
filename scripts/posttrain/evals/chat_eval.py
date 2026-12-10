@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Chat / reasoning eval of one served model over a suite profile.
+
+    python scripts/posttrain/evals/chat_eval.py --base-url http://127.0.0.1:8000 \
+        --tokenizer <model dir> [--chat-template oellm_autoexp/hf_export/chat_template_oellm.jinja] \
+        --suite config/eval_tasks/chat_suite_v1.yaml --profile thinking \
+        --data-dir <prepared data> --out <results dir>/<model>/<profile> [--tasks aime24,math500]
+
+The server is any OpenAI-compatible /v1/completions endpoint that accepts token-id prompts
+(vLLM). ``--print-prompts K`` renders K prompts per task without a server. ``--grade-only``
+re-grades existing samples. Rerunning the same command resumes. See
+docs/nucleus_hybrid_posttraining/chat_evals.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+for p in (str(HERE), str(REPO)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from chatevals import runner  # noqa: E402
+from chatevals.tasks import get_task  # noqa: E402
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    ap.add_argument("--suite", default=str(REPO / "config/eval_tasks/chat_suite_v1.yaml"))
+    ap.add_argument("--profile", default="thinking")
+    ap.add_argument("--tasks", default=None, help="comma list (default: all tasks of the profile)")
+    ap.add_argument("--data-dir", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--base-url", default="http://127.0.0.1:8000/v1")
+    ap.add_argument("--model", default=None, help="served model name (default: the first served)")
+    ap.add_argument("--tokenizer", required=True, help="model dir with the tokenizer")
+    ap.add_argument("--chat-template", default=None, help="template file overriding the tokenizer's")
+    ap.add_argument("--thinking", choices=["on", "off", "default"], default=None,
+                    help="override the profile's enable_thinking (default: from the profile)")
+    ap.add_argument("--limit", type=int, default=None)
+    ap.add_argument("--max-tokens-cap", type=int, default=None)
+    ap.add_argument("--n", type=int, default=None, help="override samples per prompt")
+    ap.add_argument("--concurrency", type=int, default=256, help="sequences in flight")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--sandbox-require", default="net,fs",
+                    help="isolation the code sandbox must provide ('' = none)")
+    ap.add_argument("--workspace-root", default=None, help="node-local dir for code workspaces")
+    ap.add_argument("--label", default=None)
+    ap.add_argument("--grade-only", action="store_true")
+    ap.add_argument("--print-prompts", type=int, default=0)
+    args = ap.parse_args(argv)
+
+    import yaml
+
+    runner.setup_logging()
+    suite = yaml.safe_load(Path(args.suite).read_text())
+    tasks = [t for t in (args.tasks or "").split(",") if t] or None
+    runs = runner.load_profile(suite, args.profile, tasks, args.limit, args.max_tokens_cap, args.n)
+    if args.thinking is not None:
+        for r in runs:
+            r.thinking = {"on": True, "off": False, "default": None}[args.thinking]
+    thinking_modes = {r.thinking for r in runs}
+    if len(thinking_modes) > 1:
+        raise SystemExit("one thinking mode per run (split the profile)")
+
+    renderer = None
+    if not args.grade_only:
+        from chatevals.client import Renderer
+        renderer = Renderer(args.tokenizer, args.chat_template, thinking=thinking_modes.pop())
+
+    if args.print_prompts:
+        for r in runs:
+            task = get_task(r.task)
+            for rec in task.load(args.data_dir, args.print_prompts):
+                ids, req = runner.build_prompt(task, rec, r, renderer)
+                text = renderer.tok.decode(ids)
+                print(f"===== {r.task}/{rec['id']} ({len(ids)} tokens, style {r.style})")
+                print(text if len(text) < 6000 else text[:3000] + "\n[...]\n" + text[-2500:])
+        return 0
+
+    client = None
+    if not args.grade_only:
+        from chatevals.client import CompletionClient
+        client = CompletionClient(args.base_url, args.model)
+    header = {"label": args.label, "model": args.model or (client.model if client else None),
+              "tokenizer": args.tokenizer, "chat_template": args.chat_template,
+              "profile": args.profile, "suite": args.suite, "data_dir": args.data_dir,
+              "base_url": args.base_url}
+    req = tuple(x for x in args.sandbox_require.split(",") if x)
+    metrics = runner.run_suite(runs, args.data_dir, Path(args.out), client, renderer,
+                               concurrency_seqs=args.concurrency, seed=args.seed,
+                               sandbox_require=req, workspace_root=args.workspace_root,
+                               header=header, grade_only=args.grade_only)
+    print(json.dumps({m["task"]: m["score"] for m in metrics}, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

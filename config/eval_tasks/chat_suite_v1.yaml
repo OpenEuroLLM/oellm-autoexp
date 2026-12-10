@@ -1,0 +1,70 @@
+# Chat / reasoning eval suite v1 (scripts/posttrain/evals/chat_eval.py; docs/nucleus_hybrid_posttraining/chat_evals.md).
+# One profile = one thinking mode (the chat template's enable_thinking). Per-task keys override the profile's
+# sampling: style (chat | fewshot | complete), n (samples per prompt), max_tokens, temperature, top_p, top_k, min_p,
+# ks (pass@k reported for k <= n), limit (first N items).
+# Data: prepare_chat_data.py output (aime24 30, aime25 30, math500 500, gpqa_diamond 198, livecodebench v6 175
+# (2025-01..04), ifeval 541, humanevalplus 164, mbppplus 378, bfcl v3 AST subset 500 (100 per category), mgsm 2750
+# (11 languages), ruler32k lite 100 (4 subtasks, ~31k tokens)).
+profiles:
+  # thinking models (our SFT / RL checkpoints, Qwen3-*-Thinking, Qwen3.5): DeepSeek-R1 / Qwen3 settings,
+  # 32k reasoning budget, sampled decoding (greedy AIME is noise, docs/anneal-math §1)
+  thinking:
+    thinking: true
+    sampling: {temperature: 0.6, top_p: 0.95, top_k: 20}
+    tasks:
+      aime24: {n: 16, max_tokens: 32768, ks: [1, 4, 16]}
+      aime25: {n: 16, max_tokens: 32768, ks: [1, 4, 16]}
+      math500: {n: 1, max_tokens: 32768}
+      gpqa_diamond: {n: 4, max_tokens: 32768, ks: [1, 4]}
+      livecodebench: {n: 2, max_tokens: 32768, ks: [1, 2]}
+      ifeval: {n: 1, max_tokens: 16384}
+      humanevalplus: {n: 1, max_tokens: 16384}
+      mbppplus: {n: 1, max_tokens: 16384}
+      bfcl: {n: 1, max_tokens: 8192}
+      mgsm: {n: 1, max_tokens: 16384}
+      ruler32k: {n: 1, max_tokens: 4096}
+  # the same rows without thinking (instruct models, our no-think mode): Qwen3 instruct sampling
+  nothink:
+    thinking: false
+    sampling: {temperature: 0.7, top_p: 0.8, top_k: 20}
+    tasks:
+      aime24: {n: 8, max_tokens: 16384, ks: [1, 8]}
+      aime25: {n: 8, max_tokens: 16384, ks: [1, 8]}
+      math500: {n: 1, max_tokens: 16384}
+      gpqa_diamond: {n: 4, max_tokens: 16384, ks: [1, 4]}
+      livecodebench: {n: 2, max_tokens: 16384, ks: [1, 2]}
+      ifeval: {n: 1, max_tokens: 4096}
+      humanevalplus: {n: 1, max_tokens: 4096}
+      mbppplus: {n: 1, max_tokens: 4096}
+      bfcl: {n: 1, max_tokens: 2048}
+      mgsm: {n: 1, max_tokens: 8192}
+      ruler32k: {n: 1, max_tokens: 512}
+  # base checkpoints: few-shot / completion prompts where those are the standard, the chat template without
+  # thinking (pretraining had ChatML + agent data) for instruction following and tool calls; greedy except AIME
+  base:
+    thinking: false
+    sampling: {temperature: 0.0, top_p: 1.0}
+    tasks:
+      math500: {style: fewshot, max_tokens: 2048}
+      aime24: {style: fewshot, n: 8, temperature: 0.6, top_p: 0.95, max_tokens: 4096, ks: [1, 8]}
+      aime25: {style: fewshot, n: 8, temperature: 0.6, top_p: 0.95, max_tokens: 4096, ks: [1, 8]}
+      humanevalplus: {style: complete, max_tokens: 1024}
+      ifeval: {max_tokens: 2048}
+      bfcl: {max_tokens: 1024}
+      gpqa_diamond: {max_tokens: 4096}
+      ruler32k: {max_tokens: 256}
+  # plumbing check: every task, few items, short budgets
+  smoke:
+    thinking: true
+    sampling: {temperature: 0.6, top_p: 0.95, top_k: 20}
+    tasks:
+      aime24: {n: 2, max_tokens: 2048, limit: 4, ks: [1, 2]}
+      math500: {max_tokens: 2048, limit: 8}
+      gpqa_diamond: {max_tokens: 2048, limit: 8}
+      livecodebench: {max_tokens: 4096, limit: 4}
+      ifeval: {max_tokens: 2048, limit: 8}
+      humanevalplus: {max_tokens: 2048, limit: 8}
+      mbppplus: {max_tokens: 2048, limit: 8}
+      bfcl: {max_tokens: 2048, limit: 10}
+      mgsm: {max_tokens: 2048, limit: 8}
+      ruler32k: {max_tokens: 512, limit: 4}
