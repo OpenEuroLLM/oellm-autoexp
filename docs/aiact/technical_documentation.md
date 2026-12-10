@@ -14,7 +14,7 @@ Practice (Transparency chapter, 10 July 2025) are given in brackets.
 |---|---|
 | Released under a free and open-source licence, weights + architecture + usage info public, no monetisation, compute < 10^25 FLOP (Art. 53(2)) | **Not mandatory.** But the exemption itself requires that "the information on the model architecture, and the information on model usage, are made publicly available" (Art. 53(2)). The Guidelines (para. 92) say usage information "should as a minimum include information about the model's input and output modalities, capabilities, and limitations" and "the technical means (e.g. instructions for use, infrastructure, tools) required for the model to be integrated into AI systems". Sections **1, 2, 3, 7, 8, 9** below are therefore needed in public form anyway. The rest is good practice and helps downstream providers. |
 | Not exempt (e.g. restrictive licence, or monetised) | **Mandatory:** all of Annex XI Section 1, kept up to date and given to the AI Office on request; all of Annex XII, given to downstream providers. Records kept for 10 years (CoP Transparency Measure 1.1). |
-| Systemic risk (≥ 10^25 FLOP or designation) | Not our case (compute ≈ 10^24, README §2). Annex XI Section 2 would also apply. |
+| Systemic risk (≥ 10^25 FLOP or designation) | Not our case (compute ≈ 1.6 × 10^23, README §2). Annex XI Section 2 would also apply. |
 
 Legend: **[XI 1(a)]** = Annex XI, Section 1, point 1(a); **[XII 2(b)]** = Annex XII, point 2(b).
 
