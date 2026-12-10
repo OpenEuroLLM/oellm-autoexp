@@ -382,8 +382,8 @@ def extract(paths: Sequence[str], out: str, policy: UrlPolicy, fields: Sequence[
         keys.update(k)
         for key, url in best.items():
             rep_forms.setdefault(key, collections.Counter())[url] += k[key]
-        per_input[path] = {"records": records, "urls": sum(k.values()), "unique": len(k)}
-        logger.info("%s: %d records, %d urls (%d unique)", path, records, sum(k.values()), len(k))
+        per_input[path] = {"strings": records, "urls": sum(k.values()), "unique": len(k)}
+        logger.info("%s: %d strings, %d urls (%d unique)", path, records, sum(k.values()), len(k))
     if pool:
         pool.close()
         pool.join()

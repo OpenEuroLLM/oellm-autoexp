@@ -2,6 +2,7 @@
 
     python -m oellm_autoexp.rl.web.service serve --store /local/web.sqlite --port 8765
     python -m oellm_autoexp.rl.web.service ingest --store web.sqlite wiki.jsonl.gz
+    python -m oellm_autoexp.rl.web.service merge --store web.sqlite crawl.sqlite wiki.sqlite
     python -m oellm_autoexp.rl.web.service finalize --store web.sqlite   # before copying
     python -m oellm_autoexp.rl.web.service stats --store web.sqlite
 
@@ -384,6 +385,9 @@ def main(argv=None) -> int:
     i.add_argument("files", nargs="+")
     f = sub.add_parser("finalize")
     f.add_argument("--store", required=True)
+    m = sub.add_parser("merge", help="copy other stores into --store (first key wins)")
+    m.add_argument("--store", required=True)
+    m.add_argument("sources", nargs="+")
     st = sub.add_parser("stats")
     st.add_argument("--store", required=True)
     args = ap.parse_args(argv)
@@ -393,6 +397,11 @@ def main(argv=None) -> int:
         print(ingest_jsonl(PageStore(args.store), args.files, source=args.source), "pages")
     elif args.cmd == "finalize":
         finalize(args.store)
+    elif args.cmd == "merge":
+        store = PageStore(args.store)
+        for src in args.sources:
+            print(src, store.merge_from(src), "new pages", flush=True)
+        store.optimize()
     elif args.cmd == "stats":
         print(json.dumps(PageStore(args.store, readonly=True).stats(), indent=1))
     else:

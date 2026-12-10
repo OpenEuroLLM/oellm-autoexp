@@ -442,6 +442,8 @@ def main(argv=None) -> int:
     ap.add_argument("--policy", default=None,
                     help="url policy json (urls.py) for --follow-policy policy")
     ap.add_argument("--limit", type=int, default=0, help="only the first N seeds")
+    ap.add_argument("--max-per-host", type=int, default=0,
+                    help="at most N url seeds per host (sample crawls)")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     seeds: list[dict] = []
@@ -449,6 +451,17 @@ def main(argv=None) -> int:
         with open(path, encoding="utf-8") as fh:
             seeds += [json.loads(line) for line in fh if line.strip()]
     seeds += seeds_from_tasks(args.from_tasks)
+    if args.max_per_host:
+        per_host: collections.Counter = collections.Counter()
+        kept = []
+        for seed in seeds:
+            if "url" in seed:
+                host = (urllib.parse.urlsplit(seed["url"]).hostname or "").removeprefix("www.")
+                per_host[host] += 1
+                if per_host[host] > args.max_per_host:
+                    continue
+            kept.append(seed)
+        seeds = kept
     if args.limit:
         seeds = seeds[:args.limit]
     link_filter = None

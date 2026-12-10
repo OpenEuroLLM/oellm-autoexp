@@ -402,3 +402,21 @@ def test_https_from_inside_sandbox(proxy, workspace):
         other.close()
     assert "b'<html><head><title>Marie Curie</title>" in res.stdout, res.format()
     assert "DIRECT BLOCKED" in res.stdout, res.format()
+
+
+def test_store_merge(tmp_path):
+    a = PageStore(tmp_path / "a.sqlite")
+    a.put(Page(url="https://x.org/1", title="A1", text="alpha"))
+    a.close()
+    b = PageStore(tmp_path / "b.sqlite")
+    b.put(Page(url="https://x.org/1", title="B1", text="beta"))
+    b.put(Page(url="https://x.org/2", title="B2", text="gamma"), aliases=["https://x.org/two"])
+    b.put_redirect("https://x.org/r", "https://x.org/2")
+    b.log_failure("https://x.org/bad", "robots")
+    b.close()
+    a = PageStore(tmp_path / "a.sqlite")
+    assert a.merge_from(tmp_path / "b.sqlite") == 2  # x.org/2 + redirect row
+    assert a.get("https://x.org/1").title == "A1"  # first one wins
+    assert a.get("https://x.org/two").title == "B2" and a.get("https://x.org/r").title == "B2"
+    assert a.failure("https://x.org/bad") == "robots"
+    assert a.search("gamma", 1)[0].title == "B2"  # FTS filled by the triggers

@@ -350,6 +350,33 @@ class PageStore:
                  json.dumps(list(results), ensure_ascii=False), time.time()),
             )
 
+    def merge_from(self, other: str | Path) -> int:
+        """Copy pages (first one wins on equal keys), aliases, SERPs and the fetch log of
+        another store into this one. Returns the number of new pages."""
+        conn = self._conn()
+        before = conn.execute("SELECT count(*) FROM pages").fetchone()[0]
+        conn.execute("ATTACH DATABASE ? AS src", (str(other),))
+        try:
+            with conn:
+                conn.execute(
+                    """INSERT OR IGNORE INTO pages(url_key, url, final_url, status, content_type,
+                                                  title, text, html, fetched_at, source)
+                       SELECT url_key, url, final_url, status, content_type, title, text, html,
+                              fetched_at, source FROM src.pages ORDER BY id""")
+                conn.execute(
+                    """INSERT OR IGNORE INTO aliases(url_key, page_id)
+                       SELECT a.url_key, p.id FROM src.aliases a
+                       JOIN src.pages sp ON sp.id = a.page_id
+                       JOIN pages p ON p.url_key = sp.url_key""")
+                conn.execute("INSERT OR IGNORE INTO serps SELECT * FROM src.serps")
+                has_log = conn.execute("SELECT 1 FROM src.sqlite_master WHERE name='fetch_log'"
+                                       ).fetchone()
+                if has_log:
+                    conn.execute("INSERT OR IGNORE INTO fetch_log SELECT * FROM src.fetch_log")
+        finally:
+            conn.execute("DETACH DATABASE src")
+        return conn.execute("SELECT count(*) FROM pages").fetchone()[0] - before
+
     def optimize(self) -> None:
         with self._conn() as conn:
             conn.execute("INSERT INTO pages_fts(pages_fts) VALUES('optimize')")
