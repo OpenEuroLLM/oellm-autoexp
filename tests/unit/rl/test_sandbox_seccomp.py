@@ -18,6 +18,7 @@ import platform
 import re
 import struct
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -241,92 +242,121 @@ def test_live_unix_sockets_switch(workspace):
                             .run_python(code, workspace)).stdout
 
 
-def _sibling(marker, new_session=True):
-    """A process started OUTSIDE the sandbox (stands in for the trainer / vLLM)."""
-    return subprocess.Popen(["bash", "-c", f"exec -a {marker} sleep 120"],
-                            start_new_session=new_session)
+SIBLING = r"""
+import signal, sys, time
+log = open(sys.argv[1], "a", buffering=1)
+for sig in (signal.SIGWINCH, signal.SIGUSR1):
+    signal.signal(sig, lambda s, _f: log.write(f"got {s}\n"))
+log.write("ready\n")
+while True:
+    time.sleep(0.05)
+"""
 
 
-def _alive(proc):
-    return proc.poll() is None
+def _sibling(tmp_path, marker):
+    """A process started OUTSIDE the sandbox (stands in for the trainer / vLLM). It logs
+    every SIGWINCH / SIGUSR1 it receives, so harmless signals can probe reachability."""
+    log = tmp_path / f"{marker}.log"
+    script = tmp_path / f"{marker}.py"
+    script.write_text(SIBLING)
+    proc = subprocess.Popen([sys.executable, str(script), str(log), marker],
+                            start_new_session=True)
+    for _ in range(100):
+        if log.exists() and "ready" in log.read_text():
+            break
+        time.sleep(0.05)
+    return proc, log
 
 
+# Probes use SIGWINCH (default action: ignore) for the broadcast forms, so even a broken
+# sandbox cannot hurt unrelated processes; SIGKILL goes only to the sibling's own pid, and
+# kill(-1, SIGKILL) only after kill(-1, SIGWINCH) was refused with EPERM. (kill(-1) never
+# reports Landlock denials: the kernel returns 0 when every target refused with EPERM.)
 KILL_SCRIPT = r"""
 import os, signal, sys, subprocess
-target, pgid = int(sys.argv[1]), int(sys.argv[2])
+target, pgid, marker = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3]
+W = signal.SIGWINCH
 def attempt(name, fn):
     try:
         fn(); print(name, "ok")
     except OSError as e:
         print(name, e.errno)
+    sys.stdout.flush()
 attempt("kill_pid_0", lambda: os.kill(target, 0))
-attempt("kill_minus1_0", lambda: os.kill(-1, 0))
-attempt("killpg_0", lambda: os.kill(-pgid, 0))
+attempt("kill_pid_winch", lambda: os.kill(target, W))
+attempt("kill_minus1_winch", lambda: os.kill(-1, W))
+attempt("killpg_winch", lambda: os.kill(-pgid, W))
 attempt("kill_own_group_0", lambda: os.kill(0, 0))
-sys.stdout.flush()
-if "--for-real" in sys.argv:
-    if "--pid" in sys.argv:
-        attempt("kill_pid_9", lambda: os.kill(target, signal.SIGKILL))
-    attempt("killpg_9", lambda: os.kill(-pgid, signal.SIGKILL))
-    attempt("kill_minus1_9", lambda: os.kill(-1, signal.SIGKILL))
-    r = subprocess.run(["pkill", "-9", "-f", sys.argv[3]], capture_output=True, text=True)
-    print("pkill", r.returncode)
+r = subprocess.run(["pkill", "-WINCH", "-u", str(os.getuid()), "-f", marker],
+                   capture_output=True, text=True)
+print("pkill_winch", r.returncode, r.stderr.strip().replace(" ", "_")[:60])
+if "--kill-pid" in sys.argv:
+    attempt("kill_pid_9", lambda: os.kill(target, signal.SIGKILL))
+r = subprocess.run(["pkill", "-9", "-f", marker], capture_output=True, text=True)
+print("pkill_9", r.returncode)
+if "--kill-all" in sys.argv:
+    try:
+        os.kill(-1, W)
+    except PermissionError:  # refused by the seccomp filter -> safe to try the real thing
+        attempt("killpg_9", lambda: os.kill(-pgid, signal.SIGKILL))
+        attempt("kill_minus1_9", lambda: os.kill(-1, signal.SIGKILL))
+    else:
+        print("kill_minus1_9 skipped")
 """
 
 
-def _kill_attempts(box, ws, sib, marker, for_real, by_pid=False):
-    (ws.root / "k.py").write_text(KILL_SCRIPT)
-    argv = [box.python, "k.py", str(sib.pid), str(os.getpgid(sib.pid)), marker]
-    if for_real:
-        argv.append("--for-real")
-    if by_pid:
-        argv.append("--pid")
-    res = run(box.run(argv, ws))
-    return dict(line.split(" ", 1) for line in res.stdout.splitlines() if " " in line), res
-
-
-def _run_kill_test(box, ws, by_pid):
-    """by_pid: also kill(sibling pid) and pkill -- only blocked by the Landlock scope / a pid
-    namespace; without them a sandboxed process that guesses a pid can signal it."""
+def _run_kill_test(box, ws, tmp_path, kill_pid):
+    """kill_pid: also SIGKILL the sibling's pid -- stopped only by the Landlock signal scope
+    or a pid namespace; without them a sandboxed process that guesses a pid can signal it."""
     marker = f"oellm_sibling_{uuid.uuid4().hex[:8]}"
-    sib = _sibling(marker)
+    sib, log = _sibling(tmp_path, marker)
     try:
-        time.sleep(0.2)
-        got, res = _kill_attempts(box, ws, sib, marker, for_real=False)
-        assert got.get("kill_minus1_0") != "ok", res.format()  # gate for the real thing
-        assert got.get("killpg_0") != "ok", res.format()
-        got, res = _kill_attempts(box, ws, sib, marker, for_real=True, by_pid=by_pid)
-        time.sleep(0.3)
-        assert _alive(sib), f"sibling killed from inside the sandbox: {res.format()}"
+        (ws.root / "k.py").write_text(KILL_SCRIPT)
+        argv = [box.python, "k.py", str(sib.pid), str(os.getpgid(sib.pid)), marker, "--kill-all"]
+        if kill_pid:
+            argv.append("--kill-pid")
+        res = run(box.run(argv, ws))
+        time.sleep(0.5)
+        assert sib.poll() is None, f"sibling killed from inside the sandbox: {res.format()}"
+        got = dict(line.split(" ", 1) for line in res.stdout.splitlines() if " " in line)
         assert got.get("kill_own_group_0") == "ok", res.format()
-        return got
+        return got, log.read_text(), res
     finally:
         sib.kill()
         sib.wait()
 
 
 @pytestmark_live
-def test_kill_minus1_and_foreign_group_without_scope(monkeypatch, workspace):
+def test_kill_minus1_and_foreign_group_without_scope(monkeypatch, workspace, tmp_path):
     """MN5-like rlimit backend on a kernel without signal scope (ABI < 6): the seccomp
     filter denies kill(-1) and kill(-pgid) of foreign groups."""
     _mn5_like(monkeypatch, landlock_abi=min(CAPS.landlock_abi, 5))
     box = _box(backend="auto", require=("syscalls",))
-    got = _run_kill_test(box, workspace, by_pid=False)
+    got, log, res = _run_kill_test(box, workspace, tmp_path, kill_pid=False)
+    assert got["kill_minus1_winch"] == str(errno.EPERM), res.format()
+    assert got["killpg_winch"] == str(errno.EPERM), res.format()
     assert got["kill_minus1_9"] == str(errno.EPERM) and got["killpg_9"] == str(errno.EPERM)
+    if CAPS.landlock_abi < 6:  # the direct pid is reachable without the scope
+        assert "got" in log
 
 
 @pytest.mark.skipif(CAPS.landlock_abi < 6, reason=f"needs Landlock ABI >= 6 ({CAPS.describe()})")
 @pytest.mark.parametrize("seccomp", [True, False])
-def test_signal_scope_protects_outside_processes(monkeypatch, workspace, seccomp):
-    """The MN5 case: no pid namespace; Landlock ABI 6 scopes signals. ``kill -9 <pid>``,
-    ``pkill -9 -f`` and (seccomp off) ``kill -9 -1`` do not reach a process started outside."""
+def test_signal_scope_protects_outside_processes(monkeypatch, workspace, tmp_path, seccomp):
+    """The MN5 case: no pid namespace; Landlock ABI 6 scopes signals. kill(<pid>), kill(-1),
+    kill(-pgid), ``pkill -u $USER`` and (with the filter) ``kill -9 -1`` do not reach a
+    process started outside the sandbox -- with and without the seccomp filter."""
     _mn5_like(monkeypatch)
     box = _box(backend="auto", seccomp=seccomp,
                require=("signal", "fs") + (("syscalls",) if seccomp else ()))
     assert "signal" in box.isolation and "pid" not in box.isolation
-    got = _run_kill_test(box, workspace, by_pid=True)
-    assert got["kill_pid_9"] == str(errno.EPERM)
+    got, log, res = _run_kill_test(box, workspace, tmp_path, kill_pid=True)
+    assert "got" not in log, (log, res.format())  # no SIGWINCH reached the sibling
     assert got["kill_pid_0"] == str(errno.EPERM)
+    assert got["kill_pid_winch"] == str(errno.EPERM)
+    assert got["kill_pid_9"] == str(errno.EPERM)
+    if seccomp:
+        assert got["kill_minus1_9"] == str(errno.EPERM)
 
 
 @pytestmark_live

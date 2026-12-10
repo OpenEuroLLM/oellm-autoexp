@@ -123,9 +123,15 @@ class SandboxService:
             logger.warning("workspace root %s is on GPFS; use node-local disk ($TMPDIR, /tmp)",
                            root)
         self.root = root
-        if root.exists():  # leftovers of a crashed service on this port
-            shutil.rmtree(root, ignore_errors=True)
-        root.mkdir(parents=True, mode=0o700)
+        marker = root / ".oellm_sandbox_service"
+        if root.exists():
+            if marker.exists():  # leftovers of a crashed service on this port
+                shutil.rmtree(root, ignore_errors=True)
+            elif any(root.iterdir()):
+                raise ValueError(f"workspace root {root} exists and is not a service root; "
+                                 "pass an empty or new directory")
+        root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        marker.touch()
         base = dict(sandbox_config or {})
         base["workspace_root"] = str(root)
         base["max_concurrency"] = max_concurrency
@@ -173,7 +179,8 @@ class SandboxService:
         finally:
             self.loop.call_soon_threadsafe(self.loop.stop)
             self._thread.join(timeout=5)
-            shutil.rmtree(self.root, ignore_errors=True)
+            if (self.root / ".oellm_sandbox_service").exists():
+                shutil.rmtree(self.root, ignore_errors=True)
 
     # ------------------------------------------------------------------ helpers
     def _sandbox_for(self, limits: Mapping | None) -> Sandbox:
@@ -725,6 +732,8 @@ def _serve(args) -> int:
     root = args.root or os.path.join(os.environ.get("TMPDIR") or "/tmp",
                                      f"oellm_sbx_{os.getuid()}_{args.port}")
     token = os.environ.get(TOKEN_ENV) or None
+    # stateless code verifiers create their scratch workspaces via Workspace.create(None)
+    os.environ["OELLM_RL_WORKSPACE_ROOT"] = os.path.join(root, "verify")
     service = SandboxService(root, cfg, max_concurrency=args.max_concurrency,
                              max_workspaces=args.max_workspaces, idle_ttl_s=args.idle_ttl_s,
                              token=token)

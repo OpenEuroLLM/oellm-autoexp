@@ -95,7 +95,7 @@ def test_workspace_lifecycle(make_service):
     assert out["snap"]["b/c.txt"] == "hi"
     assert out["fs"][0] == 1.0 and out["cmd"][0] == 1.0
     assert out["stats"]["workspaces"] == 1 and out["after"]["workspaces"] == 0
-    assert not list(svc.root.iterdir())  # workspace directory removed
+    assert [p.name for p in svc.root.iterdir()] == [".oellm_sandbox_service"]  # ws removed
 
 
 def test_stateless_code_verify(make_service):
@@ -245,3 +245,18 @@ def test_parse_endpoints(tmp_path, monkeypatch):
     assert parse_endpoints("$OELLM_UNSET_VAR_X") == []
     with pytest.raises(SandboxServiceUnavailable):
         parse_endpoints(f"@{tmp_path}/missing")
+
+
+def test_root_guard(tmp_path):
+    foreign = tmp_path / "foreign"
+    foreign.mkdir()
+    (foreign / "keep.txt").write_text("x")
+    with pytest.raises(ValueError, match="not a service root"):
+        SandboxService(foreign, _sandbox_cfg())
+    assert (foreign / "keep.txt").exists()
+    svc = SandboxService(tmp_path / "own", _sandbox_cfg())
+    (svc.root / "stale").mkdir()
+    svc.close()
+    svc = SandboxService(tmp_path / "own", _sandbox_cfg())  # restart: own leftovers wiped
+    assert not (svc.root / "stale").exists()
+    svc.close()
