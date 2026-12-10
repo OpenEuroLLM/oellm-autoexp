@@ -234,3 +234,5 @@ validated before the V layers.
 RL sandbox hardening (seccomp, Landlock signal scope) and the sandbox service on the vLLM nodes: [sandbox.md](sandbox.md).
 
 **Rollout inference speed** (batch-size limits, why no expert offload, speculative decoding with CKDA / Engram state rollback, the MTP drafter path, the 84B benchmark to run): [`inference_speed.md`](inference_speed.md).
+
+**Judges and reward models** (where a judge is needed, candidates, biases, validation, rubric rewards in RL, phases J0-J5, decisions): [`judges.md`](judges.md).
