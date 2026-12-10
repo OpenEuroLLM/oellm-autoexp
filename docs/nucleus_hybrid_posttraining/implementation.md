@@ -191,6 +191,42 @@ Whether routing replay is needed is decided by the logprob mismatch the GPU test
 | Megatron mirror files | `tests/unit/test_megatron_mirror.py` | passed (regenerated) |
 | **GPU**: vLLM refit (bf16 / fp8 experts, DP1 with CUDA graphs and DP2 + EP, NCCL and disk) vs HF; tiny Megatron model → export → served → `train_rl.py` with disk push (= export, bit-exact) and 3 GRPO iterations with NCCL pushes and fused logprobs; SFT smoke | `scripts/posttrain/gpu_tests/run_gpu_tests.sh` via `config/experiments/korbi/posttrain/posttrain_gpu_tests_mn5.yaml` | see below |
 
-GPU job: `scripts/korbi/mn5_autoexp_bg.sh pt_gpu_tests scripts/run_autoexp.py --config-name
-experiments/korbi/posttrain/posttrain_gpu_tests_mn5 --yes` (qos `acc_interactive`, 2 h). Results go to
-`<OUTPUT_DIR>/posttrain_gpu_tests/work/results.txt` (lines `... PASS|FAIL`, summary `GPU_TESTS PASS|FAIL`).
+**GPU results (2026-12-10, `GPU_TESTS PASS`).** Run on the MN5 login node's own 4 H100s (`alogin2`, no Slurm
+job): `bash scripts/posttrain/gpu_tests/login_node.sh <workdir> refit,rl,sft` from a synced snapshot. The
+`acc_interactive` job (`posttrain_gpu_tests_mn5`) runs the same driver.
+
+| check | result |
+|---|---|
+| sandbox probe on the MN5 node (inside the image) | no bwrap / Apptainer / user namespaces; Landlock ABI 6 → `rlimit` backend with file-system + network isolation, **no PID isolation** |
+| vLLM refit, bf16 and fp8 experts × {NCCL DP1 + CUDA graphs, NCCL DP2 + EP, disk} | 6 / 6: refitted server == fresh server on the same weights (max \|Δlogprob\| 0.0000, identical greedy) |
+| tiny Megatron model (every layer kind) → export | pass |
+| `train_rl.py`, disk push, reference-KL path | pass; pushed tensors == HF export bit-exact (295 + 2 V-layer rho) |
+| `train_rl.py`, NCCL push, 3 GRPO iterations, fused logprobs, no reference model | pass; push 0.3-0.8 s; `pi_over_pi_old` 0.99998 |
+| SFT smoke (ChatML, packed, 2 GPUs) | pass |
+
+**Bugs the GPU tests found and fixed.**
+- vLLM port:
+  - V-layer gate with a split mHC read (3-tuple pending);
+  - refit of inference tensors: the derived copies and the fp8 scales are updated under inference mode.
+- Megatron:
+  - the `fsdp_dtensor` `--pretrained-checkpoint` fallback read `args.load = None`;
+  - the `fsdp_dtensor` preprocessing resolved parameters one wrapper level too high under `train_rl`'s
+    Float16Module, which would also break RL checkpoint saves;
+  - `openai` is now optional;
+  - no reference model when `grpo_kl_beta` is 0;
+  - pad id 262144 lies outside the embedding: pad with `<unk>`, and treat id 0 as a valid pad;
+  - the fused logprobs come back in the training dtype;
+  - the vLLM generation budget is `seq_length - prompt`.
+- Environment:
+  - the weight push needs one NCCL version on every peer, so vLLM loads the image's libnccl 2.31.2
+    (`VLLM_NCCL_SO_PATH`; its own wheel brings 2.29.7, and the handshake hangs);
+  - the training image resets `PYTHONPATH`; pass it with `--env`;
+  - `$HYB/pylibs_rl` holds openai / fastapi / uvicorn (`scripts/posttrain/rl/build_pylibs_rl.sh`);
+  - MoonEP's NVLink buffer is not supported on the login nodes (tests there use alltoall);
+  - vLLM 0.32's completions endpoint needs a tokenizer even for token-id prompts.
+
+**Open item from the tests.** vLLM vs HF per-token parity on random tiny models fails on long prompts, even
+for the standard variants without V layers. The mean NLL agrees and greedy decoding matches. It looks like MoE
+routing flips at near-tied router logits, but that is unconfirmed. The refit is therefore judged against a
+fresh vLLM server, not against HF. Re-check the vLLM port's parity on a real export: the latest one was
+validated before the V layers.
