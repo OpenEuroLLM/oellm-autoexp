@@ -10,7 +10,7 @@
 # skipped, an unfinished one resumes from its ckpt/last.pt (train.py saves and exits 0 when --time-budget is
 # reached), so the same plan can simply be submitted again. Run from the snapshot root.
 set -uo pipefail
-cd "$(dirname "$0")/../../.."
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"  # Slurm runs a spooled copy of this script
 PLAN=${1:?job.sh <plan file>}
 HYB=/gpfs/projects/ehpc533/users/korbip/hybrid_v019
 LATENT=${LATENT:-/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/latent}

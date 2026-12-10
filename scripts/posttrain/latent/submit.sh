@@ -13,4 +13,4 @@ LATENT=${LATENT:-/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/latent}
 mkdir -p "$LATENT/slurm"
 sbatch --account=ehpc533 --qos=acc_interactive --partition=accinteractive --nodes=1 --ntasks=1 \
   --cpus-per-task=$((20 * ${GPUS:-2})) --gres=gpu:${GPUS:-2} --time=${JOB_TIME:-02:00:00} --job-name=latent_$(basename "$PLAN" .plan) \
-  --output="$LATENT/slurm/%x_%j.out" "$@" scripts/posttrain/latent/job.sh "$PLAN"
+  --chdir="$PWD" --output="$LATENT/slurm/%x_%j.out" "$@" scripts/posttrain/latent/job.sh "$PLAN"
