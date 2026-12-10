@@ -63,6 +63,7 @@ def main(argv=None):
     p.add_argument("--out", default="eval.json")
     p.add_argument("--num-blocks", type=int, default=0, help="override K for RiM")
     p.add_argument("--no-per-block", action="store_true")
+    p.add_argument("--latency-only", action="store_true", help="only the batch-1 latency, merged into --out")
     a = p.parse_args(argv)
     from .train import load_model
 
@@ -74,7 +75,17 @@ def main(argv=None):
     torch.backends.cuda.matmul.allow_tf32 = True
     model, tok, sp = load_model(args.model, device, args)
     model.load_trainable_state(torch.load(run / a.ckpt, map_location="cpu", weights_only=False))
-    res = run_eval(model, tok, sp, args.method, args.data, device, args, limit=a.limit or None, per_block=not a.no_per_block)
+    if a.latency_only:
+        from .data import PieceTokenizer, load_problems
+        from .train import data_paths, eval_kw
+
+        model.eval()
+        probs = load_problems(data_paths(args.data)["test"], 105)
+        lat = latency(model, tok, args.method, PieceTokenizer(tok)(probs), sp, n=100, device=device, **eval_kw(args, args.method))
+        old = json.loads((run / a.out).read_text()) if (run / a.out).exists() else {}
+        res = {**old, "latency": {**lat, "gpu": torch.cuda.get_device_name() if device.type == "cuda" else "cpu"}}
+    else:
+        res = run_eval(model, tok, sp, args.method, args.data, device, args, limit=a.limit or None, per_block=not a.no_per_block)
     (run / a.out).write_text(json.dumps(res, indent=1))
     print(json.dumps({k: v for k, v in res.items() if not k.endswith("_samples")}, indent=1))
 

@@ -1,2 +1,4 @@
-# Coconut "w/ stage 0": init from the CoT run, stages 1-3 (k*2 thoughts) 1/3 epoch each, final stage (6 thoughts) 1 epoch
-0,1   coconut_from_cot --method coconut --init-from /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/latent/runs/cot_e3/final.pt --epochs 0.334 --epochs2 1 --micro-tokens 8192
+# Coconut "w/ stage 0": init from the CoT run (trained on the workstation, copied), stages 1-3 (k*2 thoughts)
+# 1/3 epoch each, final stage (6 thoughts, no language) 1 epoch. RiM at the paper's 6+2 epochs (chained jobs).
+0     coconut_from_cot --method coconut --init-from /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/latent/runs/cot_e3/final.pt --epochs 0.334 --epochs2 1 --micro-tokens 8192
+1     rim_e6p2         --method rim --epochs 6 --epochs2 2
