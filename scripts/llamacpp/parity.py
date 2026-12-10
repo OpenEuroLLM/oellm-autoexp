@@ -8,7 +8,8 @@ Per prompt: the HF greedy continuation (--gen tokens) is appended, then
     7: chunked prefill, 1: token-by-token decode = the CKDA / Engram / KV state across ubatches), against the HF one-shot
     logits: max |dlogit|, max |dlogprob|, top-1 agreement;
   * free generation: llama.cpp's own greedy tokens against HF's.
-Needs llama_logits (scripts/llamacpp/build.sh). Run with CUDA_VISIBLE_DEVICES= so the FLA CKDA layer takes its torch path.
+Needs llama_logits (scripts/llamacpp/build.sh). Run with CUDA_VISIBLE_DEVICES= so the FLA CKDA layer takes its torch path; LLAMA_CUDA_VISIBLE_DEVICES=0 LLAMA_NGL=99
+gives the GPU back to llama.cpp.
 """
 
 import argparse
@@ -43,8 +44,11 @@ def run_llama(binary, gguf, ids, chunk, n_gen, kv, threads):
     with tempfile.TemporaryDirectory() as d:
         tf, of = Path(d) / "t.txt", Path(d) / "o.bin"
         tf.write_text(" ".join(map(str, ids)))
+        env = dict(os.environ)
+        if "LLAMA_CUDA_VISIBLE_DEVICES" in env:  # the HF reference runs with the GPUs hidden (FLA's torch path)
+            env["CUDA_VISIBLE_DEVICES"] = env["LLAMA_CUDA_VISIBLE_DEVICES"]
         r = subprocess.run([str(binary), str(gguf), str(tf), str(of), str(chunk), str(n_gen), str(threads), kv],
-                           capture_output=True, text=True)
+                           capture_output=True, text=True, env=env)
         if r.returncode != 0:
             sys.exit(f"llama_logits failed:\n{r.stderr[-3000:]}")
         return read_out(of)
@@ -74,12 +78,16 @@ def main():
     ap.add_argument("--long", type=int, default=0, help="also a random-token prompt of this length")
     ap.add_argument("--bin", default=str(ROOT / "submodules/llama.cpp/build-cpu/bin/llama_logits"))
     ap.add_argument("--json", default=None)
+    ap.add_argument("--hf-dtype", default="float32", help="bfloat16 + --device-map auto for the 84B on GPUs")
+    ap.add_argument("--device-map", default=None)
     args = ap.parse_args()
 
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     torch.manual_seed(0)
-    model = AutoModelForCausalLM.from_pretrained(args.hf, trust_remote_code=True, dtype=torch.float32).eval()
+    kw = {"device_map": args.device_map} if args.device_map else {}
+    model = AutoModelForCausalLM.from_pretrained(args.hf, trust_remote_code=True, dtype=getattr(torch, args.hf_dtype),
+                                                 **kw).eval()
     tok = AutoTokenizer.from_pretrained(args.hf)
     prompts = [tok(p).input_ids for p in PROMPTS[: args.prompts]]
     if args.long:
@@ -91,10 +99,10 @@ def main():
         with torch.no_grad():
             full = ids
             if args.gen:
-                out = model.generate(input_ids=torch.tensor([ids]), max_new_tokens=args.gen, do_sample=False,
-                                     use_cache=True, attention_mask=torch.ones(1, len(ids), dtype=torch.long))
+                out = model.generate(input_ids=torch.tensor([ids], device=model.device), max_new_tokens=args.gen, do_sample=False,
+                                     use_cache=True, attention_mask=torch.ones(1, len(ids), dtype=torch.long, device=model.device))
                 full = out[0].tolist()
-            ref = model(input_ids=torch.tensor([full]), use_cache=False).logits[0].float().numpy()
+            ref = model(input_ids=torch.tensor([full], device=model.device), use_cache=False).logits[0].float().cpu().numpy()
         hf_gen = full[len(ids):]
         row = {"prompt": pi, "n_prompt": len(ids), "n_total": len(full)}
         for c in args.chunks:

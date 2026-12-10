@@ -36,6 +36,8 @@ def main() -> None:
     ap.add_argument("--vocab", type=int, default=262144)
     ap.add_argument("--pattern", default=PATTERN)
     ap.add_argument("--no-sparse", action="store_true")
+    ap.add_argument("--aligned", action="store_true",
+                    help="quantization-friendly sizes like the 84B (Engram rows of 64, expert width 256)")
     args = ap.parse_args()
 
     blocks = [KIND[c] for c in args.pattern]
@@ -46,6 +48,8 @@ def main() -> None:
         c["vocab_size"] = args.vocab
         if not args.no_sparse:
             c["sparse_attention"] = dict(SPARSE)
+        if args.aligned:
+            c.update(engram_embed_dim=64, moe_intermediate_size=256, shared_expert_intermediate_size=256)
         return c
 
     vp.tiny_config = cfg
