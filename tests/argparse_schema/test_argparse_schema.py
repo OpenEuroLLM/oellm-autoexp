@@ -424,3 +424,16 @@ def test_get_megatron_parser_success():
         parser = argparse.ArgumentParser()
         add_megatron_arguments(parser)
         mock_add_args.assert_called_once()
+
+
+def test_boolean_optional_action_renders_flag_or_negation():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--on-flag", action=argparse.BooleanOptionalAction, type=bool, default=True)
+    parser.add_argument("--off-flag", action=argparse.BooleanOptionalAction, default=False)
+    meta, specs = get_arg_metadata(parser), get_action_specs(parser)
+    cli = build_cmdline_args({"on_flag": False, "off_flag": True}, meta, specs)
+    assert cli == ["--no-on-flag", "--off-flag"]
+    ns = parser.parse_args(cli)
+    assert ns.on_flag is False and ns.off_flag is True
+    assert build_cmdline_args({"on_flag": True, "off_flag": False}, meta, specs) == []
+    assert build_cmdline_args({"on_flag": True}, meta, specs, skip_defaults=False) == ["--on-flag"]

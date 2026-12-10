@@ -254,6 +254,15 @@ def _spec_to_cmdline(
             return [option]
         return []
 
+    if spec.action_type == "store" and spec.nargs == 0:
+        # argparse.BooleanOptionalAction ("--x" / "--no-x"): takes no value token
+        if skip_defaults and argval == spec.default:
+            return []
+        if argval:
+            return [option]
+        negative = next((o for o in spec.option_strings if o.startswith("--no-")), None)
+        return [negative] if negative else []
+
     if spec.action_type == "count":
         count = int(argval or 0)
         default_count = int(spec.default or 0)
