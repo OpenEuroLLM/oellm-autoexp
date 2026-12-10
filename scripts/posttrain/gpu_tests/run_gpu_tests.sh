@@ -14,7 +14,10 @@
 #        pretrained 4 steps on mock data (pretrain_hybrid.py, GPUs 0-1), exported (export_ambitious), served (GPUs 2-3, DP2 + EP);
 #        train_rl.py with --rl-inference-backend vllm then (a) pushes once by disk -- the pushed tensors must
 #        equal the export (compare_push_export.py) -- and (b) runs 3 GRPO iterations with NCCL pushes on a local
-#        math task file (oellm_autoexp.rl OellmMathAgent).
+#        math task file (oellm_autoexp.rl OellmMathAgent). Mode ngu (RL_MODES="... ngu"): NCCL pushes with NGU
+#        (async-lite carry-over), ngu_anchor advantages, DAPO overlong shaping, the Kimi length reward
+#        and token_mean loss aggregation on hash_coin rewards (docs/nucleus_hybrid_posttraining/rl_algorithms.md).
+#        GPUs: RL_TRAIN_GPUS (0,1) / RL_SERVER_GPUS (2,3) / RL_SERVER_DP (2); the server may share a trainer GPU.
 # sft    scripts/posttrain/sft/sft_smoke.sh (the ChatML SFT path on the same tiny model).
 #
 # Every check prints a line "<NAME> PASS|FAIL ..."; the summary is GPU_TESTS PASS|FAIL.
@@ -144,8 +147,10 @@ if [[ ",$SUITES," == *",rl,"* ]]; then
   COMMON=("${TINY_MODEL_ARGS[@]}" --tokenizer-model "$TOK" --seq-length 2048 --micro-batch-size 1
           --lr 1e-5 --min-lr 1e-5 --lr-decay-style constant --log-interval 1 --eval-iters 0 --eval-interval 1000000
           --distributed-timeout-minutes 20 --no-load-rng)
+  RL_TRAIN_GPUS=${RL_TRAIN_GPUS:-0,1} RL_SERVER_GPUS=${RL_SERVER_GPUS:-2,3} RL_SERVER_DP=${RL_SERVER_DP:-2}
+  NTRAIN=$(echo "$RL_TRAIN_GPUS" | tr ',' '\n' | wc -l)
   # 1. a tiny checkpoint (4 steps on mock data)
-  CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node 2 submodules/Megatron-LM/pretrain_hybrid.py \
+  CUDA_VISIBLE_DEVICES=$RL_TRAIN_GPUS torchrun --standalone --nproc-per-node $NTRAIN submodules/Megatron-LM/pretrain_hybrid.py \
     "${COMMON[@]}" --mock-data --global-batch-size 4 --train-iters 4 --save "$RLW/ckpt" --save-interval 4 \
     > "$RLW/pretrain.log" 2>&1
   CKPT=$RLW/ckpt/iter_0000004
@@ -163,23 +168,43 @@ if [[ ",$SUITES," == *",rl,"* ]]; then
     tasks_path: $RLW/tasks.jsonl
   weight: 1.0
 EOF
+  # mode ngu: the same tasks with a test-only pseudo-random 0/1 reward (mixed, all-failed and all-solved groups)
+  python3 -c "import json,sys; [print(json.dumps({**json.loads(l), 'verifier': {'type': 'hash_coin', 'rate': 0.25}})) for l in open(sys.argv[1])]" \
+    "$RLW/tasks.jsonl" > "$RLW/tasks_hash.jsonl"
+  cat > "$RLW/envs_ngu.yaml" <<EOF
+- agent_type: OellmMathAgent
+  agent_args:
+    env_id: hash_math
+    tasks_path: $RLW/tasks_hash.jsonl
+  weight: 1.0
+  reward_shaping: {overlong_buffer: 256, length_penalty_coef: 0.1}
+EOF
   LOG=$RLW/vllm.log
-  for MODE in disk nccl; do
-    PORT=8320; [ "$MODE" = nccl ] && PORT=8321
-    PID=$(start_server "$RLW/export" 2,3 $PORT 2 "$LOG.$MODE" RL_VLLM_TRANSFER=oellm_$MODE)
+  for MODE in ${RL_MODES:-disk nccl}; do
+    PORT=8320; [ "$MODE" = nccl ] && PORT=8321; [ "$MODE" = ngu ] && PORT=8322
+    PUSH=$MODE; [ "$MODE" = ngu ] && PUSH=nccl
+    PID=$(start_server "$RLW/export" $RL_SERVER_GPUS $PORT $RL_SERVER_DP "$LOG.$MODE" RL_VLLM_TRANSFER=oellm_$PUSH)
     if ! wait_health http://127.0.0.1:$PORT "$PID" "$LOG.$MODE"; then note "RL_SERVER FAIL $MODE"; stop_server "$PID"; continue; fi
     # disk: logprobs from full logits; nccl: through the Liger fused head (--rl-fused-logprobs)
     # disk: the reference model path (KL 0.001, reference weights from --pretrained-checkpoint);
     # nccl: the production settings (no KL, so no reference model)
-    ITERS=1 FUSED=(--grpo-kl-beta 0.001 --pretrained-checkpoint "$RLW/ckpt")
-    [ "$MODE" = nccl ] && ITERS=3 FUSED=(--liger-fused-linear-cross-entropy --rl-fused-logprobs --output-z-loss-coeff 0
-                                         --grpo-kl-beta 0.0)
-    CUDA_VISIBLE_DEVICES=0,1 torchrun --standalone --nproc-per-node 2 submodules/Megatron-LM/train_rl.py \
+    ITERS=1 FUSED=(--grpo-kl-beta 0.001 --pretrained-checkpoint "$RLW/ckpt") ENVS_YAML=$RLW/envs.yaml
+    [ "$MODE" != disk ] && ITERS=3 FUSED=(--liger-fused-linear-cross-entropy --rl-fused-logprobs --output-z-loss-coeff 0
+                                          --grpo-kl-beta 0.0)
+    # ngu: NGU p 0.75 (cap 16 samples, one round per collection -> carry-over, staleness 1), anchored advantages
+    # without std normalization, token_mean loss, packing, the env yaml's overlong / Kimi length shaping (no
+    # overlong filter: the untrained model's completions are almost all truncated, the filter would zero them)
+    [ "$MODE" = ngu ] && ITERS=4 ENVS_YAML=$RLW/envs_ngu.yaml FUSED+=(--grpo-ngu-p 0.75 --grpo-ngu-max-samples 16
+      --grpo-ngu-rounds-per-collection 1 --grpo-ngu-staleness 1 --grpo-dynamic-sampling-max-draws 3
+      --grpo-advantage-mode ngu_anchor --no-grpo-adv-std-norm --grpo-loss-aggregation token_mean
+      --grpo-clamp-eps-lower 0.2 --grpo-clamp-eps-upper 0.28 --rl-importance-sampling-truncation-coef 2.0
+      --rl-use-sequence-packing)
+    CUDA_VISIBLE_DEVICES=$RL_TRAIN_GPUS torchrun --standalone --nproc-per-node $NTRAIN submodules/Megatron-LM/train_rl.py \
       "${COMMON[@]}" --load "$RLW/ckpt" --no-load-optim --finetune --perform-rl-step \
-      --langrl-env-config "$RLW/envs.yaml" --grpo-prompts-per-step 8 --grpo-group-size 4 --grpo-iterations 1 \
+      --langrl-env-config "$ENVS_YAML" --grpo-prompts-per-step 8 --grpo-group-size 4 --grpo-iterations 1 \
       --global-batch-size 32 --train-iters "$ITERS" --inference-max-seq-length 256 \
       --rl-default-temperature 1.0 --rl-inference-logprobs-is-correction \
-      --rl-inference-backend vllm --rl-vllm-endpoints "http://127.0.0.1:$PORT 2" --rl-vllm-weight-sync "$MODE" \
+      --rl-inference-backend vllm --rl-vllm-endpoints "http://127.0.0.1:$PORT $RL_SERVER_DP" --rl-vllm-weight-sync "$PUSH" \
       --rl-vllm-sync-dir "$RLW/push_$MODE" --rl-vllm-sync-keep 4 --rl-vllm-tokenizer "$RLW/export" \
       --rl-vllm-packed-buffer-mb 64 --moe-router-bias-update-rate 0.0 --engram-lr-mult 0.0 "${FUSED[@]}" \
       > "$RLW/train_rl_$MODE.log" 2>&1
@@ -188,6 +213,12 @@ EOF
     PUSHES=$(grep -c "vLLM weights pushed" "$RLW/train_rl_$MODE.log")
     if [ $RC -eq 0 ] && [ "$PUSHES" -ge "$ITERS" ]; then note "RL_TRAIN PASS $MODE ($PUSHES pushes)"; else
       note "RL_TRAIN FAIL $MODE rc=$RC pushes=$PUSHES ($RLW/train_rl_$MODE.log)"; tail -40 "$RLW/train_rl_$MODE.log"; fi
+    if [ "$MODE" = ngu ]; then  # one 'RL collection' line per collection, with the NGU / length metrics
+      grep -o "RL collection .*" "$RLW/train_rl_$MODE.log" | tee -a "$RESULTS"
+      NCOLL=$(grep -c "RL collection" "$RLW/train_rl_$MODE.log")
+      [ "$NCOLL" -ge "$ITERS" ] && grep -q "ngu_samples_generated" "$RLW/train_rl_$MODE.log" \
+        && note "RL_NGU PASS ($NCOLL collections)" || note "RL_NGU FAIL ($NCOLL collections, $RLW/train_rl_$MODE.log)"
+    fi
     if [ "$MODE" = disk ]; then
       FIRST=$(ls -d "$RLW"/push_disk/v* 2> /dev/null | head -1)
       python3 scripts/posttrain/rl/gpu_tests/compare_push_export.py "$FIRST" "$RLW/export" | tail -12 | tee -a "$RESULTS"
