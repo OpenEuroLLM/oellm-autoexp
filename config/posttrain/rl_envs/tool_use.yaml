@@ -4,6 +4,12 @@
 #    set OELLM_RL_TOKENIZER (= --rl-vllm-tokenizer) for exact per-turn token budgets, else
 #    appended text is estimated conservatively (2.5 chars/token).
 #  - sandbox.workspace_root should be node-local (not GPFS).
+#  - remote sandbox (default in RL jobs): rl_node.sh starts a sandbox service on every vLLM node and exports
+#    OELLM_RL_SANDBOX_ENDPOINTS; workspaces, fs / exec tools and workspace verifiers then run there, and of the
+#    sandbox block below only the limits (timeout_s, cpu_time_s, memory_mb, ...) are sent -- isolation settings
+#    come from the service (RL_SANDBOX_CONFIG). Per env: sandbox_endpoints: <list | @file> overrides the
+#    variable, sandbox_fallback_local: true runs locally when no server answers (default: fail).
+#    See docs/nucleus_hybrid_posttraining/sandbox.md.
 #  - the web env starts one offline-web service per node (file lock) from a read-only,
 #    finalized SQLite store staged to node-local disk; no live internet is ever used.
 - agent_type: OellmToolUseAgent

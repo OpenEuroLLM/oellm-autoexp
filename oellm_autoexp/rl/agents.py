@@ -7,6 +7,12 @@
 * :class:`OellmToolUseAgent` -- multi-turn tool use: per-episode workspace + sandbox,
   file-system / exec / offline-web / mocked-API tools, end-state verifiers.
 
+Remote sandbox: with ``sandbox_endpoints`` (agent arg) or ``$OELLM_RL_SANDBOX_ENDPOINTS``
+(set by scripts/posttrain/rl/rl_node.sh: ``@$RL_RUN_DIR/sandbox_endpoints.<job>_<step>``)
+the workspaces, the fs / exec tools and the workspace verifiers run in the sandbox service
+on the vLLM nodes (``rl/sandbox_service.py``), never next to the trainer. If no server takes
+an episode the run fails loudly unless ``sandbox_fallback_local: true``.
+
 All tasks come from local jsonl files (``rl/tasks.py``); nothing is downloaded at runtime.
 Importing this module requires Megatron (``megatron.rl``) on the path.
 """
@@ -89,20 +95,74 @@ def _needs_sandbox(spec: dict) -> bool:
     return spec["type"] in ("command", "code")
 
 
-class OellmVerifiableAgent(RewardOnlyAgent):
+def _needs_workspace(spec: dict) -> bool:
+    if spec["type"] == "composite":
+        return any(_needs_workspace(p) for p in spec["parts"])
+    return spec["type"] in ("command", "code", "fs_state")
+
+
+def resolve_sandbox_endpoints(arg=None):
+    """The agent arg, else ``$OELLM_RL_SANDBOX_ENDPOINTS``; None = run locally. A string
+    still holding an unset ``$VAR`` after expansion counts as unset."""
+    spec = arg if arg else os.environ.get("OELLM_RL_SANDBOX_ENDPOINTS")
+    if not spec:
+        return None
+    if isinstance(spec, str):
+        spec = os.path.expandvars(spec).strip()
+        if not spec or "$" in spec:
+            return None
+    return spec
+
+
+class _RemoteSandboxMixin:
+    """Lazily resolved sandbox-service pool (the endpoints file appears after the agents are
+    built on some launch paths)."""
+
+    _ISOLATION_KEYS = ("backend", "require", "seccomp", "ro_paths", "extra_ro_paths", "env",
+                       "allow_connect_ports", "allow_unix_sockets", "image", "python")
+
+    def _init_remote(self, endpoints, fallback_local: bool) -> None:
+        self._remote_spec = resolve_sandbox_endpoints(endpoints)
+        self._remote_fallback = bool(fallback_local)
+        self._remote_warned = False
+
+    def _pool(self):
+        if not self._remote_spec:
+            return None
+        from .sandbox_service import SandboxServiceUnavailable, shared_pool
+
+        try:
+            pool = shared_pool(self._remote_spec)
+        except SandboxServiceUnavailable:
+            if not self._remote_fallback:
+                raise
+            logger.warning("sandbox service unavailable (%s); running tools locally",
+                           self._remote_spec)
+            return None
+        local_only = sorted(k for k in self.sandbox_config if k in self._ISOLATION_KEYS)
+        if local_only and not self._remote_warned:
+            self._remote_warned = True
+            logger.warning("%s: sandbox keys %s are ignored in remote mode; the sandbox "
+                           "service's --sandbox-config sets them", self.env_id, local_only)
+        return pool
+
+
+class OellmVerifiableAgent(_RemoteSandboxMixin, RewardOnlyAgent):
     """Single-turn agent; reward from ``task["verifier"]``."""
 
     def __init__(self, tasks_path: str | list[str], validation_tasks_path: str | list[str] | None = None,
                  env_id: str = "oellm_verifiable", system_prompt: str | None = DEFAULT_SYSTEM,
                  prompt_suffix: str | None = None, default_verifier: str | None = None,
                  sandbox: dict | None = None, seed: int = 0, format_reward: float = 0.0,
-                 **kwargs):
+                 sandbox_endpoints: str | list[str] | None = None,
+                 sandbox_fallback_local: bool = False, **kwargs):
         super().__init__(**kwargs)
         self.env_id = env_id
         self.system_prompt = system_prompt
         self.prompt_suffix = prompt_suffix
         self.default_verifier = default_verifier
         self.sandbox_config = dict(sandbox or {})
+        self._init_remote(sandbox_endpoints, sandbox_fallback_local)
         self.format_reward = format_reward
         self._train = TaskSet(tasks_path, seed=seed)
         self._val = TaskSet(validation_tasks_path, seed=seed, shuffle=False,
@@ -126,6 +186,11 @@ class OellmVerifiableAgent(RewardOnlyAgent):
         if spec["type"] == "math" and self.format_reward:
             spec.setdefault("format_reward", self.format_reward)
         _thinking, visible, closed = split_thinking(response)
+        pool = self._pool() if _needs_sandbox(spec) else None
+        if pool is not None:  # model code runs on a vLLM node, not next to the trainer
+            reward, _info = await pool.verify(spec, sandbox=self.sandbox_config, visible=visible,
+                                              finish_reason=finish_reason, think_closed=closed)
+            return reward
         sandbox = shared_sandbox(self.sandbox_config) if spec["type"] == "code" else None
         reward, _info = await compute_reward(spec, visible=visible, finish_reason=finish_reason,
                                              think_closed=closed, sandbox=sandbox)
@@ -141,7 +206,7 @@ class OellmMathAgent(OellmVerifiableAgent):
                          **kwargs)
 
 
-class OellmToolUseAgent(RewardOnlyAgent):
+class OellmToolUseAgent(_RemoteSandboxMixin, RewardOnlyAgent):
     """Multi-turn tool-use agent (see module docstring)."""
 
     def __init__(self, tasks_path: str | list[str], validation_tasks_path: str | list[str] | None = None,
@@ -150,7 +215,9 @@ class OellmToolUseAgent(RewardOnlyAgent):
                  sandbox: dict | None = None, web_url: str | None = None,
                  web_store: str | None = None, web_autostart: dict | None = None,
                  invalid_call_penalty: float = 0.0, max_penalty: float = 0.5,
-                 tokenizer_path: str | None = None, seed: int = 0, **kwargs):
+                 tokenizer_path: str | None = None, seed: int = 0,
+                 sandbox_endpoints: str | list[str] | None = None,
+                 sandbox_fallback_local: bool = False, **kwargs):
         super().__init__(**kwargs)
         self.env_id = env_id
         self.system_prompt = system_prompt
@@ -158,6 +225,7 @@ class OellmToolUseAgent(RewardOnlyAgent):
         self.episode_config = EpisodeConfig.from_dict(episode)
         self.max_turns = self.episode_config.max_turns
         self.sandbox_config = dict(sandbox or {})
+        self._init_remote(sandbox_endpoints, sandbox_fallback_local)
         self.invalid_call_penalty = invalid_call_penalty
         self.max_penalty = max_penalty
         self._train = TaskSet(tasks_path, seed=seed)
@@ -212,15 +280,47 @@ class OellmToolUseAgent(RewardOnlyAgent):
     def task_messages(self, task: dict) -> list[LLMChatMessage]:
         return build_messages(task, self.system_prompt, self._toolset(task).schemas())
 
+    async def _remote_workspace(self, task: dict, toolset):
+        """A workspace on a sandbox server, or None for local execution."""
+        from .sandbox_service import REMOTE_TOOLS, SandboxServiceUnavailable
+
+        remote_tools = [n for n in toolset.names() if n in REMOTE_TOOLS]
+        if not remote_tools and not _needs_workspace(task["verifier"]):
+            return None  # web / mock-API only: nothing to isolate
+        pool = self._pool()
+        if pool is None:
+            return None
+        spec = task.get("workspace") or {}
+        if spec.get("image"):
+            raise ValueError(f"task {task.get('id')}: apptainer images are not supported by the "
+                             "remote sandbox service")
+        try:
+            return await pool.create(files=spec.get("files"), archive=spec.get("archive"),
+                                     sandbox=self.sandbox_config, tools=remote_tools,
+                                     key=str(task.get("problem_id", task.get("id", ""))))
+        except SandboxServiceUnavailable:
+            if not self._remote_fallback:
+                raise
+            logger.warning("no sandbox server for task %s; running it locally", task.get("id"))
+            return None
+
     async def run_task_episode(self, task: dict, interface, generation_args) -> OellmEpisodeResult:
+        from .sandbox_service import RemoteToolSet
+
         toolset = self._toolset(task)
         messages = build_messages(task, self.system_prompt, toolset.schemas())
-        needs_exec = any(n in toolset for n in ("bash", "python")) or \
-            _needs_sandbox(task["verifier"])
-        sandbox = self._sandbox_for(task) if needs_exec else None
-        ws = self._make_workspace(task)
-        ctx = ToolContext(workspace=ws, sandbox=sandbox, web=self._web,
-                          mock_api=MockState(task.get("mock_api")))
+        ctx = ToolContext(web=self._web, mock_api=MockState(task.get("mock_api")))
+        remote = await self._remote_workspace(task, toolset)
+        ws = sandbox = None
+        if remote is not None:
+            toolset = RemoteToolSet(toolset)
+            ctx.extra["remote"] = remote
+        else:
+            needs_exec = any(n in toolset for n in ("bash", "python")) or \
+                _needs_sandbox(task["verifier"])
+            sandbox = self._sandbox_for(task) if needs_exec else None
+            ws = self._make_workspace(task)
+            ctx.workspace, ctx.sandbox = ws, sandbox
         runner = self._runner
         if task.get("max_turns"):
             runner = EpisodeRunner(
@@ -233,17 +333,28 @@ class OellmToolUseAgent(RewardOnlyAgent):
             if trace.stop_reason in ("max_turns", "context") and trace.turns and trace.turns[-1].calls:
                 finish = "length"  # never concluded: no final answer
             try:
-                reward, info = await compute_reward(
-                    task["verifier"], visible=trace.final_text, finish_reason=finish,
-                    think_closed=trace.think_closed, workspace=ws, sandbox=sandbox,
-                    call_log=ctx.call_log, mock_state=ctx.mock_api.state)
+                if remote is not None:
+                    reward, info = await remote.verify(
+                        task["verifier"], visible=trace.final_text, finish_reason=finish,
+                        think_closed=trace.think_closed, call_log=ctx.call_log,
+                        mock_state=ctx.mock_api.state)
+                else:
+                    reward, info = await compute_reward(
+                        task["verifier"], visible=trace.final_text, finish_reason=finish,
+                        think_closed=trace.think_closed, workspace=ws, sandbox=sandbox,
+                        call_log=ctx.call_log, mock_state=ctx.mock_api.state)
             except Exception as exc:  # a broken verifier must not kill the run
                 logger.exception("verifier failed for task %s", task.get("id"))
                 reward, info = 0.0, {"verifier_error": repr(exc)}
+            if ctx.extra.get("infra_error"):  # sandbox server lost mid-episode
+                info = {**info, "infra_error": ctx.extra["infra_error"]}
             penalty = min(self.max_penalty, self.invalid_call_penalty * trace.n_invalid_calls)
             reward -= penalty
         finally:
-            ws.cleanup()
+            if ws is not None:
+                ws.cleanup()
+            if remote is not None:
+                await remote.close()
         result = OellmEpisodeResult(trace.responses, trace.conversation)
         result.reward = reward
         result.info = {"stop_reason": trace.stop_reason, "turns": len(trace.responses),
