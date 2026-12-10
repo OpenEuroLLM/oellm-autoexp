@@ -189,6 +189,21 @@ local `/tmp`, no CPU limit, and fast HF / Wikimedia downloads. This workstation 
      are skipped on the next run (`--retry-failed` retries them). A rerun therefore resumes.
    - Optional: `--follow-links N` with `--follow-policy same-host | policy | any`;
      `--max-per-host` for sample crawls.
+   - **Opt-outs (copyright / TDM; findings of `docs/aiact/copyright_policy.md`):**
+     - robots.txt: a 5xx / 429 / unreachable robots.txt means disallow all (RFC 9309 §2.3.1.4);
+       4xx means allow all. The final URL after redirects is checked too.
+     - `X-Robots-Tag` and `<meta name="robots">` (unscoped, or scoped to our token
+       `oellm-offline-web-recorder`) with `noai`, `none`, `noindex` or `noarchive` skip the
+       page. `noimageai` is counted, not enforced, because images are never recorded.
+     - TDMRep: a `tdm-reservation: 1` header or meta, or a matching rule with reservation 1 in
+       `/.well-known/tdmrep.json`, skips the page.
+     - Every decision (stored, or skipped with its reason) goes to the store's `crawl_log`. The
+       crawl prints `optouts_honoured` (counts per reason).
+     - User-Agent: `oellm-offline-web-recorder/1.0 (+https://openeurollm.eu/; ...)`, set with
+       `--user-agent`. **TODO:** add a crawler contact mailbox once one exists.
+     - Pages crawled before these fixes (2026-12-10 before 10:00: the workstation sample in
+       `netem_test` and the first JUPITER crawl) are test data only. The non-compliant crawl
+       part on MN5 was deleted, and `jupiter_build_web_v1.sh` re-crawls.
 4. **Wikipedia from dumps** (`wiki.py`; never crawl Wikipedia):
    - `hf`: the `wikimedia/wikipedia` parquet (url, title, clean text). Small and fast, but no links.
      English `20231101.en` is 41 files / 11.6 GB.
@@ -201,6 +216,10 @@ local `/tmp`, no CPU limit, and fast HF / Wikimedia downloads. This workstation 
        subset.
 5. **Combine and finish:**
    - `service.py merge --store dst src...`: first key wins, FTS refilled.
+   - Licences: the `licenses` table holds a licence and attribution URL per page. The Wikipedia
+     ingest records CC BY-SA 4.0 (Enterprise: the record's own licence) with the article history
+     (`<url>?action=history`) as attribution. Stores ingested earlier get them with
+     `service.py license --store S --source wikipedia`.
    - `netem.py init-ca --dir <store dir>/netem_ca`, once per store.
    - `service.py finalize`: WAL checkpoint, `journal_mode=DELETE`, FTS optimize, `VACUUM`.
    - `urls.py coverage --seeds seeds.wikipedia.jsonl --store web.sqlite`.
@@ -210,11 +229,11 @@ local `/tmp`, no CPU limit, and fast HF / Wikimedia downloads. This workstation 
 | step | input | result |
 |---|---|---|
 | seeds | Dolci-Instruct-SFT (15 parquet, 2.9 GB; HF cache on the workstation) | 1,187,590 URL occurrences, 571,043 unique keys → **55,062 allowlisted seeds** + 2,893 Wikimedia URLs; 1 min 49 s with 8 processes. Denied occurrences: not allowlisted 615k, `api` 185k, download 116k, social 38k, placeholder 35k. arXiv `/abs/` dominates (162k occurrences, one abstract 90k times), then GitHub repos (9.3k) |
-| crawl, workstation | top 400 seeds, ≤ 8 per host | 365 fetched, 26 robots, 2 too large, 1 non-text, 1 network; 88 redirect rows; ~5 min |
-| crawl, JUPITER | 2,329 seeds (≤ 30 per host) | 2,158 fetched, 120 robots, 12 too large, 7 network, 3 non-text, 2 × 502, 27 already cached; ~14 min |
+| crawl, workstation (before the opt-out fixes; test only) | top 400 seeds, ≤ 8 per host | 365 fetched, 26 robots, 2 too large, 1 non-text, 1 network; 88 redirect rows; ~5 min |
+| crawl, JUPITER (before the opt-out fixes; superseded) | 2,329 seeds (≤ 30 per host) | 2,158 fetched, 120 robots, 12 too large, 7 network, 3 non-text, 2 × 502, 27 already cached; ~14 min |
 | Wikipedia HF, Simple English | 1 parquet, 157 MB | 241,787 pages, 529 MB store, 34 s (workstation) |
 | Wikipedia HF, English shard 0/41 | 420 MB | 156,289 pages, +1.2 GB, 49 s (workstation, 3.2k pages/s) |
-| Wikipedia HF, English full | 41 files, 11.6 GB (downloaded on JUPITER in 10 s) | FULL_EN_RESULT |
+| Wikipedia HF, English full | 41 files, 11.6 GB (downloaded on JUPITER in 10 s) | 6.4M pages; the ingest ran at ~1.2k pages/s on the JUPITER login node's local `/tmp` and had reached 5.64M pages at 09:44 when JUPITER went into maintenance (unfinished; `jupiter_build_web_v1.sh` redoes it in ~90 min). Store ~30 GB [est.: 22.5 GB at 4.66M pages] |
 | Wikipedia Enterprise HTML, Simple English | 2.2 GB `.tar.gz`, streamed | 260k pages, 3.0 GB store, ~8 min (JUPITER, 24 processes, 540 pages/s); a 5,000-page sample stores 10.8 KB/page |
 
 [est.] English Enterprise HTML would be ~6.9M pages × ~30 KB ≈ 200 GB, so the plain-text dump is
@@ -229,13 +248,16 @@ pages/s, the workstation ~3k/s. On `/e/scratch` the ingest crawled at <1k/s, so 
   - It refuses unfinalized stores (WAL present or journal mode not DELETE), copies `web.sqlite`,
     `netem_ca/` (without leaves), `seeds/` and `stats.json`, and checks sizes. `VERIFY=sha`
     re-hashes on the login node.
-- **JUPITER to MN5** (large stores): hpctransfer, with no data through the workstation. Copy
-  `~/hpctransfer/{hpctransfer.py,rangehash.py,clusters.json}` from the MN5 home, then:
-
-  ```bash
-  python3 hpctransfer.py jupiter:<dir>/ marenostrum_new:/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/web/<name>/ \
-      --mkpath --jobs 16 --no-perms
-  ```
+- **JUPITER to MN5** (large stores; no data through the workstation):
+  `scripts/posttrain/rl/web/jupiter_to_mn5.sh <jupiter_dir> <mn5_dir> [16 streams] [2G pieces]`.
+  - hpctransfer opens its own logins to `login0X.jupiter.fz-juelich.de`, which ask for TOTP and
+    fail from here. This script instead reuses the shared `ssh jupiter` control master: it
+    forwards the local agent over a `-R` socket, starts ONE detached job on the login node, and
+    polls every 60 s.
+  - The job splits big files and rsyncs the pieces in parallel to `transfer1-4.bsc.es`; MN5 joins
+    them and checks sha256 [V on a small dir; ~12 MB/s per stream measured].
+  - Every agent shares the JUPITER master, and sshd allows ~10 sessions on it, so keep sessions
+    few.
 
 - **Per node:** `scripts/posttrain/rl/web/stage_and_serve.sh <gpfs_store_dir> [/tmp/oellm_rl_web] [8765]`,
   inside the training image.
@@ -254,12 +276,25 @@ Stores on MN5 (`/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/web/`):
 
 | name | contents | size |
 |---|---|---|
-| `netem_test` | English Wikipedia shard 0/41 (HF text), 5,000 Simple English Enterprise HTML pages, 446 crawled rows from the Dolci seeds | 1.26 GB |
-| `web_v1` | WEB_V1_CONTENTS | WEB_V1_SIZE |
+| `netem_test` (test only) | English Wikipedia shard 0/41 (HF text), 5,000 Simple English Enterprise HTML pages, 446 rows crawled before the opt-out fixes | 1.26 GB |
+| `web_v1` | **not built yet**: English Wikipedia (HF text) + Simple English (Enterprise HTML) + a compliant crawl of the Dolci seeds | ~35 GB [est.] |
 
-JUPITER copies are in `/e/data1/datasets/playground/mmlaion/oellm/production/hybrid_moe_bsc2/web/`
-(group `datasets`, no purge): `dl/` (the HF dump), `parts/` (`enwiki_text`, `simplewiki_html`,
-`crawl`), `seeds/`, `code/` (the minimal package used there), `logs/`.
+**Building web_v1** (next JUPITER window): copy the code tree to
+`$W=/e/data1/datasets/playground/mmlaion/oellm/production/hybrid_moe_bsc2/web/code`, then start
+`setsid nohup bash $W/code/scripts/posttrain/rl/web/jupiter_build_web_v1.sh > $W/logs/web_v1.log 2>&1 &`.
+- It is resumable per part and smoke-tested locally on tiny inputs. It takes ~2.5 h:
+  ~90 min English ingest, ~10 min Simple English, ~15 min crawl, then merge and finalize.
+- Then run `jupiter_to_mn5.sh $W/web_v1 /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/web/web_v1`.
+
+JUPITER (`$W`, group `datasets`, no purge) already has:
+- `dl/wikipedia/20231101.en` (the 11 GB HF dump);
+- `parts/simplewiki_html.sqlite` (260k pages, 3.0 GB; no licence rows yet: the merge step
+  backfills them);
+- `parts/crawl.sqlite` (the pre-fix crawl; overwritten by the rebuild, do not use);
+- `seeds/` (the Dolci seed lists) and `code/`.
+
+A partial English store may survive in the login node's `/tmp/poeppel1_web`; the script ignores
+it.
 
 ## 6. Throughput
 
@@ -306,8 +341,9 @@ single process per node suffices. Latency at 200 concurrent clients is queueing
 | suite / check | where | result |
 |---|---|---|
 | `tests/unit/rl/test_web_netem.py` (17): CA + leaf for arbitrary hosts and IPs (openssl verify); HTTPS via CONNECT with only our CA (http.client, urllib, requests; untrusted without it); keep-alive + HEAD in one tunnel; 404 identical bytes and headers; redirect replay; content types; 405; gzip determinism; 256 concurrent HTTPS clients; redirect rows / loops; Wikimedia normalization; recorder redirect chains + fetch_log + resume + replay; host interleaving; merge; `stage_from`; `env --compact`; **HTTPS fetch from inside the rlimit sandbox with `allow_connect_ports` while a direct connection is blocked** | workstation (Python 3.12, OpenSSL 3.6) | 17 passed |
+| `tests/unit/rl/test_web_optout.py` (6): robots.txt 503 = disallow all, 404 = allow all, unreachable host = disallow; X-Robots-Tag noai / scoped to us / scoped to another bot; meta robots noindex / nofollow; TDMRep header, meta and tdmrep.json; noimageai counted; crawl_log decisions + opt-out stats; User-Agent sent; Wikipedia licence rows, backfill, merge | workstation | 6 passed |
 | `tests/unit/rl/test_web_urls_wiki.py` (26): URL cleanup, policy decisions, extract end to end (jsonl.gz + text + parquet, `--fields`), coverage, HF parquet ingest, Enterprise tar.gz ingest (Parsoid strip, redirects as aliases) | workstation | 26 passed |
-| `tests/unit/rl/` (whole suite, incl. the existing `test_web.py`) | workstation | all passed |
+| `tests/unit/rl/` (whole suite, incl. the existing `test_web.py`) | workstation | all passed (4 skips are pre-existing) |
 | `netem_check.py`: 4 cached HTTPS URLs (English Wikipedia text page, Simple English Parsoid page, Django docs, a raw GitHub CSV) with curl twice (same bytes), 404 twice (same bytes), 2 recorded redirects, curl with only our CA, curl without it refuses, requests, urllib; in the sandbox (rlimit, Landlock 6, seccomp): proxied curl 200, proxied urllib, direct curl fails (no DNS), `1.1.1.1:443` and other local ports `EACCES`, UDP blocked, proxy port reachable | **MN5 alogin2, inside the training image**, snapshot `netem`, store `netem_test` staged to `/tmp` | **all 22 checks pass** |
 | load test | workstation, MN5 alogin2 | §6 |
 
