@@ -230,3 +230,7 @@ for the standard variants without V layers. The mean NLL agrees and greedy decod
 routing flips at near-tied router logits, but that is unconfirmed. The refit is therefore judged against a
 fresh vLLM server, not against HF. Re-check the vLLM port's parity on a real export: the latest one was
 validated before the V layers.
+
+RL sandbox hardening (seccomp, Landlock signal scope) and the sandbox service on the vLLM nodes: [sandbox.md](sandbox.md).
+
+**Rollout inference speed** (batch-size limits, why no expert offload, speculative decoding with CKDA / Engram state rollback, the MTP drafter path, the 84B benchmark to run): [`inference_speed.md`](inference_speed.md).
