@@ -69,7 +69,7 @@ def kmeans(x: np.ndarray, k: int, iters: int = 15, seed: int = 0, sample: int = 
 
 
 def assign_clusters(items: Sequence[PoolItem], emb: np.ndarray, k_per_domain: Mapping[str, int] | int,
-                    seed: int = 0, items_per_cluster: int | None = None) -> None:
+                    seed: int = 0, items_per_cluster: int | None = None, device: str | None = None) -> None:
     """k-means per domain; writes meta.cluster = "<domain>/<id>" and meta.cluster_size.
     ``items_per_cluster`` (e.g. 200) sets k = n / items_per_cluster when no k is given."""
     by_dom: dict[str, list[int]] = defaultdict(list)
@@ -83,7 +83,7 @@ def assign_clusters(items: Sequence[PoolItem], emb: np.ndarray, k_per_domain: Ma
         if not k and items_per_cluster:
             k = max(1, len(idx) // items_per_cluster)
         k = max(1, min(k or 1, len(idx)))
-        _c, lab = kmeans(emb[idx], k, seed=seed)
+        _c, lab = kmeans(emb[idx], k, seed=seed, device=device)
         sizes = np.bincount(lab, minlength=k)
         for j, i in enumerate(idx):
             items[i].meta["cluster"] = f"{dom}/{int(lab[j])}"

@@ -150,6 +150,11 @@ def _prompt(row: Mapping, fields: Mapping) -> str:
 
 
 MATH_SUFFIX = "Please reason step by step, and put your final answer within \\boxed{}."  # = rl/agents.py
+MCQ_SUFFIX = "Answer with the letter of the correct option in \\boxed{}."
+CODE_SUFFIX_TESTS = "Write the solution as a single ```python code block."
+CODE_SUFFIX_IO = ("Write a Python 3 program that reads from standard input and writes to standard output, in a "
+                  "single ```python code block.")
+INSTRUCTION_SUFFIXES = (MATH_SUFFIX, MCQ_SUFFIX, CODE_SUFFIX_TESTS, CODE_SUFFIX_IO)
 _PROOF = re.compile(r"\b(prove|show that|demonstrate that|proof)\b", re.I)
 
 
@@ -208,7 +213,7 @@ def adapt_mcq(row: Mapping, fields: Mapping, opts: Mapping) -> dict:
             raise Skip("reference answer too long to verify")
         return {"prompt": prompt, "verifier": {"type": "answer", "math": ref}
                 if opts.get("numeric") else {"type": "answer", "f1": [ref]}}
-    suffix = opts.get("suffix", "Answer with the letter of the correct option in \\boxed{}.")
+    suffix = opts.get("suffix", MCQ_SUFFIX)
     return {"prompt": prompt + ("\n\n" + suffix if suffix else ""),
             "verifier": {"type": "answer", "exact": [m.group(1)]}}
 
@@ -250,7 +255,7 @@ def adapt_code(row: Mapping, fields: Mapping, opts: Mapping) -> dict:
         if "pytest." in code:
             raise Skip("tests need pytest features")
         mode = "functions" if "def test_" in code else "assert"
-        suffix = opts.get("suffix", "Write the solution as a single ```python code block.")
+        suffix = opts.get("suffix", CODE_SUFFIX_TESTS)
         return {"prompt": prompt + ("\n\n" + suffix if suffix else ""),
                 "verifier": {"type": "code", "mode": mode, "tests": code, "timeout_s": timeout}}
     cases, fn_name = _io_cases(row, fields)
@@ -276,8 +281,7 @@ def adapt_code(row: Mapping, fields: Mapping, opts: Mapping) -> dict:
         i = "\n".join(i) if isinstance(i, list) else str(i)
         o = "\n".join(o) if isinstance(o, list) else str(o)
         norm.append({"input": i, "output": o})
-    suffix = opts.get("suffix", "Write a Python 3 program that reads from standard input and writes "
-                                "to standard output, in a single ```python code block.")
+    suffix = opts.get("suffix", CODE_SUFFIX_IO)
     return {"prompt": prompt + ("\n\n" + suffix if suffix else ""),
             "verifier": {"type": "code", "mode": "io", "cases": norm, "timeout_s": timeout}}
 

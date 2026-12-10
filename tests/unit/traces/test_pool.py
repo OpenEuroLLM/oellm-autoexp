@@ -153,7 +153,7 @@ def test_kmeans_cap_balance():
     assert sizes == [5, 10, 50]
     items = [PoolItem(id=str(i), source="s", domain="math", prompt=f"p{i}") for i in range(len(x))]
     items[-1].meta["difficulty"] = {"label": "hard"}
-    cluster.assign_clusters(items, x, 3, seed=0)
+    cluster.assign_clusters(items, x, 3, seed=0, device="cpu")
     kept, st = cluster.cap_clusters(items, cap=8)
     assert len(kept) == 8 + 8 + 5 and st["removed_by_cap"] == 42 + 2
     assert items[-1] in kept  # hard items first within a capped cluster (cluster of 5: all kept anyway)

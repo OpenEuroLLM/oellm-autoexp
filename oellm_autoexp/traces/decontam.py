@@ -79,7 +79,12 @@ def ngram_hashes(ids: np.ndarray, n: int) -> np.ndarray:
 def item_text(item: PoolItem, with_reference: bool = True) -> str:
     """The text that must not be eval data: the prompt and, when present, the reference
     answer / tests / constraints' literal strings."""
-    parts = [item.user_text()]
+    from .sources import INSTRUCTION_SUFFIXES
+
+    prompt = item.user_text()
+    for suf in INSTRUCTION_SUFFIXES:  # our own instruction suffixes would dilute the matched fraction
+        prompt = prompt.replace(suf, "")
+    parts = [prompt]
     v = item.verifier or {}
     if with_reference:
         for key in ("answer", "tests"):
@@ -88,6 +93,20 @@ def item_text(item: PoolItem, with_reference: bool = True) -> str:
         for c in v.get("cases", [])[:5]:
             parts.append(str(c.get("input", "")))
     return "\n\n".join(p for p in parts if p)
+
+
+def _parts(item: PoolItem, with_reference: bool) -> list[str]:
+    from .sources import INSTRUCTION_SUFFIXES
+
+    prompt = item.user_text()
+    for suf in INSTRUCTION_SUFFIXES:
+        prompt = prompt.replace(suf, "")
+    out = [prompt]
+    if with_reference:
+        ref = item_text(item, True)[len(item_text(item, False)):].strip()
+        if ref:
+            out.append(ref)
+    return out
 
 
 class NgramIndex:
@@ -178,8 +197,15 @@ def decontaminate(items: Sequence[PoolItem], index: NgramIndex, min_run: int = 2
     kept, dropped = [], []
     by_ref: dict[str, int] = {}
     for it in items:
-        m = index.match(item_text(it, with_reference))
-        hit = m["run"] >= min_run or m["frac"] >= min_fraction
+        # prompt and reference text are matched separately: long tests must not dilute a copied prompt
+        parts = _parts(it, with_reference)
+        hit, m = False, {"run": 0, "frac": 0.0, "ref": None}
+        for text in parts:
+            mm = index.match(text)
+            h = mm["run"] >= min_run or mm["frac"] >= min_fraction
+            if h or (not hit and mm["run"] > m["run"]):
+                m = mm
+            hit = hit or h
         it.meta["decontam"] = {"hit": hit, **m}
         if hit:
             dropped.append(it)
