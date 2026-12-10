@@ -36,3 +36,7 @@
 	url = git@github.com:OpenEuroLLM/cudnn-frontend.git
 	shallow = true
 	branch = oellm/kda-sm90-inverse-split
+[submodule "submodules/llama.cpp"]
+	path = submodules/llama.cpp
+	url = git@github.com:OpenEuroLLM/llama.cpp.git
+	branch = oellm/ambitious
