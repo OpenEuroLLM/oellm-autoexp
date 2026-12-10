@@ -3193,6 +3193,69 @@ class MegatronConfig(ConfigInterface):
     # Default token budget of --rl-length-target-coef.
     rl_length_target: int | None = None
 
+    # vLLM backend: generate in segments of this many tokens (0 = one request). Needed by the
+    # collection deadline and the marker-gated abort, which act between segments.
+    rl_generation_segment_tokens: int = 0
+
+    # DUET-style abort: stop a completion that has no answer marker (--rl-abort-markers) after
+    # this many generated tokens (finish "abort"; it trains as a truncated sample). 0 = off.
+    rl_abort_after_tokens: int = 0
+
+    # DUET-style trimming: stop a completion this many tokens after its first answer marker. 0
+    # = off.
+    rl_abort_trailing_tokens: int = 0
+
+    # Answer markers of the abort rules (default: </think> and \boxed).
+    rl_abort_markers: list[str] | None = None
+
+    # Async-lite deadline: once this fraction of the collection's groups is complete, in-
+    # flight completions stop at their next segment; cut completions are masked (or carried,
+    # --rl-deadline-carry). 0 = off. Needs adaptive sampling's synchronous collections and
+    # --rl-generation-segment-tokens.
+    rl_collection_deadline_frac: float = 0.0
+
+    # Continue deadline-cut completions in the next collection (single-turn agents;
+    # importance-corrected with their recorded per-segment logprobs).
+    rl_deadline_carry: bool = False
+
+    # Carried deadline-cut completions older than this many collections are dropped.
+    rl_deadline_max_staleness: int = 1
+
+    # Positive-ratio filtering (RLTL;DR A.3.2): zero randomly chosen negative advantages until
+    # this fraction of the nonzero ones is positive. 0 = off.
+    grpo_positive_ratio_filter: float = 0.0
+
+    # RLTL;DR (arXiv 2609.37633): grpo_group_size sequential attempts per task with self-
+    # generated insights after failures (in context while the success rate is <= --rl-tldr-
+    # success-cap) and an SFT loss on the insights given the task. Needs the vLLM backend and
+    # sequence packing.
+    rl_tldr: bool = False
+
+    rl_tldr_success_cap: float = 0.5
+
+    # RLTL;DR: generation budget of one insight (thinking + JSON).
+    rl_tldr_insight_tokens: int = 4096
+
+    # RLTL;DR: lambda of the insight SFT loss.
+    rl_tldr_sft_weight: float = 0.5
+
+    # Routing replay: force the MoE expert choices the rollout engine recorded (vLLM --enable-
+    # return-routed-experts; all of them or, with the server's OELLM_ROUTING_REPLAY=threshold,
+    # those with a selection margin below its tau) in the old-logprob and training forward
+    # passes. Needs sequence packing.
+    rl_routing_replay: Literal["off", "on"] = "off"
+
+    # Routing replay: margin threshold for the statistics (flips the server's threshold mode
+    # would leave unforced); use the server's tau.
+    rl_routing_replay_tau: float = 0.02
+
+    # Routing replay diagnostic: also compute pi_old without replay and log its mismatch to
+    # the engine logprobs (noreplay_*; one extra forward per collection).
+    rl_routing_replay_compare: bool = False
+
+    # Routing replay: Megatron layer_number = engine layer index + this.
+    rl_routing_replay_layer_offset: int = 1
+
     # Path to YAML config file for RL environment configuration.
     langrl_env_config: str | None = None
 

@@ -421,6 +421,7 @@ grpo_ngu_p: 0.0  # Never Give Up (arXiv 2609.13443): probability of sampling ano
 grpo_ngu_rounds_per_collection: 0  # NGU: rounds a prompt may use within one collection before it is carried over to the next collection (async-lite). 0: keep sampling within the collection until solved, given up or capped (synchronous NGU).
 grpo_ngu_staleness: 1  # NGU: completions generated more than this many collections ago leave the trainable group (their rewards stay in the baseline).
 grpo_ngu_success_threshold: 1.0  # A completion with reward >= this counts as correct (NGU easy-prompt filter, Kimi length reward). For partial rewards set it to the full score.
+grpo_positive_ratio_filter: 0.0  # Positive-ratio filtering (RLTL;DR A.3.2): zero randomly chosen negative advantages until this fraction of the nonzero ones is positive. 0 = off.
 grpo_prompts_per_step: 32  # Number of GRPO groups (G in the paper).
 head_lr_mult: 1.0  # learning rate multiplier for head during finetuning
 heterogeneous_layers_config_encoded_json: null  # This is encoded json string of the heterogeneous model configuration. Used to keep the content of the heterogeneous model specification in args when the model is loaded from a checkpoint. Use the format of the HuggingFace config files in llama nemotron models, e.g. https://huggingface.co/nvidia/Llama-3_3-Nemotron-Super-49B-v1/resolve/main/config.json.
@@ -1007,12 +1008,19 @@ result_rejected_tracker_filename: null  # Optional name of file tracking `result
 retriever_report_topk_accuracies: []  # Which top-k accuracies to report (e.g. '1 5 20')
 retriever_score_scaling: false  # Whether to scale retriever scores by inverse square root of hidden size
 reuse_grad_buf_for_mxfp8_param_ag: false  # If True, reuse the grad buffer for MXFP8 parameter all-gather.
+rl_abort_after_tokens: 0  # DUET-style abort: stop a completion that has no answer marker (--rl-abort-markers) after this many generated tokens (finish "abort"; it trains as a truncated sample). 0 = off.
+rl_abort_markers: null  # Answer markers of the abort rules (default: </think> and \boxed).
+rl_abort_trailing_tokens: 0  # DUET-style trimming: stop a completion this many tokens after its first answer marker. 0 = off.
+rl_collection_deadline_frac: 0.0  # Async-lite deadline: once this fraction of the collection's groups is complete, in-flight completions stop at their next segment; cut completions are masked (or carried, --rl-deadline-carry). 0 = off. Needs adaptive sampling's synchronous collections and --rl-generation-segment-tokens.
 rl_consumption_granularity: B  # choices: ['R', 'G', 'B'] | Granularity for consuming generated rollout groups. G consumes groups as they complete. B consumes complete trainer batches in submission order. R is not currently supported.
+rl_deadline_carry: false  # Continue deadline-cut completions in the next collection (single-turn agents; importance-corrected with their recorded per-segment logprobs).
+rl_deadline_max_staleness: 1  # Carried deadline-cut completions older than this many collections are dropped.
 rl_default_temperature: 1.0  # Default temperature for model inference.
 rl_default_top_k: -1  # Default top-k for model inference.
 rl_default_top_p: 0  # Default top-p for model inference.
 rl_fused_logprobs: false  # Compute the trainer's token logprobs as minus the per-token cross entropy of the Liger fused head (--liger-fused-linear-cross-entropy) instead of from full logits. Set --output-z-loss-coeff 0: the fused kernel adds the z-loss to the gradient it returns, which the GRPO loss would scale by the advantage.
 rl_generation_lag: 0  # Number of trainer batches of rollout generation lag to allow. The number of in-flight trainer batches is this value plus one. Requires --rl-partial-rollouts when greater than 0.
+rl_generation_segment_tokens: 0  # vLLM backend: generate in segments of this many tokens (0 = one request). Needed by the collection deadline and the marker-gated abort, which act between segments.
 rl_importance_sampling_truncation_coef: null  # If --inference-logprobs-is-correction is on and this coefficient is set, apply truncation for the IS correction at GRPO loss.
 rl_inference_backend: megatron  # choices: ['megatron', 'vllm'] | megatron: the in-process dynamic inference engine; vllm: remote vLLM servers (--rl-vllm-endpoints), weights pushed by --rl-vllm-weight-sync.
 rl_inference_expert_model_parallel_size: null  # Degree of expert model parallelism for inference for RL.
@@ -1037,10 +1045,18 @@ rl_persist_cuda_graphs: false  # Persist CUDA graphs when the inference engine i
 rl_profile: false  # Enable RL profiling to collect detailed timer data (JSONL + CSV).
 rl_profile_dir: null  # Directory to write RL profiling data. Defaults to {save}/profiles.
 rl_prompts_per_eval: 32  # Number of prompts to evaluate for for each RL task.This evaluation can be very expensive when using environmentsthat evaluate pass@k so we default to a lower number.
+rl_routing_replay: 'off'  # choices: ['off', 'on'] | Routing replay: force the MoE expert choices the rollout engine recorded (vLLM --enable-return-routed-experts; all of them or, with the server's OELLM_ROUTING_REPLAY=threshold, those with a selection margin below its tau) in the old-logprob and training forward passes. Needs sequence packing.
+rl_routing_replay_compare: false  # Routing replay diagnostic: also compute pi_old without replay and log its mismatch to the engine logprobs (noreplay_*; one extra forward per collection).
+rl_routing_replay_layer_offset: 1  # Routing replay: Megatron layer_number = engine layer index + this.
+rl_routing_replay_tau: 0.02  # Routing replay: margin threshold for the statistics (flips the server's threshold mode would leave unforced); use the server's tau.
 rl_sequence_packing_algo: fifo  # choices: ['fifo', 'round-robin'] | Algorithm for distributing packed bins across ranks. fifo: first-in-first-out sequential distribution, round-robin: distribute bins cyclically across ranks for better load balancing
 rl_sequence_packing_max_sequences_per_bin: 50  # Maximum number of sequences that can be packed into a single bin.
 rl_skip_bos_token: false  # Skip BOS token at the beginning of the sequences. Default is False.
 rl_submission_granularity: B  # choices: ['R', 'G', 'B'] | Granularity for submitting rollout generation work. R submits individual rollouts independently while still yielding complete rollout groups to training. G submits one rollout group at a time. B submits grpo_prompts_per_step rollout groups together.
+rl_tldr: false  # RLTL;DR (arXiv 2609.37633): grpo_group_size sequential attempts per task with self-generated insights after failures (in context while the success rate is <= --rl-tldr-success-cap) and an SFT loss on the insights given the task. Needs the vLLM backend and sequence packing.
+rl_tldr_insight_tokens: 4096  # RLTL;DR: generation budget of one insight (thinking + JSON).
+rl_tldr_sft_weight: 0.5  # RLTL;DR: lambda of the insight SFT loss.
+rl_tldr_success_cap: 0.5
 rl_training_cuda_graphs: false  # If set, do not toggle CUDA graphs on/off between inference and training phases.
 rl_use_sequence_packing: false  # Enable sequence packing
 rl_verify_model_weights_swap: false  # If set, verify that the model weights were correctly transferred by comparing forward pass outputs onthe first swap of model weights.
