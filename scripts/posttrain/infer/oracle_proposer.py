@@ -36,3 +36,18 @@ class OracleProposer:
                 d[j] = 100 + (d[j] + 7) % 800
             out.append(d)
         return out
+
+
+class RepeatProposer:
+    """Benchmark proposer: always drafts k tokens (the last token repeated), so every decode step verifies
+    1 + k tokens per request -- measures the verify-step cost at a given batch (acceptance is incidental)."""
+
+    def __init__(self, vllm_config):
+        self.k = vllm_config.speculative_config.num_speculative_tokens
+
+    def propose(self, sampled_token_ids, num_tokens_no_spec, token_ids_cpu, slot_mappings=None):
+        out = []
+        for i, sampled in enumerate(sampled_token_ids):
+            n = int(num_tokens_no_spec[i])
+            out.append([int(token_ids_cpu[i, n - 1])] * self.k if sampled and n > 0 else [])
+        return out

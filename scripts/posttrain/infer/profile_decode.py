@@ -73,9 +73,21 @@ def engine(a, eager: bool):
     kw = dict(model=a.model, trust_remote_code=True, skip_tokenizer_init=True,
               max_model_len=a.prompt_len + a.gen + 64, gpu_memory_utilization=a.gpu_mem,
               max_num_seqs=max(int(x) for x in a.batches.split(",")), max_num_batched_tokens=a.max_batched,
-              enable_prefix_caching=False, seed=0)
+              enable_prefix_caching=False, seed=0, disable_log_stats=False)
     if a.spec:
-        kw["speculative_config"] = json.loads(a.spec)
+        if a.spec.startswith(("repeat:", "ngram:", "ngram_gpu:")):  # shorthand (no quoting through ssh)
+            m, k = a.spec.split(":")
+            spec = {"method": m, "num_speculative_tokens": int(k)}
+            if m == "repeat":
+                spec.update(method="custom_class", model="oracle_proposer.RepeatProposer")
+            else:
+                spec.update(prompt_lookup_min=2, prompt_lookup_max=4)
+            kw["speculative_config"] = spec
+        else:
+            kw["speculative_config"] = json.loads(a.spec)
+        here = os.path.dirname(os.path.abspath(__file__))  # oracle_proposer.RepeatProposer
+        sys.path.insert(0, here)
+        os.environ["PYTHONPATH"] = here + ":" + os.environ.get("PYTHONPATH", "")
     if eager:
         kw["enforce_eager"] = True
     else:
@@ -84,6 +96,19 @@ def engine(a, eager: bool):
             sizes = [1, 2, 4] + list(range(8, a.capture_max + 1, 8))
             kw["compilation_config"]["cudagraph_capture_sizes"] = sizes
     return LLM(**kw)
+
+
+def spec_counters(llm) -> dict:
+    out = {}
+    try:
+        for m in llm.get_metrics():
+            if m.name == "vllm:spec_decode_num_drafts":
+                out["drafts"] = m.value
+            elif m.name == "vllm:spec_decode_num_accepted_tokens":
+                out["accepted"] = m.value
+    except Exception:
+        pass
+    return out
 
 
 def timing(a) -> dict:
@@ -106,6 +131,7 @@ def timing(a) -> dict:
         # chunk) steps, so only steady-state decode steps remain
         g0 = -(-b * a.prompt_len // a.max_batched) + 4
         for lp in ((None, 0) if a.logprob_ab else (0,)):
+            c0 = spec_counters(llm)
             tt = {}
             for g in (g0, g0 + a.gen):
                 sp = SamplingParams(max_tokens=g, ignore_eos=True, detokenize=False, temperature=1.0, seed=7,
@@ -120,10 +146,17 @@ def timing(a) -> dict:
             key = "logprobs" if lp == 0 else "no_logprobs"
             row[key] = {"step_ms": dec / a.gen * 1e3, "decode_tok_s": b * a.gen / dec,
                         "per_request_tok_s": a.gen / dec, "e2e_short_s": tt[g0], "e2e_s": tt[g0 + a.gen]}
+            c1 = spec_counters(llm)
+            drafts = c1.get("drafts", 0) - c0.get("drafts", 0)
+            if drafts:  # tokens per verify step (incl. the bonus token) and the real step time
+                acc = 1 + (c1["accepted"] - c0["accepted"]) / drafts
+                row[key].update(mean_accepted_len=acc, verify_step_ms=row[key]["step_ms"] * acc)
         out[b] = row
         print(f"B={b:4d}: prefill {row['prefill_tok_s']:8.0f} tok/s ({tp:.2f} s); decode "
               + ", ".join(f"{k}: {v['step_ms']:.2f} ms/step {v['decode_tok_s']:.0f} tok/s, "
                           f"prefill+mixed run {v['e2e_short_s']:.2f} s"
+                          + (f", accepted len {v['mean_accepted_len']:.2f} -> verify step {v['verify_step_ms']:.2f} ms"
+                             if "mean_accepted_len" in v else "")
                           for k, v in row.items() if isinstance(v, dict)), flush=True)
     return out
 
@@ -210,7 +243,7 @@ def main() -> int:
     ap.add_argument("--max-batched", type=int, default=8192)
     ap.add_argument("--gpu-mem", type=float, default=0.85)
     ap.add_argument("--logprob-ab", action="store_true", help="timing: decode with and without logprobs")
-    ap.add_argument("--spec", default="", help="a speculative_config json")
+    ap.add_argument("--spec", default="", help="a speculative_config json, or repeat:K / ngram:K / ngram_gpu:K")
     ap.add_argument("--eager", action="store_true", help="timing without CUDA graphs")
     ap.add_argument("--capture-max", type=int, default=0, help="largest CUDA graph batch (0: vLLM default)")
     ap.add_argument("--out", default="")
