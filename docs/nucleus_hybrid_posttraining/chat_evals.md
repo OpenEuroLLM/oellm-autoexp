@@ -105,9 +105,39 @@ The code sandbox must provide `net,fs` isolation by default (`--sandbox-require`
 Landlock / namespaces pass `--sandbox-require ""` (still rlimits, a private workspace, no network only if the
 backend can).
 
-## 4. Results
+## 4. Status and results (2026-12-10)
 
-(filled in below as the JUPITER jobs finish)
+**Plumbing checks (smoke profile, Qwen3-0.6B, 2k budgets, so the scores mean nothing):**
+- JUPITER login GH200, upstream vLLM 0.32 + overlay, DP1: every task ran and graded (code tasks with
+  `--sandbox-require ""`). RULER-lite skipped by design there (16k window).
+- MN5 alogin2 H100 (GPU 0, ~6 min), vLLM fork via `setup_vllm_uv.sh` in the training image
+  (`mn5_login_smoke.sh`): every task ran and graded, 0 grade errors; the sandbox came up as
+  `rlimit` with fs / net / signal / syscalls isolation; IFEval through the image's lm_eval 0.4.13.
+- Serving smokes (job 3207513, Qwen3-30B-A3B-Thinking-2507, DP4 x EP, 40k window): load 466 s, decode 185 tok/s
+  for one request, 1,283 tok/s aggregate at 8.
+
+**Submitted on JUPITER (account e-sta-openeurollm, booster, 1 node each; ≤ 11 node-h = 44 GPU-h if they use
+their full time):**
+
+| job | model | profile | --time |
+|---|---|---|---|
+| 3207616 | Qwen3-30B-A3B-Thinking-2507 | thinking | 4 h |
+| 3207617 | Qwen3-30B-A3B-Instruct-2507 | nothink | 3 h |
+| 3207618 | Qwen3.5-35B-A3B | thinking | 4 h |
+
+Results land in `$J/evals/chat/<label>/<profile>/summary.md`. JUPITER login access ended at ~09:50 (login07
+maintenance, TOTP needed), so the numbers are collected after the next login (`cat` the summaries; a job that
+hit its time limit resumes with the same `sbatch` line).
+
+**Not run yet:**
+- our base model (`ambitious_v4b_fork_bg_fp8_105000`, the latest HF export; no 111,899 export exists):
+  the copy to `$J/hf_exports/` stopped at ~72 % when access ended. Resume it (hpctransfer_mux, `--jobs 2`),
+  check 127 files, then the serving smoke
+  (`sbatch --time=00:50:00 scripts/posttrain/evals/jupiter_smoke_serve.sbatch $J/hf_exports/ambitious_v4b_fork_bg_fp8_105000:oellm`;
+  untested: the fork's Triton kernels on GH200 / aarch64) and
+  `jupiter_chat_eval.sbatch ... oellm amb_105000 base`. On MN5 the same run is
+  `chat_launch.py ... --set model.label=amb_105000 --set 'profiles=[base]'` once a pool host is up.
+- no SFT model exists yet (only the tiny random GPU-test models).
 
 ## 5. Judged evals (Arena-Hard-v2, AlpacaEval-LC style): hooks only
 

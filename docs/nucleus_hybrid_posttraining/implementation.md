@@ -242,3 +242,5 @@ RL sandbox hardening (seccomp, Landlock signal scope) and the sandbox service on
 **Distillation traces from self-hosted teachers** (teacher survey + licences + downloads, prompt pool, decontamination, pass@k difficulty, diversity, adaptive multi-teacher generation incl. agentic traces through our RL envs, verification, student-NLL selection, ChatML conversion, post-translation, compute estimate): [`teacher_traces.md`](teacher_traces.md).
 
 **Network emulation for tool use** (HTTPS replay proxy with an offline CA, sandbox proxy / CA env, cache built from training-data URLs + Wikipedia dumps, staging to the rollout nodes): [`network_emulation.md`](network_emulation.md).
+
+Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first numbers): [`chat_evals.md`](chat_evals.md).
