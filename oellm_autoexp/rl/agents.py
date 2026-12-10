@@ -214,7 +214,7 @@ class OellmToolUseAgent(_RemoteSandboxMixin, RewardOnlyAgent):
                  tools: list[str] | None = None, episode: dict | None = None,
                  sandbox: dict | None = None, web_url: str | None = None,
                  web_store: str | None = None, web_autostart: dict | None = None,
-                 invalid_call_penalty: float = 0.0, max_penalty: float = 0.5,
+                 netem: dict | None = None, invalid_call_penalty: float = 0.0, max_penalty: float = 0.5,
                  tokenizer_path: str | None = None, seed: int = 0,
                  sandbox_endpoints: str | list[str] | None = None,
                  sandbox_fallback_local: bool = False, **kwargs):
@@ -244,10 +244,17 @@ class OellmToolUseAgent(_RemoteSandboxMixin, RewardOnlyAgent):
         self._runner = EpisodeRunner(self.episode_config, count_tokens=count_tokens)
         self._web = None
         if web_autostart:
+            from .web.netem import autostart_kwargs
             from .web.service import ensure_service
 
             web_url = ensure_service(os.path.expandvars(web_autostart["store"]),
-                                     int(web_autostart.get("port", 8765)))
+                                     int(web_autostart.get("port", 8765)),
+                                     **autostart_kwargs(web_autostart, netem))
+        if netem is not None:  # sandboxed processes reach the web via the replay proxy
+            from .web.netem import apply_to_sandbox_config
+
+            self.sandbox_config = apply_to_sandbox_config(
+                self.sandbox_config, netem, web_url, (web_autostart or {}).get("store"))
         if web_url or web_store:
             from .tools.web import make_web_backend
 
