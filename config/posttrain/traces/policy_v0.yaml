@@ -1,0 +1,10 @@
+# Adaptive multi-teacher sampling (oellm_autoexp.traces.generate.SamplingPolicy).
+# Per difficulty label (from the student's pass@k): budget = max samples per item over all teachers,
+# target_correct = stop once this many verified-correct samples exist (counted over every teacher).
+first_round: 2
+step: 2
+budget: {easy: 2, medium: 4, hard: 8, unsolved: 12, none: 4}
+target_correct: {easy: 1, medium: 1, hard: 2, unsolved: 2, none: 1}
+unverifiable_samples: 1       # chat prompts: one sample per serving teacher pass
+diversify_hard: true          # hard items: prefer a teacher that has no correct trace yet
+count_other_teachers: true

@@ -1,0 +1,15 @@
+# Our model as the "teacher" of the difficulty pass (pass@k, traces.py generate --fixed-k 8
+# --records-subdir student_records). Served from an ambitious HF export with our vLLM fork
+# (scripts/posttrain/rl/vllm_server.sh <export> <port>: served name `policy`, DP4 x EP per node).
+# Use the latest SFT / micro-anneal stand-in checkpoint; record which export in `revision`.
+teachers:
+  - name: student
+    model: policy
+    base_urls: []
+    repo: ambitious-hf-export
+    revision: SET_ME            # export dir name, e.g. ambitious_v4b_111899
+    engine: vllm fork v0.32 (oellm_ambitious)
+    sampling: {temperature: 1.0, top_p: 1.0, max_tokens: 8192}
+    extra_body: {}
+    max_concurrency: 512
+    agentic: true

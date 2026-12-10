@@ -1,0 +1,16 @@
+# Post-translation (oellm_autoexp.traces.translate.TranslateConfig); doc §6.
+# Translator: EuroLLM-22B-Instruct-2512 (Apache-2.0, all 24 EU languages, 1 node) served by vLLM;
+# DeepSeek-V4.1-Flash as the fallback for rows that fail validation.
+languages: [de, fr, es, it, pl, nl, pt, cs, sv, ro, hu, el, fi, da, bg, sk, hr, lt, sl, lv, et, ga, mt]
+domains: [math, code, science, chat, qa, tool]   # not `if`: constraints are language-specific
+reasoning: fraction           # keep | translate | fraction
+reasoning_fraction: 0.25      # a quarter of the traces also think in the target language (ablate)
+protect_numbers: true
+max_chunk_chars: 6000
+length_ratio: [0.5, 2.2]
+min_lid_conf: 0.3
+backtranslate: false          # true on a 2-5 % audit sample (chrF recorded in meta)
+min_backtranslation_chrf: null
+sampling: {temperature: 0.0, max_tokens: 8192}
+max_retries: 1
+seed: 0

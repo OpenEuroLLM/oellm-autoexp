@@ -1,0 +1,111 @@
+# Teachers for distillation traces (docs/nucleus_hybrid_posttraining/teacher_traces.md §1).
+# Two parts per teacher:
+#   - generation-side fields = oellm_autoexp.traces.generate.TeacherConfig (name, model, base_urls, repo,
+#     revision, engine, sampling, extra_body, system, system_role, send_reasoning, max_concurrency, cost, ...)
+#   - serve: how scripts/posttrain/traces/teacher_job_mn5.sh starts the engine (not read by the generator):
+#     weights path on MN5, node count, parallel layout, engine + flags. Node counts are for MN5 (4x H100 64 GB);
+#     `jupiter_nodes` for 4x GH200 96 GB. Throughputs are estimates until measured (doc §1.4).
+# base_urls: set per run with `traces.py generate --url NAME=http://host:port,...` (the job script does it).
+# Weights (revision = HF main sha on 2026-12-10) under /gpfs/projects/ehpc533/users/korbip/models/<dir>.
+teachers:
+  - name: ds41flash
+    model: teacher
+    base_urls: []
+    repo: deepseek-ai/DeepSeek-V4.1-Flash-1017
+    revision: 08c8657f02291e11b6f6b63e0e16014f8e748518
+    engine: vllm>=0.30 (our fork v0.32 has DeepseekV41ForCausalLM)
+    # 1017 card: temperature 1.0, top_p 1.0. reasoning_effort 1-100 (template default 75 = "high");
+    # tech report: 60-80 recovers most of the max-effort accuracy at < half the tokens.
+    sampling: {temperature: 1.0, top_p: 1.0, max_tokens: 32768}
+    extra_body: {chat_template_kwargs: {thinking_mode: thinking, reasoning_effort: 60}}
+    send_reasoning: true            # drop_thinking is turned off by the template when tools are present
+    max_concurrency: 512
+    cost: 1.0                       # relative GPU-s per sample (normalised to this teacher) [est.]
+    serve:
+      weights: DeepSeek-V4.1-Flash-1017
+      mn5_nodes: 2
+      jupiter_nodes: 1              # 384 GB with the 196B Engram on CPU (cpu_offload), tight; 2 comfortable
+      layout: {data_parallel_size: 8, enable_expert_parallel: true}   # alt: tensor 4 x pipeline 2
+      args: >-
+        --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true}' --max-num-batched-tokens 8192
+        --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41
+        --language-model-only --kv-cache-dtype fp8 --max-model-len 65536
+      env: {VLLM_USE_V2_MODEL_RUNNER: "1", VLLM_ENGINE_READY_TIMEOUT_S: "3600",
+            PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"}
+      est_tok_s_per_node: 2500      # [est.] decode, batch ~256/node, 16B active
+      licence: MIT
+
+  - name: glm53
+    model: teacher
+    base_urls: []
+    repo: zai-org/GLM-5.3
+    revision: ba32f8c19c8738e2c57c71798c601d477a7bf844
+    engine: vllm>=0.34 (glm5_next tokenizer mode, vllm#62424; the fork has the architecture only)
+    sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 32768}
+    # always thinking; reasoning_effort low|high|max; clear_thinking=false keeps interleaved thinking (agentic)
+    extra_body: {chat_template_kwargs: {reasoning_effort: high}}
+    send_reasoning: true
+    max_concurrency: 384
+    cost: 2.1                       # [est.] 39B active vs 16B, DSA
+    serve:
+      weights: GLM-5.3
+      mn5_nodes: 4                  # 756 GB FP8 weights in 1 TB
+      jupiter_nodes: 3
+      layout: {tensor_parallel_size: 4, pipeline_parallel_size: 4}
+      args: >-
+        --tokenizer-mode glm5_next --kv-cache-dtype fp8 --max-model-len 65536
+        --tool-call-parser glm47 --enable-auto-tool-choice --reasoning-parser glm47
+      env: {}
+      est_tok_s_per_node: 1200      # [est.]
+      licence: GLM-5.3 License (MIT-style; MaaS > $10B revenue clause)
+
+  - name: kimik31pro
+    model: teacher
+    base_urls: []
+    repo: moonshotai/Kimi-K3.1-Pro
+    revision: 80aff651e9b2d2f5b9f70f92a0a7a77054418e16
+    engine: vllm>=0.35 (KimiK31ForConditionalGeneration; recipe lists Blackwell / MI3xx only -- Hopper UNVERIFIED)
+    sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 32768}   # recipe insists on top_p 0.95
+    extra_body: {reasoning_effort: high}
+    send_reasoning: true            # card: pass reasoning_content back in multi-turn
+    max_concurrency: 256
+    cost: 5.0                       # [est.] 104B active, 1.56 TB
+    serve:
+      weights: Kimi-K3.1-Pro
+      mn5_nodes: 8                  # 1.56 TB MXFP4 experts; needs a Hopper MXFP4 MoE path (marlin) -- untested
+      jupiter_nodes: 6
+      layout: {tensor_parallel_size: 4, pipeline_parallel_size: 8}
+      args: >-
+        --trust-remote-code --kv-cache-dtype fp8 --max-model-len 65536 --moe-backend marlin
+        --tool-call-parser kimi_k3 --enable-auto-tool-choice --reasoning-parser kimi_k3
+      env: {}
+      est_tok_s_per_node: 500       # [est.]
+      licence: Kimi K3.1-Pro License (MIT-style; >100M MAU / >$20M monthly revenue display clause)
+
+  - name: minimax_m31flash          # stand-in: MiniMax-M4 has no open weights (announced 12-03, API only)
+    model: teacher
+    base_urls: []
+    repo: MiniMaxAI/MiniMax-M3.1-Flash
+    revision: ce7f4df87d2e05262f5775f373dac4772f134041
+    engine: vllm>=0.34 (M3.1 support vllm#64111; the fork v0.32 has the M3 architecture only)
+    sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 32768}
+    extra_body: {chat_template_kwargs: {reasoning_effort: high}}
+    # a `root` message replaces the template's identity line ("Your model version is MiniMax-M3.1, developed
+    # by MiniMax ..."); a normal system message does not.
+    system: "You are a helpful assistant."
+    system_role: root
+    send_reasoning: true
+    max_concurrency: 384
+    cost: 1.3                       # [est.]
+    serve:
+      weights: MiniMax-M3.1-Flash
+      mn5_nodes: 2
+      jupiter_nodes: 1
+      layout: {tensor_parallel_size: 4, pipeline_parallel_size: 2}
+      args: >-
+        --block-size 128 --disable-hybrid-kv-cache-manager --kv-cache-dtype fp8
+        --attention-config '{"indexer_kv_dtype": "fp8"}' --moe-backend marlin --max-model-len 65536
+        --tool-call-parser minimax_m3 --enable-auto-tool-choice --reasoning-parser minimax_m3
+      env: {}
+      est_tok_s_per_node: 2000      # [est.]
+      licence: MiniMax Community License -- grant "for non-commercial purposes"; legal review before use
