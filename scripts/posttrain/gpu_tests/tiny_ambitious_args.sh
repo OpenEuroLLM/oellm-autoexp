@@ -26,7 +26,7 @@ TINY_MODEL_ARGS=(
   --num-experts 8 --moe-router-topk 2 --moe-ffn-hidden-size 128 --moe-shared-expert-intermediate-size 128
   --moe-router-score-function sigmoid --moe-router-enable-expert-bias --moe-router-dtype fp32
   --moe-router-load-balancing-type global_aux_loss --moe-aux-loss-coeff 0.0001
-  --moe-grouped-gemm --moe-token-dispatcher-type flex --moe-flex-dispatcher-backend moonep
+  --moe-grouped-gemm
   --moe-expert-post-act-norm --mlp-post-act-norm --post-act-norm-floor 1.0
   --engram-ngram-orders 2 3 --engram-num-heads 2 --engram-embed-dim 16 --engram-table-size 997
   --engram-sign-hash --engram-hash-per-layer --engram-conv-prenorm --engram-gate-signed-sqrt
@@ -39,3 +39,10 @@ TINY_MODEL_ARGS=(
   --bf16 --use-flash-attn --tokenizer-type HuggingFaceTokenizer
   --padded-vocab-size 262144 --dataloader-add-bos
 )
+# MoonEP as in the main run; TINY_MOE_DISPATCHER=alltoall where its NVLink shared buffer is not supported (the MN5
+# login nodes: "nvl_shared_buffer ... operation not supported")
+if [ "${TINY_MOE_DISPATCHER:-moonep}" = moonep ]; then
+  TINY_MODEL_ARGS+=(--moe-token-dispatcher-type flex --moe-flex-dispatcher-backend moonep)
+else
+  TINY_MODEL_ARGS+=(--moe-token-dispatcher-type "$TINY_MOE_DISPATCHER")
+fi

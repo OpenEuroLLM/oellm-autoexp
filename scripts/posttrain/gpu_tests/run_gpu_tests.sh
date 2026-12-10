@@ -78,8 +78,9 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
   for variant in ${REFIT_VARIANTS:-vlayer_bf16 vlayer_fp8}; do
     EXP=$WORK/tiny/$variant
     [ -f "$EXP/config.json" ] || { note "REFIT FAIL $variant: no export"; continue; }
-    ENVS=()
-    [ "$variant" = vlayer_fp8 ] && ENVS=(OELLM_MOE_FP8=w8a16 OELLM_MOE_FP8_DIRECT=1)
+    # the server's settings; the check gets them too, so the fresh server it starts runs the same kernels
+    ENVS=(OELLM_TEST_VARIANT=$variant)
+    [ "$variant" = vlayer_fp8 ] && ENVS+=(OELLM_MOE_FP8=w8a16 OELLM_MOE_FP8_DIRECT=1)
     # dp1 with CUDA graphs (the derived weight copies must be refreshed in place), dp2 eager (EP over 2 GPUs)
     for layout in "1 1 graphs" "2,3 2 eager"; do
       set -- $layout
@@ -93,7 +94,7 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
       if wait_health http://127.0.0.1:8310 "$PID" "$LOG"; then
         CHK=$WORK/refit_${variant}_dp$DP.log
         ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
-          CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
+          env "${ENVS[@]}" CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
             --server http://127.0.0.1:8310 --mode nccl --workers "$DP" --fresh-gpu "$FRESH" \
             --sync-dir "$WORK/refit_sync_$variant" --hf ) > "$CHK" 2>&1
         report_check "$CHK" "$variant dp$DP"
@@ -108,7 +109,7 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
     if wait_health http://127.0.0.1:8311 "$PID" "$LOG"; then
       CHK=$WORK/refit_${variant}_disk.log
       ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
-        CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
+        env "${ENVS[@]}" CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py --export "$EXP" \
           --server http://127.0.0.1:8311 --mode disk --sync-dir "$WORK/refit_sync_$variant" --fresh-gpu 3 \
           --fresh-port 8398 ) > "$CHK" 2>&1
       report_check "$CHK" "$variant disk"
