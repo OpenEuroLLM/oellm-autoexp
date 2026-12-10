@@ -6,7 +6,7 @@
 # Plan file: one run per line, "<gpu list> <run name> <extra train.py args...>", e.g.
 #   0,1 rim_l1b   --method rim --epochs 2 --epochs2 1
 #   2   cot_l1b   --method cot --epochs 3
-# GPU lists with more than one GPU run with torchrun. Runs live in $LATENT/runs/<name>; a run with a DONE file is
+# GPU lists with more than one GPU run with torchrun; a first argument "@atf_train" runs that module instead. Runs live in $LATENT/runs/<name>; a run with a DONE file is
 # skipped, an unfinished one resumes from its ckpt/last.pt (train.py saves and exits 0 when --time-budget is
 # reached), so the same plan can simply be submitted again. Run from the snapshot root.
 set -uo pipefail
@@ -31,10 +31,12 @@ while read -r gpus name rest; do
   [ -n "${ONLY:-}" ] && [[ ",$ONLY," != *",$name,"* ]] && continue
   mkdir -p "$out"
   n=$(echo "$gpus" | tr ',' '\n' | wc -l)
+  mod=train   # "@atf_train ..." as the first argument selects another module (single GPU)
+  if [[ "$rest" == @* ]]; then mod=${rest%% *}; mod=${mod#@}; rest=${rest#* }; fi
   if [ "$n" -gt 1 ]; then
-    launcher=(torchrun --standalone --nproc_per_node "$n" --master_port $port -m oellm_autoexp.latent.train)
+    launcher=(torchrun --standalone --nproc_per_node "$n" --master_port $port -m oellm_autoexp.latent.$mod)
   else
-    launcher=(python -m oellm_autoexp.latent.train)
+    launcher=(python -m oellm_autoexp.latent.$mod)
   fi
   port=$((port + 1))
   echo "start $name on GPUs $gpus: $rest"
