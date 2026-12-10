@@ -1,0 +1,41 @@
+# @package _global_
+#
+# Gate probe for one 230m checkpoint. Same skip-train eval as 230m_langval, on the
+# two English sources and the two Finnish sources. ENGRAM_GATE_EVAL_SEQS=512 reads
+# the first 512 packed sequences of each prefix (2,097,152 tokens), the same rows
+# at every checkpoint. The whole 50M prefix is not scored.
+#
+# Each token's gate is written under the job directory, one file per
+# data-parallel rank:
+#
+#   {set}_layer{L}_rank{R}.pt
+#
+# token_ids, gate, seq_pos, doc_pos. Sequence k on rank R is dataset sequence
+# k * dp_size + R. A stdout line per set gives the mean, the closed fraction
+# (gate < 0.05), the open fraction (gate > 0.95), and a 10-bin histogram.
+#
+#   bash config/experiments/swagatam/alps/engram_scaling/validation/run_230m_gate_probe_rho80.sh
+
+defaults:
+  - 230m_langval
+  - _self_
+
+job:
+  name: ${aux.train_job}_gateprobe_s${aux.ckpt_step}
+
+backend:
+  env:
+    ENGRAM_GATE_DUMP_DIR: ${job.base_output_dir}/gates
+    ENGRAM_GATE_EVAL_SEQS: "512"
+  megatron:
+    fixed_valid_data_path:
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/eng_50m/arxiv
+      - /capstor/store/cscs/swissai/a0248/datasets/multilingual_oellm/val/Wiki
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/fin_50m/multisynth_tower72b
+      - /capstor/store/cscs/swissai/a0248/users/swagatam/oellm-autoexp/output/langval/fin_50m/nemotron_cc_opus
+    validation_set_names: [eng_arxiv, eng_wiki, fin_multisynth, fin_nemotron]
+    fixed_valid_seq_lengths: [4096, 4096, 4096, 4096]
+
+slurm:
+  sbatch:
+    time: "01:30:00"
