@@ -360,19 +360,21 @@ sampler.
 | block | sources (candidates) | share [est.] | note |
 |---|---|---|---|
 | B1 general chat / instruction | Tulu-3 SFT mix minus FLAN-like subsets that carry eval data; SmolTalk2; OLMo-3 Dolci (instruct); Nemotron post-training chat | 20 % | |
-| B2 reasoning traces | regenerated long-CoT traces (math, code, science) from an open teacher [open: which]; OpenMathReasoning / OpenCodeReasoning / AceReason-style prompts | 35 % | many prompts are already in pretraining at ~2 epochs. **New responses** from a stronger teacher and a difficulty filter matter more than new prompts |
+| B2 reasoning traces | regenerated long-CoT traces (math, code, science) from self-hosted teachers (DeepSeek-V4.1-Flash-1017, GLM-5.3, Kimi-K3.1-Pro, MiniMax; [`teacher_traces.md`](teacher_traces.md)); OpenMathReasoning / OpenCodeReasoning / AceReason-style prompts | 35 % | many prompts are already in pretraining at ~2 epochs. **New responses** from a stronger teacher and a difficulty filter matter more than new prompts |
 | B3 instruction following | verifiable-constraint data (Tulu-3 IF, IFBench-train-style, AutoIF), multi-turn constraint tracking | 8 % | the `instruction` category regression |
 | B4 reading comprehension + calibrated abstention | `extractive_qa_sft_sources.md` Tier A/B + synthetic span-QA, 20-25 % unanswerable, verbatim spans | 7 % | the SQuAD v2 / CoQA disposition gap (§1.2) |
 | B5 tool use / agentic | function calling (single and multi-turn, parallel calls), terminal / SWE trajectories (Nemotron-Terminal, SWE-smith-like), search-style multi-hop | 12 % | BFCL / tau-bench |
-| B6 multilingual | B1-B3 prompts and responses in EU languages (native data first; MT of English blocks by a strong open MT model second), translation pairs | 12 % | OpenEuroLLM mandate [open: language list and minimum shares] |
+| B6 multilingual | B1-B3 prompts and responses in EU languages (native data first; post-translation of the English traces with protected spans + verifier / LID checks, [`teacher_traces.md`](teacher_traces.md) §6), translation pairs | 12 % | OpenEuroLLM mandate [open: language list and minimum shares] |
 | B7 long context | ≥ 32k-token synthetic tasks from our own long documents (multi-document QA, citation, summarization, retrieval) | 4 % | keep the 64k ability; packed one conversation per segment |
 | B8 safety / refusal balance | harmful-request refusals plus over-refusal counter-examples (XSTest-like) | 2 % | release requirement; keep over-refusal low (the model already over-abstains) |
 
 **Size:** ~10-20B tokens per epoch (reasoning-heavy), 2 epochs.
 
-**Distillation and licences [open].** The strongest open teachers (Qwen3 / 3.5, DeepSeek, GLM, gpt-oss,
-Kimi) have permissive weight licences, but generated data has its own terms. Fix a teacher policy for the
-OpenEuroLLM release before generating. Teacher generation runs on MN5 or JUPITER nodes through vLLM.
+**Distillation and licences.** User decision 2026-12-10: self-hosted teachers only (DeepSeek V4.1 Flash, GLM,
+Kimi K3.1 Pro, MiniMax), English traces, then post-translation. Licences: DeepSeek MIT, GLM-5.3 and Kimi-K3.1-Pro
+MIT-style with revenue / MAU clauses far above our scale; MiniMax M4 has no weights and the M3.x licence grants
+non-commercial use only [open: legal review]. Pipeline, teacher survey, downloads and costs:
+[`teacher_traces.md`](teacher_traces.md).
 
 **SFT data optimality** (same definition, §4.1):
 - 1B-token SFT ablations on the micro-anneal stand-in (~70-150 GPU-h each):
@@ -591,7 +593,8 @@ with nothing queued costs ~25k GPU-h per idle day.
 4. **Multilingual share of the anneal** (20 % as in pretraining, or more) and the **EU language list /
    minimum shares** for SFT.
 5. **One hybrid think / no-think model** (recommended first) or separate Instruct and Thinking models.
-6. **Teacher and licence policy** for distilled SFT data.
+6. **Teacher and licence policy** for distilled SFT data. Decided 12-10 (self-hosted DS / GLM / Kimi / MiniMax,
+   English + post-translation); open: MiniMax M3.x licence review, Kimi-K3.1-Pro on Hopper ([`teacher_traces.md`](teacher_traces.md) §9).
 7. **RL route B** (vLLM rollouts + Megatron trainer; recommended) and whether a general-chat RM / judge
    stage is in scope.
 8. **QAT** in the last post-training stage.

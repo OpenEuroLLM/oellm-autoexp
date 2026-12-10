@@ -1,0 +1,378 @@
+# Distillation traces from self-hosted teachers
+
+Part of the post-training plan ([`README.md`](README.md) §5.2 B2/B5/B6, §11 item 6). Written 2026-12-10.
+Code: `oellm_autoexp/traces/`, CLI `scripts/posttrain/traces/traces.py`, configs `config/posttrain/traces/`,
+tests `tests/unit/traces/`.
+
+**User decisions (2026-12-10):**
+- Teachers: DeepSeek V4.1 Flash, the latest large GLM, Kimi K3.1 Pro and MiniMax M4.
+- Self-hosted only. No external APIs. Weights come from Hugging Face.
+- Traces are generated in English and post-translated.
+- The pipeline follows the accepted design: pool → decontamination → difficulty from our pass@k → diversity →
+  adaptive multi-teacher sampling → verification → most-learnable correct trace → ChatML.
+- Agentic traces come from our own RL environments.
+
+Markers: **[V]** means verified (measured, or read from the source); **[est.]** means an estimate.
+
+---
+
+## 1. Teachers
+
+### 1.1 What exists on Hugging Face [V, HF API 2026-12-10]
+
+| teacher | HF repo (revision = `main` sha) | weights | architecture | params total / active | native format | context | thinking / tool format |
+|---|---|---|---|---|---|---|---|
+| DeepSeek V4.1 Flash | `deepseek-ai/DeepSeek-V4.1-Flash-1017` @ `08c8657f02291e11b6f6b63e0e16014f8e748518` | 510.3 GB, 84 files | `DeepseekV41ForCausalLM`: 40 layers, 384+1 experts (6 active), CSA2 sparse attention, **Engram 196B** | 552B backbone (+196B Engram) / 8B prefill, 16B decode | FP8 (block 32×32, ue8m0 scales), **MXFP4 experts** | 1M (YaRN ×16 over 64k) | `<think>`; `thinking_mode`, `reasoning_effort` 1-100 (default 75); DSML tool calls |
+| GLM (latest large) | `zai-org/GLM-5.3` @ `ba32f8c19c8738e2c57c71798c601d477a7bf844` | 755.7 GB, 156 files | `GlmMoeDsaForCausalLM`: 78 layers, 256+1 experts (8 active), MLA + DSA | 743B / 39B (recipe; the card gives none) | FP8 e4m3, block 128 | 1M | always `<think>`; `reasoning_effort` low/high/max; XML `<tool_call>` with `<arg_key>/<arg_value>` |
+| Kimi K3.1 Pro | `moonshotai/Kimi-K3.1-Pro` @ `80aff651e9b2d2f5b9f70f92a0a7a77054418e16` | 1561.4 GB, 112 files | `KimiK31ForConditionalGeneration`: 93 layers, 69 KDA linear + 24 gated DSA, 896+2 experts (16 active) | 2.8T / 104B | **MXFP4 experts** (QAT), rest BF16 | 1M | XTML channels (`think` / `response`), Python encoder (no Jinja); `reasoning_effort` |
+| MiniMax "M4" | **no weights.** `MiniMaxAI/MiniMax-M4` returns 404. Announced 2026-12-03 as API-only; weights "soon" (GitHub README, press). | – | – | (2.74T / 66B per README) | – | – | – |
+| ↳ stand-in: MiniMax M3.1 Flash | `MiniMaxAI/MiniMax-M3.1-Flash` @ `ce7f4df87d2e05262f5775f373dac4772f134041` | 252.4 GB, 74 files | `MiniMaxM3SparseForConditionalGeneration`: 60 layers, 128+1 experts (4 active), GQA + MSA block-sparse | ~428B / ~23B | MXFP8 dense, **NVFP4 experts** (QAT) | 1M | `<mm:think>`; `reasoning_effort`; `]<]minimax[>[<tool_call>` + `<invoke>` |
+
+- **DeepSeek: use 1017.** It has the same config as V4.1-Flash and newer weights. Its card says "substantial improvements across reasoning, coding, agentic tasks"; the vLLM recipe makes it the default.
+- **MiniMax-H3 is not a text model.** It is a text/image → video+audio diffusers pipeline. Its licence also forbids using its outputs to improve other models.
+
+### 1.2 Licences: may self-hosted outputs train our openly released model?
+
+| teacher | licence | output-use clause | verdict |
+|---|---|---|---|
+| DeepSeek-V4.1-Flash(-1017) | MIT | none (only "the above copyright notice … shall be included in all copies or substantial portions of the Software") | **allowed** |
+| GLM-5.3 | "GLM-5.3 License" (MIT-style) | Grant includes "to run, deploy, fine-tune, or otherwise modify the Software and create derivative works". Only condition: a Model-as-a-Service business above **US$10B** revenue needs Z.AI's security review. No output or naming clause. | **allowed** |
+| Kimi-K3.1-Pro | "Kimi K3.1-Pro License" (MIT-style) | §2: MaaS above US$20M revenue needs a separate agreement. §3: products with **>100M MAU or >US$20M monthly revenue** must display "Kimi K3.1-Pro". §4 exempts internal use. No distillation ban. | **allowed for us.** Open question: if a distilled model counted as a "derivative work", large downstream users would inherit §3. The licence does not say outputs create derivatives. |
+| MiniMax-M3.1-Flash (and M3) | "MINIMAX COMMUNITY LICENSE" | "Permission is hereby granted … to deal in the Software **for non-commercial purposes**". Commercial use of derivatives needs "Built with MiniMax M3" plus a notice, or written authorization above US$20M per year. There is a prohibited-use appendix (military, …). | **legal review needed.** Generating traces is non-commercial research, but whether an openly released student is a "derivative" is unclear. This is the least clean of the four. |
+| MiniMax-H3 | H3 Community Licence | V.3: outputs may not "improve any other artificial intelligence model". | not allowed (and not a text model) |
+
+The full licence texts and cards were read from the repos. Copies: session scratchpad `teacher_survey/files/`.
+
+### 1.3 Serving engines
+
+| teacher | our vLLM fork (v0.32, `submodules/vllm`) | upstream vLLM | SGLang | Hopper (H100 / GH200) path |
+|---|---|---|---|---|
+| DS-V4.1-Flash-1017 | **yes**: `vllm/models/deepseek_v41/`, plus the `deepseek_v41` tool and reasoning parsers | since 0.30. In 0.33, MXFP4 experts run as FP8 on Hopper (#61875); 0.35 adds H100 decode kernels | cookbook since 0.5.21 | **verified in the recipe**: 8×H100 80 GB TP8, `--engram-config '{"cpu_offload":true}'`; minimum VRAM 614 GB |
+| GLM-5.3 | architecture yes (via deepseek_v32); the `glm5_next` tokenizer mode is missing (vllm#62424, in 0.34) | ≥ 0.34 | since 0.5.19 | 8×H200 TP8 verified; on H100, 2×8 at TP16; minimum 893 GB |
+| Kimi-K3.1-Pro | **no** (only `KimiK3ForConditionalGeneration`) | 0.35.0: "fully servable on Blackwell and MI355X" | 1.0.0 | **none in the recipes.** An MXFP4 MoE through Marlin on Hopper is untested; minimum 1,874 GB |
+| MiniMax-M3.1-Flash | M3 architecture only; M3.1 support (#64111, in 0.34) is missing | ≥ 0.34 | cookbook since 0.5.23 | H100/H200 TP8 recipe: NVFP4 experts on Marlin (`--moe-backend marlin`), FP8 KV, `--block-size 128` mandatory |
+
+**DeepInfer** [V, github.com/deepseek-ai/DeepInfer, read 2026-12-10]:
+- DeepSeek's own production inference engine: Apache-2.0, released 2026-10-16. It supports one model, DeepSeek-V4.1-Flash (default checkpoint: 1017, the same HF weights, no special format).
+- **Hardware:** "NVIDIA SM100 GPUs" (Blackwell) and Huawei Ascend 950. **No Hopper:** H100/H200/GH200 support exists only in unmerged community PRs (#92, #148, #180, #235). FlashMLA dropped its Hopper kernels on 2026-09-30, and Hopper has no FP4 tensor cores.
+- **Software:** CUDA ≥ 13.2, torch 2.13 cu132, GCC ≥ 13, built from source (`./build.sh`, vendored DeepEP / DeepGEMM / FlashMLA). No pip package, no official image.
+- **No HTTP server:** offline `LLM` API only; OpenAI-compatible servers are only in open PRs #147 and #306. The KV-cache system, PD disaggregation and DP load balancing are "not included in this release".
+- **Throughput:**
+  - Engram goes through DeepEP and needs NCCL GPU-initiated RDMA.
+  - Published figures are Pareto plots on 4 GPUs (prefill) / 64 GPUs (decode); a third party measured ~88k prefill tok/s per B200.
+  - Hopper PR #92 measured 4.26k tok/s total on 8×H20 at 64 concurrent requests.
+- **Verdict:** it cannot run on MN5 (wrong GPU generation, and 4×64 GB < weights) or officially on JUPITER (sm90; unmerged PRs plus a CUDA 13.2 build, UNVERIFIED). **Use vLLM** (our fork already serves V4.1-Flash). Revisit DeepInfer if Blackwell nodes become available or the Hopper PRs merge. The HF repos named "…DeepInfer…" are a Jetson Thor packaging (`manateelazycat/…`) and a B200 prebuilt (`inferencekey/…`), both irrelevant.
+
+### 1.4 Node counts and throughput
+
+Node sizes: MN5 is 4×H100 64 GB = 256 GB/node; JUPITER is 4×GH200 96 GB = 384 GB/node. The layouts are in
+`config/posttrain/traces/teachers.yaml` (`serve:`).
+
+| teacher | GPU-resident weights | MN5 nodes | JUPITER nodes | layout (MN5) | engine | decode tok/s per node [est.] |
+|---|---|---|---|---|---|---|
+| DS-V4.1-Flash-1017 | ~315 GB (Engram's 196B on CPU) | **2** | 1 (tight), 2 comfortable | DP8 × EP (alt. TP4 × PP2) | our fork | ~2,500 |
+| MiniMax-M3.1-Flash | ~252 GB | **2** | 1 | TP4 × PP2, Marlin NVFP4 | vLLM ≥ 0.34 | ~2,000 |
+| GLM-5.3 (FP8) | ~756 GB | **4** | 3 | TP4 × PP4 | vLLM ≥ 0.34 | ~1,200 |
+| Kimi-K3.1-Pro | ~1,561 GB | **8** | 5-6 | TP4 × PP8 | vLLM ≥ 0.35 + a Hopper MXFP4 path (untested) | ~500 |
+
+The throughputs are estimates from active parameters and the published Hopper numbers (DeepInfer PR #92: 4.26k
+tok/s per 8×H20). They are to be measured with the first job: `traces.py stats` reports samples, tokens and latency per teacher.
+
+### 1.5 Downloads (user-approved 2026-12-10)
+
+- Downloaded on the JUPITER login node with `snapshot_download(..., revision=<sha>, max_workers=16)`, pinned to
+  the revisions above. Script: `dl_teachers.sh`.
+
+| model | size | download time | JUPITER copy | MN5 copy |
+|---|---|---|---|---|
+| DeepSeek-V4.1-Flash-1017 | 510.3 GB | 113 s | see below | `/gpfs/projects/ehpc533/users/korbip/models/DeepSeek-V4.1-Flash-1017` |
+| MiniMax-M3.1-Flash | 252.4 GB | 49 s | see below | `…/models/MiniMax-M3.1-Flash` |
+| GLM-5.3 | 755.7 GB | 156 s | see below | `…/models/GLM-5.3` |
+| Kimi-K3.1-Pro | 1561.4 GB | 246 s | see below | `…/models/Kimi-K3.1-Pro` |
+| **total** | **3.08 TB** | | | |
+
+- **MN5 quota before the transfer** (`bsc_quota`): ehpc533 gpfs_projects 320.6 / 341.8 TB, so ~21 TB headroom
+  shared with the team. The teachers use 3.08 TB of it.
+- **Transfer to MN5:** `hpctransfer.py` failed for every chunk ("Connection closed by UNKNOWN port 65535"), even
+  though a single forwarded-agent `ssh`/`rsync` from JUPITER to `transfer1-4.bsc.es` works. The transfer
+  therefore runs as a JUPITER-side parallel per-file `rsync` (16 streams over transfer1-4, `--partial`, resumable).
+  - Driver: `xfer_models_remote.sh`, started from the workstation through an `ssh -R` agent socket.
+  - Each model is checked afterwards by a file-list + size comparison on MN5 (`<name>.XFER_OK`).
+  - Measured ~230 MB/s, i.e. ~3.7 h for the four models.
+- **JUPITER location:**
+  - Downloaded to `/e/scratch/e-sta-openeurollm/poeppel1/models/<name>`.
+  - Then copied to `/e/data1/datasets/playground/mmlaion/oellm/production/hybrid_moe_bsc2/models/<name>`
+    (user request: not purged; group `datasets`), with a file-list + size check.
+  - The scratch copy of a model is deleted only after both its data1 copy and its MN5 transfer are verified
+    (`move_to_data1.sh`).
+- Status at the time of writing: see the final report of this track.
+
+---
+
+## 2. Prompt pool
+
+**Schema** (`oellm_autoexp/traces/schema.py`, one JSON line per item):
+
+```json
+{"id": "<source>:<row>", "source": "...", "domain": "math|code|science|if|tool|chat|qa",
+ "prompt": "...",            // or "messages": [...] or, for agentic tasks, "task": {rl/tasks.py task}
+ "verifier": {...},          // an oellm_autoexp.rl.rewards spec: math / code / ifeval / answer / qa / fs_state / calls / ...
+ "licence": "...", "language": "en", "meta": {...}}
+```
+
+- **Adapters** (`sources.py`; one YAML entry per source: path or HF repo, field names, filters, sample, limit):
+  - `math`: answer field, boxed answer from a solution, or an `answer_regex` such as GSM8K's `####`. Proofs and
+    answers that are too long are dropped; the RL math suffix asks for `\boxed{}`.
+  - `mcq`: options are appended and the letter key goes to the `answer` verifier.
+  - `code`:
+    - stdin/stdout cases from TACO/APPS `input_output`, code_contests and Nemotron `unit_tests`;
+    - `fn_name` cases become asserts;
+    - pytest-style `test_*` functions run in our functions mode.
+  - `ifeval`: IFEval `instruction_id_list` + `kwargs`, RLVR / IF_multi_constraints ground truth (Python
+    literals), mapped onto our checkers.
+  - `rl_task`: our RL environment tasks, kept whole for the agentic runner.
+  - `chat`: prompt only, no verifier.
+- **Skip counts** per reason go into `pool.jsonl.stats.json`.
+- **Synthetic items** (`synth.py`):
+  - `augment_if`: base prompts plus 1-3 programmatic constraints from our checker set; exact by construction.
+  - `generate_problems`: a teacher writes a problem from a seed topic. It is kept only if ≥ 3 of 4 independent
+    teacher solutions agree with the proposed answer.
+
+**Sources** [V, HF metadata + cards, 2026-12-10]. We use prompts and reference answers/tests only, never the
+datasets' own responses.
+
+| domain | first sources (recommended) | licence | rows | verifier |
+|---|---|---|---|---|
+| math | `nvidia/Nemotron-Math-v2` (problem / expected_answer columns only); `nvidia/Nemotron-RL-math-OpenMathReasoning`; `project-numina/NuminaMath-1.5` (`question_type=math-word-problem`, no proof/notfound); `SynthLabsAI/Big-Math-RL-Verified` | CC-BY-4.0 (AoPS rows) / CC-BY-SA-4.0 (StackExchange rows); CC-BY-4.0; Apache-2.0; Apache-2.0 (gated) | 347k; 113k; 896k; 251k | math answer |
+| code | `nvidia/Nemotron-RL-coding-competitive_coding`; `open-r1/codeforces` (`verifiable`, train split); `likaixin/TACO-verified`; `deepmind/code_contests` | CC-BY(-SA) (the card and the YAML disagree); CC-BY-4.0; MIT; CC-BY-4.0 | 16k; 8.3k; 12.9k; 13.3k | stdin/stdout tests |
+| science | `nvidia/Nemotron-RL-knowledge-mcqa`; `TIGER-Lab/WebInstruct-verified` | CC-BY-4.0; Apache-2.0 | 617k; 229k | MCQ letter; short answer |
+| IF | `allenai/IF_multi_constraints_upto5`; `nvidia/Nemotron-RL-instruction_following` | ODC-BY | 95k; 46k | IFEval constraints |
+| tool | our RL tasks (`rl/synth_fs.py`, mock APIs, offline web); `nvidia/Nemotron-RL-Agentic-*-Pivot-v1` (expected actions); SWE-rebench / SWE-smith task lists | generated; CC-BY-4.0; CC-BY / MIT | – | env verifiers |
+| chat | `allenai/WildChat-4.8M` (first user turns); `lmarena-ai/arena-human-preference-140k` | ODC-BY; CC-BY-4.0 | 3.2M; 136k | none (selection by NLL only) |
+
+**Excluded:**
+- non-commercial: `KodCode/KodCode-V1`, `facebook/natural_reasoning`, `MegaScience/MegaScience`,
+  `Salesforce/APIGen-MT-5k`; the last is also GPT-4 output under OpenAI terms;
+- built from BFCL items: `nvidia/When2Call`;
+- may not be redistributed: `lmsys/lmsys-chat-1m`;
+- the `lcbv5` config of DeepCoder, which consists of LiveCodeBench problems.
+
+**Licence caveat:**
+- Most strong math and code sets take their prompts from AoPS, StackExchange (CC-BY-SA), Codeforces, AtCoder
+  and similar sites. The datasets are CC-BY/Apache, but the sites' terms are a legal question for the release.
+- **Gap:** IF_multi_constraints and the Nemotron IF sets use ~29 IFTrain constraint ids (`copy:*`,
+  `first_word:*`, `count:*`, …). Our checker set (`rl/rewards/instruction.py`, owned by the RL track) covers
+  the IFEval ids only, so the adapter skips rows with unmapped ids and counts them. The RL track is asked for
+  those checkers.
+
+---
+
+## 3. Pipeline stages
+
+`T="python scripts/posttrain/traces/traces.py"`. Every stage reads and writes jsonl, and the stats go to `<out>.stats.json`.
+
+| stage | command | what it does | scale [est.] |
+|---|---|---|---|
+| pool | `$T pool --config pool.yaml --out pool.jsonl` | adapters → schema | I/O bound |
+| decontamination | `$T decon --refs <eval refs jsonl> ...` (in process) or `decon-export` → `scripts/flag_decontam/run_step.sh scan/finalize` (ROOT = export) → `decon-apply` | Word 13-gram table on the scanner's v3 canonical form; drop if longest run ≥ 25 words or ≥ 50 % of n-grams match. The full refs_v6 (18.6M segments) goes through the existing GPU scanner via a Megatron export (same writer as `build_sft_jsonl.py --decon-export`). A positive control plants eval texts (memory note contamination-negative-claims). | in-process: ~10⁵ items/s/core against a few-million n-gram table; full refs: GPU scan |
+| dedup | `$T dedup --workers 32` | exact normalized key, then MinHash (128 perm, char 5-grams) + LSH (16 bands), Jaccard ≥ 0.8. Tool tasks are compared with their workspace + verifier; verifiable sources win. | 5M prompts ~3-4 min on 32 cores |
+| embed | `$T embed --backend hf --model /gpfs/projects/ehpc533/users/korbip/models/Qwen3-Embedding-0.6B` | last-token pooling, 512 tokens; `hash` (CPU) for tests | ~3-5k prompts/s per H100 → 5M in ~20-30 GPU-min |
+| diversity | `$T cluster --cap 50 --items-per-cluster 200 [--shares ... --total N]` | spherical k-means per domain (torch), at most `cap` per cluster, harder items first; domain shares | 5M × k = 20k: ~5-10 min on one GPU |
+| difficulty | `$T shard` + `$T generate --teachers student.yaml --fixed-k 8 --records-subdir student_records`, then `$T difficulty` | Our model's pass@k via vLLM (ambitious export + our fork; `vllm_server.sh`), verified with the RL verifiers. Labels: unsolved (p = 0) / hard (≤ 0.3) / medium (< 0.7) / easy (dropped). | see §7 |
+| generation | `$T generate --teachers teachers.yaml --only <teacher> --policy policy_v0.yaml --queue <teacher> --url <teacher>=http://...` | adaptive, resumable, one queue per teacher run; §4 | see §7 |
+| score | `$T score --tokenizer <student tok> --student-url http://...` (or `--hf-model`) | convert check + the student's per-token NLL of the assistant part (rendered with Megatron's `render_oellm_chatml`, loss spans → tokens; vLLM `prompt_logprobs`) | prefill only |
+| select | `$T select --max-tokens 32768` | per item: correct + convertible + under the length cap → lowest mean NLL (ties within 0.01 → fewer tokens); hard/unsolved items keep up to 2 diverse traces (another teacher, or shingle Jaccard < 0.7) | CPU |
+| convert | `$T convert --modes think [nothink]` | normalized SFT messages (`build_sft_jsonl.py` schema, checked with its own `to_conversation`) | CPU |
+| translate | `$T translate --config translate_v0.yaml --url <translator>` | §6 | see §7 |
+
+- **Output to SFT:** `build_sft_jsonl.py --source traces_en=<sft_en.jsonl>:messages@w --source traces_xx=...`.
+  It runs its own decontamination export, packing and weighting.
+- **Metadata for ablations:** every row's `meta` carries:
+  - teacher, repo, revision, engine, sampling + seed;
+  - verify (reward, info), student_nll, difficulty, selection rank;
+  - domain, source, licence, the item's pool meta (cluster, decontam);
+  - translation checks.
+  Ablations can therefore slice by teacher, difficulty, NLL quantile or language without regenerating.
+
+### 3.1 Style normalization (`convert.py`)
+
+- **Reasoning:** the server's separate field wins. Otherwise inline blocks are moved out: `<think>`,
+  `<thinking>`, `◁think▷`, `[THINK]`, `<seed:think>`, `<|begin_of_thought|>`, and a bare closer (the opener sat
+  in the prompt).
+  - An unclosed block means there is no answer, and the trace is rejected.
+  - An empty reasoning block becomes our no-think form.
+- **Leaked special tokens** are removed (`<|im_end|>`, `<｜end▁of▁sentence｜>`, MiniMax `]~b]`, …).
+- **Identity:**
+  - First-person sentences naming a model or lab are removed ("I am Kimi…", "…developed by Moonshot AI").
+  - They are kept when the prompt itself asks about that model.
+  - A trace whose answer still names DeepSeek / Kimi / GLM / MiniMax / Qwen / OpenAI / … (not in the prompt)
+    is dropped.
+  - For MiniMax, the teacher config sends a `root` message, so its template does not inject "Your model version
+    is MiniMax…".
+- **Tool calls** are canonical `{"name", "arguments"}` JSON; unparsable arguments reject the trace.
+- **Whitespace:** trailing spaces are stripped and 3+ blank lines collapsed, outside code fences.
+
+---
+
+## 4. Generation runner (`generate.py`)
+
+- **Work dir:** `shards/<shard>.jsonl` (pool items), `queue_<run>/{pending,running,done,failed}` (atomic-rename
+  claims, 900 s lease with a heartbeat), `records/<teacher>/<shard>.jsonl` (append-only, one line per sample).
+- **Several workers and replicas:** `TeacherConfig.base_urls` takes several replicas (least in-flight routing
+  with retries on 5xx and connection errors); `traces.py generate` processes share a queue.
+- **Resume:** on claiming a shard, a worker reads every teacher's existing records for its items. A restart, or
+  the next teacher, continues where the previous one stopped, and nothing is regenerated.
+- **Adaptive sampling** (`config/posttrain/traces/policy_v0.yaml`):
+
+  | label | budget (samples, all teachers) | stop after N verified-correct |
+  |---|---|---|
+  | easy | 2 | 1 |
+  | medium | 4 | 1 |
+  | hard | 8 | 2 |
+  | unsolved | 12 | 2 |
+  | none | 4 | 1 |
+
+  - Rounds of 2 samples go out as one request with `n=2` (shared prefill).
+  - The teacher of each round is chosen by Thompson sampling on its verified success rate per domain, divided
+    by its relative cost.
+  - Hard items skip teachers that already have a correct trace, while others are available (diversity).
+- **Teachers usually run one after another** (each holds its nodes). Pass 1 uses the cheapest strong teacher (DS
+  V4.1 Flash) on everything. The later teachers then only see the items that still lack correct traces, plus
+  the hard items that want a second, different trace.
+- **Record:** id, item_id, teacher, repo, revision, engine, endpoint, round, sample_idx, seed, sampling,
+  messages, content, reasoning, tool_calls (or conversation + tools for agentic samples), finish_reason, usage,
+  timing, verify, domain, source, difficulty, licence.
+- **MN5 job:** `scripts/posttrain/traces/teacher_job_mn5.sh` (prepared, not submitted).
+  - Starts the multi-node vLLM server from `teachers.yaml` `serve:` (TP×PP over `--nnodes`, or DP×EP with
+    headless ranks).
+  - Waits for `/v1/models`, then runs `GEN_WORKERS` generator processes on the head node.
+  - It is safe to re-submit: the queue lease returns unfinished shards.
+
+## 5. Agentic traces (`agentic.py`)
+
+The teacher plays inside our RL environments: the tools, sandbox, offline web, mock APIs and verifiers of
+`oellm_autoexp/rl`, through `rl.episode.EpisodeRunner` unchanged. `TeacherInterface` translates in both
+directions:
+
+- **To the teacher:** our conversation becomes OpenAI messages. The `<tools>` block becomes native `tools=`;
+  assistant turns become `content` + `reasoning_content` (interleaved thinking) + `tool_calls` with ids; tool
+  turns become `role: tool` with matching `tool_call_id`. The teacher therefore sees its own chat template and
+  native tool format, and the server's tool parser structures its calls.
+- **Back:** the structured reply is rendered as our assistant text (`<think>…</think>` + `<tool_call>` JSON).
+  The runner then parses it with our parser and executes it with our tools.
+- **Result:** the trace carries real tool results in our format.
+
+The reward is computed on the live workspace, as `OellmToolUseAgent` does. A sample counts as correct when
+reward ≥ threshold and it has no invalid calls.
+
+## 6. Post-translation (`translate.py`)
+
+**Translator: EuroLLM-22B-Instruct-2512** (`utter-project/EuroLLM-22B-Instruct-2512`, Apache-2.0).
+- It covers all 24 official EU languages, including the low-resource ones (ga, mt, et, lv, lt).
+- It fits on one MN5 node (~45 GB bf16, TP2 or DP), which is 10-20× cheaper per token than a 500B teacher.
+- Its licence puts no condition on outputs.
+- Rows that fail validation are retried with DeepSeek-V4.1-Flash (MIT, already served for generation).
+- Alternatives considered:
+  - Qwen3-235B-A22B-Instruct-2507: Apache-2.0, strong, 4× the cost.
+  - Tower+: CC-BY-NC-SA, excluded.
+  - TranslateGemma: Gemma terms on derivatives, excluded.
+  - NLLB / MADLAD: sentence-level, break Markdown and LaTeX; NLLB is NC.
+- Before the full run: A/B EuroLLM vs DS-V4.1-Flash on 200 rows per language (back-translation chrF + a native
+  spot check).
+
+**What is translated:**
+
+| part | default | why |
+|---|---|---|
+| user prompt(s) | translated | the model must understand the target language |
+| final answer (assistant `content`) | translated | the model must answer in the target language |
+| reasoning | kept English for 75 %; translated for a seeded 25 % (`reasoning: fraction`) | The reasoning is 80-90 % of the tokens, so this is the main cost lever. English reasoning keeps accuracy. A share of in-language reasoning teaches the model to think in the language when asked. Ablate 0 / 25 / 100 %. |
+| tool calls, tool results, system prompts with tool schemas | never | real tool output; JSON must stay exact |
+| IF items | not translated | constraints (keywords, word counts) are language-specific |
+
+**Protected spans** are replaced by `⟦P<n>⟧` placeholders and restored byte-identically:
+- fenced and inline code;
+- LaTeX (`$…$`, `$$…$$`, `\[…\]`, `\(…\)`, `\begin{env}…\end{env}`, `\boxed{…}`);
+- `<tool_call>`, `<tool_response>` and `<answer>` blocks;
+- URLs, e-mail addresses and file paths;
+- numbers.
+
+Long texts are translated in paragraph chunks.
+
+**Validation:**
+1. Every placeholder comes back exactly once, so the protected spans are identical.
+2. The verifier still accepts the translated final answer (math/answer specs; code: its block is protected).
+3. Language ID of the prose matches the target. fastText `lid.176` is used when present; it is not on MN5, and
+   the 0.9 MB `lid.176.ftz` needs approval. Otherwise a stop-word/script heuristic is used.
+4. The length ratio lies in [0.5, 2.2].
+5. Optional back-translation chrF, run on a 2-5 % audit sample.
+
+Failures are counted per reason.
+
+## 7. Compute estimate for 1M selected traces [est.]
+
+**Assumptions:**
+- 1M traces ≈ 0.85M items (hard items keep 2).
+- ~3 samples per item with early stopping.
+- ~6k output tokens per sample at `reasoning_effort` ~60 (DS report: 60-80 gives most of the accuracy at
+  < ½ the tokens of max).
+- That is **≈ 15B generated tokens**. Throughputs are from §1.4.
+
+| teacher (alone) | node-h | GPU-h |
+|---|---|---|
+| DS-V4.1-Flash-1017 | 1.7k | **6.7k** |
+| MiniMax-M3.1-Flash | 2.1k | 8.3k |
+| GLM-5.3 | 3.5k | 13.9k |
+| Kimi-K3.1-Pro | 8.3k | 33k |
+| **mix 50 / 15 / 25 / 10** (DS / MiniMax / GLM / Kimi) | 2.9k | **≈ 11.4k** |
+
+| other stage | GPU-h |
+|---|---|
+| student pass@k: 1M prompts × k=4 × 2.5k tokens on the 84B (~4k tok/s/node) | ~2.8k |
+| NLL scoring: ~2M candidate traces × 7k tokens of prefill | ~0.3k |
+| translation: 23 languages × prompt + answer (~1k tokens) with EuroLLM-22B | ~2.2k per 6 languages; ×4 for 23 |
+| translation with 25 % reasoning share | ×2.5 |
+| embeddings / dedup / decontamination | < 0.1k |
+
+**Total for a 4-teacher mix, 6 languages:** ≈ 17k GPU-h. With DS-V4.1-Flash only (~6.7k): ≈ 12k.
+- Kimi-K3.1-Pro is 5× the cost per sample and has no verified Hopper path. Use it only for items the cheaper
+  teachers leave unsolved, if at all.
+- ehpc533 compute is at 103 % (`bsc_acct`, 12-09), so the hours must come from the BSC request or JUPITER.
+
+## 8. Tests and smoke
+
+**Unit tests** (`tests/unit/traces/`, CPU; 39 passed, 2026-12-10):
+- schema and adapters: math, code (stdin/stdout, fn_name, pytest-style, nested Nemotron fields), IFEval mapping
+  incl. Python-literal ground truth, MCQ, RL tasks;
+- decontamination: n-gram matching + positive control, and the Megatron export round trip with our tokenizer;
+- exact and near dedup; k-means / cluster caps / balancing; hash embeddings;
+- adaptive sampling against a mock teacher: budgets, early stop, resume without regeneration, a second teacher
+  that continues and diversifies, student pass@k → difficulty, queue lease re-claim;
+- an agentic episode through `rl.EpisodeRunner` with native tool calls and an fs_state reward, plus its conversion;
+- verification: math / IF / chat, code in the rlimit sandbox;
+- NLL loss masks with the real tokenizer and the vLLM `prompt_logprobs` format;
+- selection rule: NLL, tie → shorter, length cap, convert rejects, 2 diverse traces for hard items;
+- conversion and style normalization; `build_sft_jsonl.py` accepts the output;
+- translation: span protection round trip, mock translator, every validation failure mode, domain filter, IF
+  augmentation, synthetic-problem parsing;
+- the HTTP client against a real local server: `n`, both reasoning field names, tool calls, retry on 503, no
+  retry on 400.
+
+**End-to-end smoke:** `scripts/posttrain/traces/smoke_e2e.py`. Results are in §8.1.
+
+## 9. Open decisions and next steps
+
+1. **MiniMax:** M4 has no weights. Use M3.1-Flash (downloaded, 252 GB) only after a legal review of its
+   "non-commercial purposes" grant, or wait for the M4 weights and their licence.
+2. **Kimi-K3.1-Pro:** 1.56 TB, 5× the cost per sample, and no verified Hopper path. Decide whether to keep it
+   (only for items left unsolved), or delete the MN5 copy to free 1.56 TB of the shared quota.
+3. **Engines on MN5:**
+   - DS-V4.1-Flash runs in our fork.
+   - GLM-5.3 / M3.1-Flash / Kimi-K3.1 need an upstream vLLM ≥ 0.34/0.35 env, built from offline wheels on the
+     workstation like `wheels_vllm032`. JUPITER needs an aarch64 vLLM 0.35 image (`vllm/vllm-openai:v0.35.0` has arm64).
+   - First job: DS-V4.1-Flash on 2 nodes (`teacher_job_mn5.sh`) on ~2k pool items, measuring tok/s/node and
+     accuracy at reasoning_effort 60 vs 75.
+4. **Translator download:** EuroLLM-22B-Instruct-2512 (~45 GB) + fastText `lid.176.ftz` (0.9 MB). Needs approval.
+5. **Prompt licences:** the AoPS / StackExchange / contest-site provenance of the strong math and code sets.
+6. **IFTrain checkers** in `rl/rewards/instruction.py` (RL track).
+7. **Language list** and the reasoning-translation share (plan §11 item 4).
