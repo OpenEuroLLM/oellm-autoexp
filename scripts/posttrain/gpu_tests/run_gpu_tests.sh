@@ -75,7 +75,7 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
   ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
     CUDA_VISIBLE_DEVICES=0 "$INFER_PY" scripts/posttrain/gpu_tests/make_tiny_exports.py "$WORK/tiny" ) \
     2>&1 | tail -5
-  for variant in vlayer_bf16 vlayer_fp8; do
+  for variant in ${REFIT_VARIANTS:-vlayer_bf16 vlayer_fp8}; do
     EXP=$WORK/tiny/$variant
     [ -f "$EXP/config.json" ] || { note "REFIT FAIL $variant: no export"; continue; }
     ENVS=()
