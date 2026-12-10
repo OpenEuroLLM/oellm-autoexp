@@ -319,10 +319,12 @@ def health(base_url: str, timeout: float = 2.0) -> bool:
 
 def ensure_service(store_path: str, port: int, host: str = "127.0.0.1",
                    wait_s: float = 60.0, proxy: bool = False,
-                   ca_dir: str | None = None) -> str:
+                   ca_dir: str | None = None, stage_from: str | None = None) -> str:
     """Start one service per node (file lock), or reuse a running one. Returns base URL.
     The server is detached (outlives the caller); its pid is in ``$TMPDIR/oellm_offline_web_<port>.lock.pid``.
     ``proxy``: also act as replay proxy; ``ca_dir``: also accept CONNECT (HTTPS) with that CA.
+    ``stage_from``: a finalized store on shared storage (GPFS), copied to ``store_path``
+    (node-local) under the lock when missing; its ``netem_ca/`` is copied along.
     A running service is reused as is (its flags are not checked)."""
     base = f"http://{host}:{port}"
     if health(base):
@@ -330,6 +332,8 @@ def ensure_service(store_path: str, port: int, host: str = "127.0.0.1",
     lock_path = Path(os.environ.get("TMPDIR", "/tmp")) / f"oellm_offline_web_{port}.lock"
     with open(lock_path, "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if not health(base) and stage_from:
+            _stage_store(stage_from, store_path, ca_dir)
         if not health(base):
             log = open(str(lock_path) + ".log", "ab")
             extra = (["--proxy"] if proxy or ca_dir else []) + (
@@ -348,6 +352,29 @@ def ensure_service(store_path: str, port: int, host: str = "127.0.0.1",
                     raise RuntimeError(f"offline web service did not come up on {base}")
                 time.sleep(0.2)
     return base
+
+
+def _stage_store(src: str, dst: str, ca_dir: str | None) -> None:
+    """Copy a store (+ its netem_ca keys) from shared storage to node-local disk, once."""
+    import shutil
+
+    src_p, dst_p = Path(src), Path(dst)
+    if not dst_p.exists() or dst_p.stat().st_size != src_p.stat().st_size:
+        dst_p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst_p.with_name(dst_p.name + f".tmp{os.getpid()}")
+        t0 = time.monotonic()
+        shutil.copyfile(src_p, tmp)
+        os.replace(tmp, dst_p)
+        logger.info("staged %s -> %s in %.0f s", src_p, dst_p, time.monotonic() - t0)
+    src_ca = src_p.parent / "netem_ca"
+    if ca_dir and src_ca.is_dir() and not (Path(ca_dir) / "ca.key").exists():
+        from .netem import OfflineCA
+
+        Path(ca_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
+        for name in ("ca.crt", "ca.key", "leaf.key"):
+            shutil.copyfile(src_ca / name, Path(ca_dir) / name)
+            os.chmod(Path(ca_dir) / name, 0o600 if name.endswith(".key") else 0o644)
+        OfflineCA(ca_dir).write_public()
 
 
 # ------------------------------------------------------------------ CLI

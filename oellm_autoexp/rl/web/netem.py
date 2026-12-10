@@ -246,25 +246,27 @@ def leaf_dir_for(ca_dir: str | os.PathLike) -> Path:
 
 
 def sandbox_settings(proxy_url: str, ca_bundle: str | os.PathLike,
-                     no_proxy: str = "", extra_env: Mapping[str, str] | None = None) -> dict:
+                     no_proxy: str = "", extra_env: Mapping[str, str] | None = None,
+                     assume_files: bool = False) -> dict:
     """Settings that route sandboxed processes through the replay proxy.
 
     Returns ``{"env", "allow_connect_ports", "extra_ro_paths"}`` for ``SandboxConfig``:
     proxy variables (both cases), every common CA-bundle variable pointing at ``ca_bundle``
     (system CAs + our CA), the proxy's port as the only TCP port the sandbox may connect to,
-    and the bundle's directory as an extra read-only path."""
+    and the bundle's directory as an extra read-only path. ``assume_files``: the public files
+    are made later on the node (``stage_and_serve.sh``); include ``WGETRC`` without checking."""
     from urllib.parse import urlsplit
 
     parts = urlsplit(proxy_url if "://" in proxy_url else "http://" + proxy_url)
     if not parts.hostname or not parts.port:
         raise ValueError(f"proxy url needs host and port: {proxy_url!r}")
     proxy = f"http://{parts.hostname}:{parts.port}"
-    bundle = str(Path(ca_bundle).resolve())
+    bundle = str(Path(ca_bundle).absolute())
     env = {k: proxy for k in PROXY_ENV_VARS}
     env.update({k: bundle for k in CA_ENV_VARS})
     env["no_proxy"] = env["NO_PROXY"] = no_proxy
     wgetrc = Path(bundle).with_name("wgetrc")
-    if wgetrc.is_file():
+    if assume_files or wgetrc.is_file():
         env["WGETRC"] = str(wgetrc)
     env["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
     env.update(extra_env or {})
@@ -307,8 +309,10 @@ def autostart_kwargs(web_autostart: Mapping, netem: Mapping | None) -> dict:
     ca_dir = web_autostart.get("ca_dir") or (netem or {}).get("ca_dir")
     if netem is not None and not ca_dir:
         ca_dir = default_ca_dir(os.path.expandvars(web_autostart["store"]))
+    stage_from = web_autostart.get("stage_from")
     return {"proxy": bool(web_autostart.get("proxy")) or netem is not None,
-            "ca_dir": os.path.expandvars(str(ca_dir)) if ca_dir else None}
+            "ca_dir": os.path.expandvars(str(ca_dir)) if ca_dir else None,
+            "stage_from": os.path.expandvars(str(stage_from)) if stage_from else None}
 
 
 # --------------------------------------------------------------------------- CLI
@@ -327,6 +331,10 @@ def main(argv=None) -> int:
     e.add_argument("--proxy", required=True)
     e.add_argument("--dir", required=True, help="CA dir (bundle = DIR/public/ca-bundle.pem)")
     e.add_argument("--shell", action="store_true")
+    e.add_argument("--compact", action="store_true",
+                   help="one-line json (e.g. RL_SANDBOX_CONFIG for the sandbox service)")
+    e.add_argument("--assume-files", action="store_true",
+                   help="the CA dir is staged later on the node: do not check for wgetrc")
     args = ap.parse_args(argv)
     if args.cmd == "init-ca":
         ca = OfflineCA(args.dir).ensure()
@@ -337,14 +345,15 @@ def main(argv=None) -> int:
         for host in args.hosts:
             print(ca.leaf_cert(host))
     else:
-        s = sandbox_settings(args.proxy, Path(args.dir) / "public" / "ca-bundle.pem")
+        s = sandbox_settings(args.proxy, Path(args.dir) / "public" / "ca-bundle.pem",
+                             assume_files=args.assume_files)
         if args.shell:
             import shlex
 
             for k, v in s["env"].items():
                 print(f"export {k}={shlex.quote(v)}")
         else:
-            print(json.dumps(s, indent=1))
+            print(json.dumps(s, separators=(",", ":")) if args.compact else json.dumps(s, indent=1))
     return 0
 
 

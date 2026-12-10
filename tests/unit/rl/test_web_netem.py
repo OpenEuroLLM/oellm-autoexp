@@ -420,3 +420,46 @@ def test_store_merge(tmp_path):
     assert a.get("https://x.org/two").title == "B2" and a.get("https://x.org/r").title == "B2"
     assert a.failure("https://x.org/bad") == "robots"
     assert a.search("gamma", 1)[0].title == "B2"  # FTS filled by the triggers
+
+
+def test_ensure_service_stages_from_shared(tmp_path, monkeypatch, ca):
+    import signal
+
+    from oellm_autoexp.rl.web.netem import autostart_kwargs
+    from oellm_autoexp.rl.web.service import ensure_service
+
+    shared = tmp_path / "gpfs"
+    shared.mkdir()
+    st = PageStore(shared / "web.sqlite")
+    st.put(Page(url="https://en.wikipedia.org/wiki/A", title="A", text="alpha page"))
+    st.close()
+    finalize(str(shared / "web.sqlite"))
+    shutil.copytree(ca.dir, shared / "netem_ca", ignore=shutil.ignore_patterns("leaves"))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    local = tmp_path / "local" / "web.sqlite"
+    kw = autostart_kwargs({"store": str(local), "stage_from": str(shared / "web.sqlite")}, {})
+    assert kw["proxy"] and kw["ca_dir"].endswith("local/netem_ca")
+    base = ensure_service(str(local), port, wait_s=60, **kw)
+    pid = int((tmp_path / f"oellm_offline_web_{port}.lock.pid").read_text())
+    try:
+        assert local.exists() and (local.parent / "netem_ca" / "public" / "ca-bundle.pem").exists()
+        conn = http.client.HTTPSConnection("127.0.0.1", port, timeout=10, context=_client_ctx(ca))
+        conn.set_tunnel("en.wikipedia.org", 443)
+        conn.request("GET", "/wiki/A")
+        assert conn.getresponse().status == 200
+    finally:
+        os.kill(pid, signal.SIGTERM)
+
+
+def test_env_cli_compact(tmp_path, capsys):
+    from oellm_autoexp.rl.web.netem import main
+
+    main(["env", "--proxy", "http://127.0.0.1:8765", "--dir", str(tmp_path / "ca"), "--compact",
+          "--assume-files"])
+    cfg = json.loads(capsys.readouterr().out)
+    assert cfg["allow_connect_ports"] == [8765]
+    assert cfg["env"]["WGETRC"] == str(tmp_path / "ca" / "public" / "wgetrc")
+    assert cfg["extra_ro_paths"] == [str(tmp_path / "ca" / "public")]
