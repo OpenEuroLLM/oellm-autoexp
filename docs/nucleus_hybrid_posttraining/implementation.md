@@ -250,3 +250,5 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 **Power sampling** (Karan & Du "Reasoning with Sampling": block-wise MH towards p^alpha, HF / vLLM backends, Qwen2.5-Math-1.5B MATH500 reproduction, equal-budget comparison, hybrid prefix-cache finding, the 84B command, uses for eval / data / RL): [`power_sampling.md`](power_sampling.md).
 
 **Prefix caching** (vLLM align-mode CKDA / Engram checkpoints: exactness audit, savings for GRPO vs multi-turn, RL server default, routing affinity, regression test): [`prefix_caching.md`](prefix_caching.md).
+
+**DeepInfer on Hopper** (verdict: do not port; vLLM + DSpark for the DeepSeek teacher; slice benchmarks; DSpark refuses PP): [`deepinfer_hopper.md`](deepinfer_hopper.md).

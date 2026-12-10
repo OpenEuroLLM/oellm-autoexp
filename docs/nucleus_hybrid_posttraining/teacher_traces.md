@@ -471,3 +471,5 @@ assumptions:
 7. **Language list** and the reasoning-translation share (plan §11 item 4).
 
 Serving env (upstream vLLM 0.35.0, separate from our fork), smoke tests and multi-node serve commands: [`teacher_serving.md`](teacher_serving.md).
+
+DeepInfer on Hopper (feasibility, the community SM90 PRs, real-weight vLLM slice benchmarks on H100, DSpark measurements, why not to port it): [`deepinfer_hopper.md`](deepinfer_hopper.md).
