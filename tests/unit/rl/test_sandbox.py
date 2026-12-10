@@ -176,7 +176,8 @@ def test_apptainer_command_line(monkeypatch, workspace):
     fake = sb.Capabilities(bwrap=False, apptainer=True, unshare_net=False, unshare_pid=False,
                            landlock_abi=0)
     monkeypatch.setattr(sb, "probe_capabilities", lambda *_: fake)
-    box = Sandbox(SandboxConfig(backend="auto", image="/img/task.sif", memory_mb=512))
+    box = Sandbox(SandboxConfig(backend="auto", image="/img/task.sif", memory_mb=512,
+                                require=("net", "fs", "pid")))
     assert box.backend == "apptainer"
     argv, _env = box.build_argv(["python3", "x.py"], workspace, "tok")
     joined = " ".join(argv)
@@ -221,10 +222,10 @@ def test_rlimit_landlock_only_without_namespaces(monkeypatch, workspace, tmp_pat
     import oellm_autoexp.rl.sandbox as sb
 
     fake = sb.Capabilities(bwrap=False, apptainer=False, unshare_net=False, unshare_pid=False,
-                           landlock_abi=CAPS.landlock_abi)
+                           landlock_abi=CAPS.landlock_abi, seccomp=CAPS.seccomp)
     monkeypatch.setattr(sb, "probe_capabilities", lambda *_: fake)
     box = Sandbox(SandboxConfig(backend="auto", require=("net", "fs"), timeout_s=10))
-    assert box.backend == "rlimit" and box.isolation == {"net", "fs"}
+    assert box.backend == "rlimit" and {"net", "fs"} <= box.isolation
     outside = tmp_path / "escape.txt"
     res = run(box.run_python(
         "import socket\ns = socket.socket(); s.settimeout(2)\n"
@@ -297,7 +298,7 @@ def test_allow_connect_ports_mn5_like(monkeypatch, workspace):
     import oellm_autoexp.rl.sandbox as sb
 
     fake = sb.Capabilities(bwrap=False, apptainer=False, unshare_net=False, unshare_pid=False,
-                           landlock_abi=CAPS.landlock_abi)
+                           landlock_abi=CAPS.landlock_abi, seccomp=CAPS.seccomp)
     monkeypatch.setattr(sb, "probe_capabilities", lambda *_: fake)
     allowed, other = _listener(), _listener()
     try:

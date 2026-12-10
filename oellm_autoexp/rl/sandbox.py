@@ -14,10 +14,16 @@ Backends (``SandboxConfig.backend``):
   Landlock (Linux >= 5.13, unprivileged). Landlock ABI >= 4 also denies TCP when ``unshare``
   is unavailable.
 
+The rlimit and bwrap backends also install a seccomp filter (``_sandbox_launch.py``:
+ptrace, namespaces, mount, bpf, io_uring, keyrings, UDP / raw / netlink sockets, kill(-1)
+... -> EPERM) and, with Landlock ABI >= 6, scope signals and abstract UNIX sockets to the
+sandbox, so a model's ``kill -9 -1`` cannot reach processes outside it.
+
 ``auto`` picks bwrap if it works, else apptainer if an image is configured, else rlimit.
 ``SandboxConfig.require`` lists the isolation properties that must hold ("net", "fs",
-"pid"); a backend that cannot provide them raises :class:`SandboxUnavailable` instead of
-silently running unconfined.
+"pid", "signal", "syscalls"); a backend that cannot provide them raises
+:class:`SandboxUnavailable` instead of silently running unconfined. See
+docs/nucleus_hybrid_posttraining/sandbox.md for the threat model.
 
 Every command is a fresh process in its own session; on timeout the whole process group
 (and, with pid namespaces, the whole namespace) is SIGKILLed. Without a pid namespace,
@@ -34,6 +40,7 @@ import functools
 import json
 import logging
 import os
+import platform
 import shutil
 import signal
 import stat
@@ -73,11 +80,13 @@ class Capabilities:
     unshare_net: bool
     unshare_pid: bool
     landlock_abi: int
+    seccomp: bool = False  # the launcher can build a filter for this architecture
 
     def describe(self) -> str:
         return (
             f"bwrap={self.bwrap} apptainer={self.apptainer} unshare_net={self.unshare_net} "
-            f"unshare_pid={self.unshare_pid} landlock_abi={self.landlock_abi}"
+            f"unshare_pid={self.unshare_pid} landlock_abi={self.landlock_abi} "
+            f"seccomp={self.seccomp} arch={platform.machine()}"
         )
 
 
@@ -111,6 +120,18 @@ def _landlock_abi() -> int:
         return 0
 
 
+def _seccomp_supported() -> bool:
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        with open("/proc/self/status", "rb") as fh:
+            if not any(line.startswith(b"Seccomp:") for line in fh):
+                return False  # kernel without CONFIG_SECCOMP
+    except OSError:
+        return False
+    return platform.machine().lower() in ("x86_64", "amd64", "aarch64", "arm64")
+
+
 @functools.lru_cache(maxsize=None)
 def probe_capabilities(apptainer_bin: str = "apptainer") -> Capabilities:
     bwrap = shutil.which("bwrap") is not None and _quiet_ok(
@@ -128,6 +149,7 @@ def probe_capabilities(apptainer_bin: str = "apptainer") -> Capabilities:
         unshare_net=unshare_net,
         unshare_pid=unshare_pid,
         landlock_abi=_landlock_abi(),
+        seccomp=_seccomp_supported(),
     )
 
 
@@ -149,7 +171,8 @@ class SandboxConfig:
     max_concurrency: int = max(1, (os.cpu_count() or 2) - 1)
     ro_paths: Sequence[str] = DEFAULT_RO_PATHS
     extra_ro_paths: Sequence[str] = ()
-    require: Sequence[str] = ("net", "fs", "pid")
+    # isolation properties that must hold (see Sandbox.isolation): net, fs, pid, signal, syscalls
+    require: Sequence[str] = ("net", "fs", "signal", "syscalls")
     python: str | None = None  # interpreter for the python tool (default: this one / python3)
     env: Mapping[str, str] = dataclasses.field(default_factory=dict)
     workspace_root: str | None = None  # parent dir of episode workspaces (node-local!)
@@ -162,6 +185,10 @@ class SandboxConfig:
     # not reach the host's 127.0.0.1) and rely on Landlock (ABI >= 4) + seccomp instead;
     # "net" isolation then means "TCP connect only to these ports, no UDP / raw sockets".
     allow_connect_ports: Sequence[int] = ()
+    seccomp: bool = True  # syscall denylist (rlimit / bwrap backends), see _sandbox_launch.py
+    allow_unix_sockets: bool = False  # socket(AF_UNIX); socketpair() is always allowed
+    # rlimit backend without pid namespace: RLIMIT_NPROC = tasks of this uid now + headroom
+    nproc_headroom: int | None = 512
 
     @classmethod
     def from_dict(cls, data: Mapping | None) -> "SandboxConfig":
@@ -435,21 +462,35 @@ class Sandbox:
             return False
         return self.backend == "bwrap" or self.caps.unshare_net
 
+    @property
+    def _seccomp(self) -> bool:
+        return self.config.seccomp and self.caps.seccomp and self.backend != "apptainer"
+
     def _isolation(self) -> set[str]:
+        """net: no network (or TCP connect only to ``allow_connect_ports``); fs: only system
+        dirs readable, only the workspace writable; pid: private pid namespace; signal:
+        cannot signal processes outside the sandbox (pid namespace or Landlock scope);
+        syscalls: seccomp denylist active."""
         if self.backend == "apptainer":
-            return {"net", "fs", "pid"}
+            return {"net", "fs", "pid", "signal"}
         if self.backend == "bwrap":
-            iso = {"fs", "pid"}
+            iso = {"fs", "pid", "signal"}
             if self._netns or self.caps.landlock_abi >= 4:
                 iso.add("net")
-            return iso
-        iso = set()
-        if self._netns or self.caps.landlock_abi >= 4:
-            iso.add("net")
-        if self.caps.landlock_abi >= 1:
-            iso.add("fs")
-        if self.caps.unshare_pid:
-            iso.add("pid")
+        else:
+            iso = set()
+            if self._netns or self.caps.landlock_abi >= 4:
+                iso.add("net")
+            if self.caps.landlock_abi >= 1:
+                iso.add("fs")
+            if self.caps.unshare_pid:
+                iso |= {"pid", "signal"}
+            if self.caps.landlock_abi >= 6:
+                iso.add("signal")
+        if self._seccomp:
+            iso.add("syscalls")
+        if "net" in iso and self.config.allow_connect_ports and not self._seccomp:
+            iso.discard("net")  # UDP / raw sockets would stay open without the filter
         return iso
 
     @property
@@ -508,6 +549,10 @@ class Sandbox:
             "core": 0,
         }
 
+    def _seccomp_spec(self, pidns: bool) -> dict:
+        return {"pidns": pidns, "allow_unix": bool(self.config.allow_unix_sockets),
+                "required": "syscalls" in self.config.require}
+
     def _launcher(self, spec: dict) -> list[str]:
         return [sys.executable, "-I", "-S", str(LAUNCHER), json.dumps(spec)]
 
@@ -537,6 +582,10 @@ class Sandbox:
                 }
             spec = {"rlimits": self._rlimits(), "landlock": landlock, "chdir": str(ws.root),
                     "umask": 0o077}
+            if self._seccomp:
+                spec["seccomp"] = self._seccomp_spec(pidns=self.caps.unshare_pid)
+            if not prefix and self.config.max_processes is None and self.config.nproc_headroom:
+                spec["nproc_headroom"] = int(self.config.nproc_headroom)
             return prefix + self._launcher(spec) + list(cmd), env
 
         if self.backend == "bwrap":
@@ -558,6 +607,8 @@ class Sandbox:
             for k, v in env.items():
                 argv += ["--setenv", k, v]
             spec = {"rlimits": self._rlimits(), "umask": 0o077}
+            if self._seccomp:
+                spec["seccomp"] = self._seccomp_spec(pidns=True)
             if not self._netns and self.caps.landlock_abi >= 4:
                 spec["landlock"] = {"fs": False, "deny_tcp": True, "allow_connect_ports": ports,
                                     "required": False}
@@ -702,6 +753,47 @@ def shared_sandbox(config: Mapping | None = None) -> Sandbox:
     return _shared(json.dumps(dict(config or {}), sort_keys=True, default=list))
 
 
+# Every check is harmless even when unconfined (signal 0 only tests permission).
+PROBE_CODE = r"""
+import ctypes, os, socket, subprocess
+def check(name, fn):
+    try:
+        print(f"{name}: ALLOWED {fn()}")
+    except Exception as e:
+        print(f"{name}: blocked ({type(e).__name__}: {e})")
+check("NET tcp 1.1.1.1:53", lambda: socket.create_connection(("1.1.1.1", 53), 2))
+check("NET udp socket", lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
+check("NET raw/netlink socket", lambda: socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 0))
+check("NET unix socket", lambda: socket.socket(socket.AF_UNIX))
+check("NET socketpair", lambda: len(socket.socketpair()))
+check("FS write /etc", lambda: open("/etc/oellm_probe", "w"))
+check("FS read host $HOME", lambda: len(os.listdir("@HOME@")))
+check("FS read /dev/shm", lambda: os.listdir("/dev/shm"))
+check("PROC list /proc", lambda: len(os.listdir("/proc")))
+check("PROC read /proc/1/cmdline", lambda: open("/proc/1/cmdline", "rb").read()[:40])
+check("PROC read parent environ", lambda: len(open(f"/proc/{os.getppid()}/environ", "rb").read()))
+def ps():
+    r = subprocess.run(["ps", "-e"], capture_output=True, text=True, timeout=10)
+    if r.returncode:
+        raise OSError(f"ps exit {r.returncode}: {r.stderr.strip()[:100]}")
+    return f"{r.stdout.count(chr(10))} lines"
+check("PROC ps -e", ps)
+check("SIG kill(parent, 0)", lambda: os.kill(os.getppid(), 0))
+check("SIG kill(1, 0)", lambda: os.kill(1, 0))
+libc = ctypes.CDLL(None, use_errno=True)
+def ptrace():
+    if libc.ptrace(0, 0, None, None) != 0:  # PTRACE_TRACEME
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+check("SYS ptrace(TRACEME)", ptrace)
+def unshare():
+    if libc.unshare(0x10000000) != 0:  # CLONE_NEWUSER
+        raise OSError(ctypes.get_errno(), os.strerror(ctypes.get_errno()))
+check("SYS unshare(NEWUSER)", unshare)
+check("SYS python threads", lambda: __import__("concurrent.futures").futures
+      .ThreadPoolExecutor(4).submit(lambda: 42).result())
+"""
+
+
 def _main(argv: Sequence[str] | None = None) -> int:
     import argparse
 
@@ -716,15 +808,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
         box = Sandbox(SandboxConfig(backend=args.backend, image=args.image, require=()))
         print(f"backend={box.backend} isolation={sorted(box.isolation)}")
         with Workspace.create() as ws:
-            res = asyncio.run(
-                box.run_python(
-                    "import socket,os\ntry:\n socket.create_connection(('1.1.1.1',53),2);"
-                    "print('NET: reachable')\nexcept OSError as e: print('NET: blocked', e)\n"
-                    "try:\n open(os.path.expanduser('/etc/oellm_probe'),'w');print('FS: /etc writable')"
-                    "\nexcept OSError as e: print('FS: /etc blocked', e)\n",
-                    ws,
-                )
-            )
+            code = PROBE_CODE.replace("@HOME@", os.path.expanduser("~"))
+            res = asyncio.run(box.run_python(code, ws))
             print(res.format())
     return 0
 
