@@ -239,3 +239,74 @@ def test_rlimit_landlock_only_without_namespaces(monkeypatch, workspace, tmp_pat
                            workspace))
     assert res.ok
     assert alive(marker) == []
+
+
+# --------------------------------------------------------------------------- allowed ports
+
+
+def _listener():
+    import socket
+
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+    return srv
+
+
+_CONNECT = (
+    "import socket, sys\n"
+    "for port in map(int, sys.argv[1:]):\n"
+    "    s = socket.socket(); s.settimeout(3)\n"
+    "    try:\n"
+    "        s.connect(('127.0.0.1', port)); print('CONNECTED', port)\n"
+    "    except OSError as e:\n"
+    "        print('blocked', port, e.errno)\n"
+    "s = socket.socket()\n"
+    "try:\n"
+    "    s.bind(('127.0.0.1', 0)); s.listen(1); print('BOUND')\n"
+    "except OSError as e:\n"
+    "    print('bind blocked', e.errno)\n"
+)
+
+
+def _connect_ports(box, ws, ports):
+    (ws.root / "c.py").write_text(_CONNECT)
+    return run(box.run([box.python, "c.py", *map(str, ports)], ws))
+
+
+@pytest.mark.skipif(CAPS.landlock_abi < 4, reason="needs Landlock ABI >= 4")
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_allow_connect_ports(backend, workspace):
+    allowed, other = _listener(), _listener()
+    try:
+        port, other_port = allowed.getsockname()[1], other.getsockname()[1]
+        box = Sandbox(SandboxConfig(backend=backend, allow_connect_ports=[port], timeout_s=10))
+        assert "net" in box.isolation
+        res = _connect_ports(box, workspace, [port, other_port])
+        assert f"CONNECTED {port}" in res.stdout, res.format()
+        assert f"blocked {other_port}" in res.stdout, res.format()
+        assert "BOUND" not in res.stdout and "bind blocked" in res.stdout
+    finally:
+        allowed.close()
+        other.close()
+
+
+@pytest.mark.skipif(CAPS.landlock_abi < 4, reason="needs Landlock ABI >= 4")
+def test_allow_connect_ports_mn5_like(monkeypatch, workspace):
+    """No user namespaces: Landlock alone allows the listed port, denies the rest."""
+    import oellm_autoexp.rl.sandbox as sb
+
+    fake = sb.Capabilities(bwrap=False, apptainer=False, unshare_net=False, unshare_pid=False,
+                           landlock_abi=CAPS.landlock_abi)
+    monkeypatch.setattr(sb, "probe_capabilities", lambda *_: fake)
+    allowed, other = _listener(), _listener()
+    try:
+        port, other_port = allowed.getsockname()[1], other.getsockname()[1]
+        box = Sandbox(SandboxConfig(backend="auto", require=("net", "fs"),
+                                    allow_connect_ports=[port], timeout_s=10))
+        res = _connect_ports(box, workspace, [port, other_port])
+        assert f"CONNECTED {port}" in res.stdout and f"blocked {other_port}" in res.stdout, \
+            res.format()
+    finally:
+        allowed.close()
+        other.close()

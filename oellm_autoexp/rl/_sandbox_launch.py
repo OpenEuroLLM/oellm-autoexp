@@ -6,13 +6,15 @@ executed by path (never imported), so it starts in ~20 ms and works in any inter
 Spec keys (all optional):
   rlimits:  {"cpu": s, "as": bytes, "fsize": bytes, "nofile": n, "nproc": n, "core": 0}
   landlock: {"read": [paths], "write": [paths], "devices": [paths], "deny_tcp": bool,
-             "required": bool}
+             "allow_connect_ports": [ports], "required": bool}
   chdir:    path
   umask:    int
 
 Landlock (Linux >= 5.13, unprivileged) restricts the file system to read-only
 ``read`` paths plus read-write ``write`` paths; with ABI >= 4 it can also deny every TCP
-bind/connect. Exit code 125 means the launcher itself failed (limits not applied).
+bind/connect except connects to ``allow_connect_ports`` (Landlock filters by port only, not
+by address: an allowed port is reachable on every host the network routes to). Exit code
+125 means the launcher itself failed (limits not applied).
 """
 
 import ctypes
@@ -24,6 +26,7 @@ import sys
 _SYS_CREATE, _SYS_ADD, _SYS_RESTRICT = 444, 445, 446  # same on x86_64 and aarch64
 _PR_SET_NO_NEW_PRIVS = 38
 _RULE_PATH_BENEATH = 1
+_RULE_NET_PORT = 2
 
 _FS_EXECUTE = 1 << 0
 _FS_WRITE_FILE = 1 << 1
@@ -40,6 +43,10 @@ _NET_CONNECT_TCP = 1 << 1
 class _PathBeneath(ctypes.Structure):
     _pack_ = 1
     _fields_ = [("allowed_access", ctypes.c_uint64), ("parent_fd", ctypes.c_int32)]
+
+
+class _NetPort(ctypes.Structure):
+    _fields_ = [("allowed_access", ctypes.c_uint64), ("port", ctypes.c_uint64)]
 
 
 class _RulesetAttr(ctypes.Structure):
@@ -67,6 +74,7 @@ def apply_landlock(spec):
         if spec.get("required", True):
             _die("landlock requested but not supported by this kernel")
         return
+    confine_fs = spec.get("fs", True)
     handled = _FS_ABI1_ALL
     if abi >= 2:
         handled |= _FS_REFER
@@ -74,10 +82,19 @@ def apply_landlock(spec):
         handled |= _FS_TRUNCATE
     if abi >= 5:
         handled |= _FS_IOCTL_DEV
+    if not confine_fs:
+        handled = 0
     attr = _RulesetAttr(handled, 0)
     size = 8
-    if spec.get("deny_tcp") and abi >= 4:
-        attr.handled_access_net = _NET_BIND_TCP | _NET_CONNECT_TCP  # no rules -> all denied
+    ports = [int(p) for p in spec.get("allow_connect_ports") or ()]
+    net = (spec.get("deny_tcp") or ports) and abi >= 4
+    if (spec.get("deny_tcp") or ports) and abi < 4 and spec.get("net_required", False):
+        _die("landlock network rules need ABI >= 4")
+    if not net and not handled:
+        return
+    if net:
+        # handled + no rule -> denied; only connects to the listed ports get a rule
+        attr.handled_access_net = _NET_BIND_TCP | _NET_CONNECT_TCP
         size = 16
     fd = libc.syscall(_SYS_CREATE, ctypes.byref(attr), ctypes.c_size_t(size), ctypes.c_uint32(0))
     if fd < 0:
@@ -105,12 +122,22 @@ def apply_landlock(spec):
         finally:
             os.close(pfd)
 
-    for path in spec.get("read", []):
-        add(path, read_access)
-    for path in spec.get("devices", []):
-        add(path, file_rw)
-    for path in spec.get("write", []):
-        add(path, handled)
+    if confine_fs:
+        for path in spec.get("read", []):
+            add(path, read_access)
+        for path in spec.get("devices", []):
+            add(path, file_rw)
+        for path in spec.get("write", []):
+            add(path, handled)
+    if net:
+        for port in ports:
+            rule = _NetPort(_NET_CONNECT_TCP, port)
+            rc = libc.syscall(
+                _SYS_ADD, ctypes.c_int(fd), ctypes.c_int(_RULE_NET_PORT), ctypes.byref(rule),
+                ctypes.c_uint32(0),
+            )
+            if rc != 0:
+                _die(f"landlock_add_rule(port {port}) failed errno={ctypes.get_errno()}")
     if libc.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
         _die("prctl(NO_NEW_PRIVS) failed")
     if libc.syscall(_SYS_RESTRICT, ctypes.c_int(fd), ctypes.c_uint32(0)) != 0:

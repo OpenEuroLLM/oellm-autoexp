@@ -49,6 +49,7 @@ logger = logging.getLogger(__name__)
 
 LAUNCHER = Path(__file__).with_name("_sandbox_launch.py")
 WORKSPACE_MOUNT = "/workspace"
+BWRAP_LAUNCHER = "/.oellm_sandbox_launch.py"
 
 DEFAULT_RO_PATHS = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/lib32", "/etc", "/opt/conda")
 DEFAULT_DEVICES = ("/dev/null", "/dev/zero", "/dev/urandom", "/dev/random", "/dev/full")
@@ -154,6 +155,13 @@ class SandboxConfig:
     workspace_root: str | None = None  # parent dir of episode workspaces (node-local!)
     apptainer_bin: str = "apptainer"
     apptainer_extra_args: Sequence[str] = ()
+    # TCP ports sandboxed processes may connect to (e.g. a node-local web proxy, whose
+    # address comes in through ``env``: http_proxy=http://127.0.0.1:PORT). Landlock filters
+    # by port only (any address the network routes to); binding stays denied. With ports
+    # set, the rlimit / bwrap backends keep the host network namespace (a fresh one could
+    # not reach the host's 127.0.0.1) and rely on Landlock (ABI >= 4) + seccomp instead;
+    # "net" isolation then means "TCP connect only to these ports, no UDP / raw sockets".
+    allow_connect_ports: Sequence[int] = ()
 
     @classmethod
     def from_dict(cls, data: Mapping | None) -> "SandboxConfig":
@@ -418,11 +426,25 @@ class Sandbox:
             raise ValueError(f"unknown sandbox backend {cfg.backend!r}")
         return cfg.backend
 
+    @property
+    def _netns(self) -> bool:
+        """Whether commands get a fresh (empty) network namespace."""
+        if self.backend == "apptainer":
+            return True
+        if self.config.allow_connect_ports:
+            return False
+        return self.backend == "bwrap" or self.caps.unshare_net
+
     def _isolation(self) -> set[str]:
-        if self.backend in ("bwrap", "apptainer"):
+        if self.backend == "apptainer":
             return {"net", "fs", "pid"}
+        if self.backend == "bwrap":
+            iso = {"fs", "pid"}
+            if self._netns or self.caps.landlock_abi >= 4:
+                iso.add("net")
+            return iso
         iso = set()
-        if self.caps.unshare_net or self.caps.landlock_abi >= 4:
+        if self._netns or self.caps.landlock_abi >= 4:
             iso.add("net")
         if self.caps.landlock_abi >= 1:
             iso.add("fs")
@@ -494,11 +516,13 @@ class Sandbox:
     ) -> tuple[list[str], dict[str, str]]:
         """Return (argv, env) for the host-side Popen."""
         env = self._env(ws, token)
+        ports = [int(p) for p in self.config.allow_connect_ports]
         if self.backend == "rlimit":
             prefix: list[str] = []
             if self.caps.unshare_pid:
-                prefix = ["unshare", "-rn", "--pid", "--fork", "--kill-child"]
-            elif self.caps.unshare_net:
+                prefix = ["unshare", "-rn" if self._netns else "-r", "--pid", "--fork",
+                          "--kill-child"]
+            elif self._netns:
                 prefix = ["unshare", "-rn"]
             landlock = None
             if self.caps.landlock_abi >= 1:
@@ -506,30 +530,41 @@ class Sandbox:
                     "read": self._ro_paths(),
                     "write": [str(ws.root)],
                     "devices": list(DEFAULT_DEVICES),
-                    "deny_tcp": not self.caps.unshare_net,
+                    "deny_tcp": not self._netns,
+                    "allow_connect_ports": ports,
                     "required": "fs" in self.config.require,
+                    "net_required": "net" in self.config.require and not self._netns,
                 }
             spec = {"rlimits": self._rlimits(), "landlock": landlock, "chdir": str(ws.root),
                     "umask": 0o077}
             return prefix + self._launcher(spec) + list(cmd), env
 
         if self.backend == "bwrap":
+            # The launcher runs INSIDE bwrap (bound read-only at BWRAP_LAUNCHER): bwrap itself
+            # needs mount / namespace syscalls that the launcher's seccomp filter denies.
             argv = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session",
                     "--hostname", "sandbox", "--clearenv"]
+            if not self._netns:
+                argv.append("--share-net")
             for p in self._ro_paths():
                 if os.path.islink(p) and os.path.dirname(p) == "/":
                     argv += ["--symlink", os.readlink(p), p]
                 else:
                     argv += ["--ro-bind", p, p]
-            argv += ["--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
+            argv += ["--ro-bind", str(LAUNCHER), BWRAP_LAUNCHER,
+                     "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp",
                      "--bind", str(ws.root), WORKSPACE_MOUNT, "--remount-ro", "/",
                      "--chdir", WORKSPACE_MOUNT]
             for k, v in env.items():
                 argv += ["--setenv", k, v]
             spec = {"rlimits": self._rlimits(), "umask": 0o077}
+            if not self._netns and self.caps.landlock_abi >= 4:
+                spec["landlock"] = {"fs": False, "deny_tcp": True, "allow_connect_ports": ports,
+                                    "required": False}
             host_env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                         "OELLM_SANDBOX_TOKEN": token}
-            return self._launcher(spec) + argv + ["--"] + list(cmd), host_env
+            inner = [sys.executable, "-I", "-S", BWRAP_LAUNCHER, json.dumps(spec)]
+            return argv + ["--"] + inner + list(cmd), host_env
 
         # apptainer: limits via ulimit inside (the Go starter does not tolerate RLIMIT_AS)
         cfg = self.config
