@@ -244,3 +244,5 @@ RL sandbox hardening (seccomp, Landlock signal scope) and the sandbox service on
 **Network emulation for tool use** (HTTPS replay proxy with an offline CA, sandbox proxy / CA env, cache built from training-data URLs + Wikipedia dumps, staging to the rollout nodes): [`network_emulation.md`](network_emulation.md).
 
 Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first numbers): [`chat_evals.md`](chat_evals.md).
+
+**llama.cpp / GGUF** (fork submodule `submodules/llama.cpp`, architecture `oellm-ambitious`, tiny-model parity, Q4 sizes and the prepared 84B conversion): [`llama_cpp.md`](llama_cpp.md).
