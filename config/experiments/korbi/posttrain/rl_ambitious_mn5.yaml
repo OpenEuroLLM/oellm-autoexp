@@ -70,6 +70,9 @@ backend:
     RL_RUN_DIR: ${job.base_output_dir}
     RL_VLLM_MAX_MODEL_LEN: "${aux.seq}"
     OELLM_RL_DATA: ${aux.rl_data}
+    # the main run's path + pylibs_rl: openai / fastapi / uvicorn (Megatron-RL imports them; the image has none),
+    # installed --no-deps from wheels_vllm032 so nothing in the image is shadowed
+    PYTHONPATH: "/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_moonep_e9e8238:.:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/retention:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_ep:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_rl"
     WANDB_RUN_GROUP: ${aux.suite}
   megatron:
     perform_rl_step: true

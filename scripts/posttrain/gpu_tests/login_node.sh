@@ -20,7 +20,7 @@ export CXX=g++-13 CC=gcc-13 OMP_NUM_THREADS=8 TORCHINDUCTOR_COMPILE_THREADS=1 NC
 export NCCL_IB_DISABLE=1 NCCL_NVLS_ENABLE=0 NVIDIA_PYTORCH_VERSION=25.12
 unset CUDA_DEVICE_MAX_CONNECTIONS  # Megatron-FSDP refuses 1
 export TINY_MOE_DISPATCHER=${TINY_MOE_DISPATCHER:-alltoall}  # MoonEP's NVLink buffer: not supported on login nodes
-export PYTHONPATH=.:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:$HYB/retention:$HYB/pylibs_ep
+export PYTHONPATH=.:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:$HYB/retention:$HYB/pylibs_ep:$HYB/pylibs_rl
 # the image's environment script resets PYTHONPATH (and friends): pass them explicitly, as the autoexp launcher does
 ENVS=()
 for v in PYTHONPATH HF_HOME TRITON_CACHE_DIR TORCHINDUCTOR_CACHE_DIR TRITON_LIBCUDA_PATH HF_HUB_OFFLINE HF_DATASETS_OFFLINE \
