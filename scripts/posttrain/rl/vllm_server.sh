@@ -24,6 +24,12 @@ export OELLM_ENGRAM_TABLES=${OELLM_ENGRAM_TABLES:-uva} OELLM_ENGRAM_LOOKUP=${OEL
 export OELLM_DECODE_KERNELS=${OELLM_DECODE_KERNELS:-triton} VLLM_LOGGING_LEVEL=${VLLM_LOGGING_LEVEL:-INFO}
 DP=${RL_VLLM_DP:-4}
 TRANSFER=${RL_VLLM_TRANSFER:-oellm_nccl}
+# the weight push's NCCL group joins this server's workers with the trainer, and NCCL needs one version on
+# every peer: the trainer runs the image's libnccl (2.31.2), vLLM's own wheel brings 2.29.7 (a mismatch hangs
+# the handshake). vLLM's communicators load VLLM_NCCL_SO_PATH: the image's library.
+if [ "$TRANSFER" = oellm_nccl ] && [ -z "${VLLM_NCCL_SO_PATH:-}" ] && [ -e /usr/lib/x86_64-linux-gnu/libnccl.so.2 ]; then
+  export VLLM_NCCL_SO_PATH=$(readlink -f /usr/lib/x86_64-linux-gnu/libnccl.so.2)
+fi
 rm -f /dev/shm/oellm_engram_* 2>/dev/null  # stale tables of a killed server
 PAR=(--data-parallel-size "$DP")
 [ "$DP" -gt 1 ] && PAR+=(--enable-expert-parallel)

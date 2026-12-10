@@ -27,6 +27,9 @@ WORK=${1:?run_gpu_tests.sh <workdir> [suites]}
 SUITES=${2:-refit,rl,sft}
 mkdir -p "$WORK"
 TOK=${OELLM_AGENT_TOKENIZER:-/gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent}
+# the refit check's NCCL sender runs in vLLM's environment (whose torch loads NCCL 2.29.7): load the image's
+# library like the servers (vllm_server.sh VLLM_NCCL_SO_PATH) and the trainer do
+[ -e /usr/lib/x86_64-linux-gnu/libnccl.so.2 ] && export MEGATRON_RL_NCCL_SO=$(readlink -f /usr/lib/x86_64-linux-gnu/libnccl.so.2)
 export OELLM_AGENT_TOKENIZER=$TOK
 RESULTS=$WORK/results.txt
 : > "$RESULTS"
