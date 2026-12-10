@@ -377,7 +377,14 @@ def rollout_fields(responses: Sequence[Any], mode: str = "per_turn",
         policy_epoch=[list(r.policy_epoch) for r in responses],
         kv_cache_epoch=[list(r.kv_cache_epoch) for r in responses],
         num_evictions=[r.num_evictions for r in responses],
+        # routing replay rows per turn (positions index that turn's token_ids)
+        routed_experts=_routed_experts(responses),
     )
+
+
+def _routed_experts(responses: Sequence[Any]) -> list | None:
+    rows = [getattr(r, "routed_experts", None) for r in responses]
+    return rows if any(x is not None for x in rows) else None
 
 
 def _merged_fields(responses: Sequence[Any], eod_token_id: int | None) -> dict:

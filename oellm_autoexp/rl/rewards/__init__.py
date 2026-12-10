@@ -45,7 +45,74 @@ def hash_coin_reward(visible: str, rate: float) -> float:
     return float(h / 2**64 < rate)
 
 
+def verifier_feedback(spec: Mapping[str, Any], reward: float, info: Mapping[str, Any], *,
+                      visible: str, finish_reason: str, think_closed: bool) -> str:
+    """A short, ground-truth-free description of why a check failed (RLTL;DR insight input):
+    the verifier's own error output where it has one, otherwise what the response lacked."""
+    if reward >= 1.0:
+        return ""
+    if info.get("infra_error"):
+        return ""
+    if finish_reason == "length":
+        return "The response was cut off (length limit) before giving a final answer."
+    if not think_closed:
+        return "The reasoning (<think>) was never closed, so no final answer was given."
+    kind = spec.get("type")
+    if kind == "math" or (kind == "answer" and "math" in spec):
+        pred = extract_answer(visible)
+        if pred is None:
+            return "No final answer was given in \\boxed{}."
+        return f"The final answer {pred[:200]} is wrong."
+    if kind == "code":
+        if info.get("error"):
+            return f"Code check failed: {info['error']}."
+        if info.get("timed_out"):
+            return "The program timed out."
+        if "passed" in info and "total" in info:
+            return f"The program passed {info['passed']} of {info['total']} test cases."
+        err = (info.get("stderr") or "").strip()
+        return ("The tests failed with:\n" + err[-1500:]) if err else "The tests failed."
+    if kind == "command":
+        out = ((info.get("stderr") or "") + "\n" + (info.get("stdout") or "")).strip()
+        return ("The check command failed:\n" + out[-1500:]) if out else "The check command failed."
+    if kind == "fs_state":
+        failed = [k for k, v in info.items() if v is False]
+        return ("These workspace checks failed: " + ", ".join(failed[:20])) if failed else \
+            "The workspace is not in the required end state."
+    if kind == "composite":
+        parts = [v.get("feedback") for v in info.values() if isinstance(v, Mapping) and v.get("feedback")]
+        return " ".join(parts) if parts else "Some checks failed."
+    if kind in ("qa", "answer"):
+        return "The final answer is wrong."
+    if kind == "ifeval":
+        return "The response does not satisfy all instructions."
+    if kind == "calls":
+        return "The tool calls or the final answer do not match what the task required."
+    return "The check failed."
+
+
 async def compute_reward(
+    spec: Mapping[str, Any],
+    *,
+    visible: str,
+    finish_reason: str = "stop",
+    think_closed: bool = True,
+    workspace=None,
+    sandbox=None,
+    call_log=None,
+    mock_state=None,
+) -> tuple[float, dict]:
+    reward, info = await _compute_reward(
+        spec, visible=visible, finish_reason=finish_reason, think_closed=think_closed,
+        workspace=workspace, sandbox=sandbox, call_log=call_log, mock_state=mock_state)
+    if reward < 1.0 and "feedback" not in info:
+        info = {**info, "feedback": verifier_feedback(spec, reward, info, visible=visible,
+                                                      finish_reason=finish_reason,
+                                                      think_closed=think_closed)}
+    return reward, info
+
+
+async def _compute_reward(
     spec: Mapping[str, Any],
     *,
     visible: str,

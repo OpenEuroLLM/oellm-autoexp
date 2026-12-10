@@ -193,3 +193,14 @@ def test_command_reward_hidden_tests(workspace):
     (workspace.root / "calc.py").write_text("def add(a, b):\n    return 0\n")
     r, _ = asyncio.run(compute_reward(spec, visible="", workspace=workspace, sandbox=box))
     assert r == 0.0
+
+
+def test_verifier_feedback_without_ground_truth():
+    r, info = asyncio.run(compute_reward({"type": "math", "answer": "42"}, visible=r"\boxed{41}"))
+    assert r == 0.0 and info["feedback"] == "The final answer 41 is wrong." and "42" not in info["feedback"]
+    _, info = asyncio.run(compute_reward({"type": "math", "answer": "42"}, visible="no idea"))
+    assert "boxed" in info["feedback"]
+    _, info = asyncio.run(compute_reward({"type": "math", "answer": "42"}, visible="x", finish_reason="length"))
+    assert "cut off" in info["feedback"]
+    r, info = asyncio.run(compute_reward({"type": "math", "answer": "42"}, visible=r"\boxed{42}"))
+    assert r == 1.0 and "feedback" not in info

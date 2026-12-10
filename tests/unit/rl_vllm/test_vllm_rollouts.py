@@ -200,3 +200,58 @@ def test_nccl_dtype_table():
     # ncclDataType_t values (nccl.h)
     assert nccl._DTYPES[torch.bfloat16] == 9 and nccl._DTYPES[torch.float32] == 7
     assert nccl._DTYPES[torch.uint8] == 1 and nccl.NCCL_UNIQUE_ID_BYTES == 128
+
+
+@pytest.mark.skipif(not TOKENIZER.exists(), reason="agent tokenizer not available")
+def test_insight_sft_sample_spans_and_hint_conditioning():
+    """RLTL;DR: the SFT sample's mask covers exactly the insight tokens; a hinted episode renders the
+    insights as user messages after the task (the same text the SFT sample trains)."""
+    from megatron.rl.agent.reward_only_agent import RewardOnlyAgent, hint_message
+    from megatron.rl.inference.vllm_remote import VLLMRemote
+
+    remote = VLLMRemote(endpoints=["http://a:1"], tokenizer_path=str(TOKENIZER), enable_thinking=True)
+    remote._setup()
+    if not remote._tokenizer.chat_template:  # the exports carry our template; the bare tokenizer may not
+        remote._tokenizer.chat_template = (Path(__file__).resolve().parents[3] / "oellm_autoexp/hf_export"
+                                           / "chat_template_oellm.jinja").read_text()
+    task = [LLMChatMessage(role="user", content="Compute 2+2.")]
+    ids, mask = remote.insight_sft_sample(task, ["Add the numbers.", "Box the result."])
+    assert len(ids) == len(mask) and ids[-1] == remote._tokenizer.eos_token_id
+    spans, cur = [], []
+    for t, m in zip(ids, mask):
+        if m:
+            cur.append(t)
+        elif cur:
+            spans.append(cur)
+            cur = []
+    tok = remote._tokenizer
+    assert [tok.decode(s) for s in spans] == ["Add the numbers.", "Box the result."]
+    text = tok.decode(ids)
+    assert text.count("Hint on what went wrong: ") == 2 and "Compute 2+2." in text
+
+    seen = []
+
+    class Agent(RewardOnlyAgent):
+        async def get_prompt(self, validation):
+            return task, {}
+
+        async def get_reward(self, response, golden, finish_reason):
+            return 0.0
+
+        async def get_rollout_response(self, request, inference_request):
+            seen.append(inference_request)
+            from megatron.rl.inference.inference_interface import InferenceResponse
+
+            return InferenceResponse(response=LLMChatMessage(role="assistant", content="4"),
+                                     finish_reason="stop", policy_epoch=[(0, 0)],
+                                     kv_cache_epoch=[(0, 0)], num_evictions=0)
+
+    from megatron.rl.agent.api import GroupedRolloutRequest
+
+    agent = Agent()
+    req = GroupedRolloutRequest(num_groups=1, rollouts_per_group=1, inference_interface=remote)
+    params = asyncio.run(agent.prepare_group_rollout(req))
+    asyncio.run(params.run_episode(hints=["Add the numbers."]))
+    msgs = seen[-1].prompt
+    assert [m.role for m in msgs] == ["user", "user"]
+    assert msgs[1].content == hint_message(1, "Add the numbers.")
