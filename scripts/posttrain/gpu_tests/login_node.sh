@@ -20,7 +20,14 @@ export CXX=g++-13 CC=gcc-13 OMP_NUM_THREADS=8 TORCHINDUCTOR_COMPILE_THREADS=1 NC
 export NCCL_IB_DISABLE=1 NCCL_NVLS_ENABLE=0 NVIDIA_PYTORCH_VERSION=25.12
 unset CUDA_DEVICE_MAX_CONNECTIONS  # Megatron-FSDP refuses 1
 export PYTHONPATH=.:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:$HYB/retention:$HYB/pylibs_ep
-setsid nohup singularity exec --nv --bind /gpfs \
+# the image's environment script resets PYTHONPATH (and friends): pass them explicitly, as the autoexp launcher does
+ENVS=()
+for v in PYTHONPATH HF_HOME TRITON_CACHE_DIR TORCHINDUCTOR_CACHE_DIR TRITON_LIBCUDA_PATH HF_HUB_OFFLINE HF_DATASETS_OFFLINE \
+         TRANSFORMERS_OFFLINE CXX CC OMP_NUM_THREADS TORCHINDUCTOR_COMPILE_THREADS NCCL_DEBUG WANDB_MODE NCCL_IB_DISABLE \
+         NCCL_NVLS_ENABLE NVIDIA_PYTORCH_VERSION; do
+  ENVS+=(--env "$v=${!v}")
+done
+setsid nohup singularity exec "${ENVS[@]}" --nv --bind /gpfs \
   "$HYB/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif" \
   bash scripts/posttrain/gpu_tests/run_gpu_tests.sh "$WORK" "$SUITES" > "$WORK/login_run.log" 2>&1 < /dev/null &
 echo "started on $(hostname) (pid $!), log $WORK/login_run.log"
