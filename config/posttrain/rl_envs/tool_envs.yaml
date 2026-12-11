@@ -1,0 +1,74 @@
+# Generated tool environments (oellm_autoexp/rl/envs, docs/nucleus_hybrid_posttraining/tool_environments.md):
+#   web_multihop  -- 2-3 hop questions over the offline Simple English Wikipedia store (web tools only);
+#                    answer check: short_answer (aliases, contains <= 3 extra tokens) / numeric
+#   data_analysis -- messy CSV / JSON files + one question with an exact answer (fs + exec);
+#                    answer check: numeric (tolerance 0.01) / short_answer (exact or set)
+#   repo_bugfix   -- small Python repo with 1-2 injected bugs (fs + exec); reward = the hidden test suite
+#                    (command verifier, nonce-checked runner; no pytest needed)
+# Task files on MN5: $OELLM_RL_DATA/tool_envs/ (OELLM_RL_DATA=/gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks).
+# Web store: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/web/simplewiki_v1 (staged to node-local /tmp by the
+# first agent of a node, file-locked; its own port so it does not collide with tool_use.yaml's store).
+# Remote sandbox / limits: see tool_use.yaml (the same sandbox block semantics apply).
+- agent_type: OellmToolUseAgent
+  agent_args:
+    env_id: tool_web_multihop
+    tasks_path: ${OELLM_RL_DATA}/tool_envs/web_multihop_train.jsonl
+    validation_tasks_path: ${OELLM_RL_DATA}/tool_envs/web_multihop_val.jsonl
+    tools: [web]
+    web_autostart:
+      store: /tmp/oellm_rl_web/simplewiki_v1/web.sqlite
+      stage_from: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/web/simplewiki_v1/web.sqlite
+      port: 8766
+    episode:
+      max_turns: 12
+      max_context_tokens: 32768
+      max_tokens_per_turn: 4096
+      max_tool_output_chars: 6000
+    invalid_call_penalty: 0.05
+    tokenizer_path: ${OELLM_RL_TOKENIZER}
+    seed: 0
+  weight: 0.4
+- agent_type: OellmToolUseAgent
+  agent_args:
+    env_id: tool_data_analysis
+    tasks_path: ${OELLM_RL_DATA}/tool_envs/data_analysis_train.jsonl
+    validation_tasks_path: ${OELLM_RL_DATA}/tool_envs/data_analysis_val.jsonl
+    tools: [fs, exec]
+    episode:
+      max_turns: 12
+      max_context_tokens: 32768
+      max_tokens_per_turn: 6144
+      max_tool_output_chars: 6000
+    sandbox:
+      backend: auto
+      timeout_s: 30
+      cpu_time_s: 30
+      memory_mb: 2048
+      max_concurrency: 32
+      workspace_root: /tmp/oellm_rl_ws
+    invalid_call_penalty: 0.05
+    tokenizer_path: ${OELLM_RL_TOKENIZER}
+    seed: 0
+  weight: 0.3
+- agent_type: OellmToolUseAgent
+  agent_args:
+    env_id: tool_repo_bugfix
+    tasks_path: ${OELLM_RL_DATA}/tool_envs/repo_bugfix_train.jsonl
+    validation_tasks_path: ${OELLM_RL_DATA}/tool_envs/repo_bugfix_val.jsonl
+    tools: [fs, exec]
+    episode:
+      max_turns: 20
+      max_context_tokens: 32768
+      max_tokens_per_turn: 6144
+      max_tool_output_chars: 6000
+    sandbox:
+      backend: auto
+      timeout_s: 30
+      cpu_time_s: 30
+      memory_mb: 2048
+      max_concurrency: 32
+      workspace_root: /tmp/oellm_rl_ws
+    invalid_call_penalty: 0.05
+    tokenizer_path: ${OELLM_RL_TOKENIZER}
+    seed: 0
+  weight: 0.3
