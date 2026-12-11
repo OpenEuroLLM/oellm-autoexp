@@ -183,9 +183,10 @@ robust)
       start_b > "$VLW/robust_b2.pid"; echo "restarted server B $(date +%T)" >> "$VLW/robust_events.log"
     ) &
     KILLER=$!
-    # push v1 fails once on server 0 (injected), is retried; collection 1 loses server 1 mid-flight; v2/v3 skip it;
+    # collection 1 loses server 1 mid-flight (requests move to server 0); v2 skips it; push v3 fails once on server 0
+    # (injected) and is retried;
     # it is back for v5 (restarted after collection 3 starts; a fresh server needs ~1 min)
-    ( export OELLM_RL_TEST_FAIL_PUSH=1:0 OELLM_RL_VLLM_PROBE_TIMEOUT=5
+    ( export OELLM_RL_TEST_FAIL_PUSH=3:0 OELLM_RL_VLLM_PROBE_TIMEOUT=5
       rlval_train robust "http://127.0.0.1:8341 1,http://127.0.0.1:8342 1" 7 "$RLW/envs_ngu.yaml" --load "$RLW/ckpt" \
         --no-load-optim --finetune "${NGU_ARGS[@]}" )
     RC=$?

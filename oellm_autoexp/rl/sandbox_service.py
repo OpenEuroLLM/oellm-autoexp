@@ -447,9 +447,13 @@ def serve_in_thread(service: SandboxService, host: str = "127.0.0.1", port: int 
 class SandboxServiceUnavailable(RuntimeError):
     """No sandbox server could take the request (fail loudly; see sandbox_fallback_local)."""
 
+    is_infra_error = True  # Megatron-RL: the episode becomes a dropped infra_error rollout
+
 
 class RemoteLost(RuntimeError):
     """The server holding an episode's workspace stopped answering."""
+
+    is_infra_error = True
 
 
 @dataclasses.dataclass

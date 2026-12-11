@@ -268,7 +268,7 @@ def test_failed_push_is_retried_then_server_dropped(tmp_path, monkeypatch):
         assert a.calls.count("/finish_weight_update") == 1  # the retry only re-pushes server 1
         monkeypatch.setenv("OELLM_RL_TEST_FAIL_PUSH", "1:1,2:1,2:1")  # both attempts of v2 fail
         sync.sync(version=2)
-        assert sync.live == [0] and b.version == "1" and a.version == "2"
+        assert sync.live == [0] and a.version == "2" and b.version != "2"  # b: refit closed as "aborted"
         with pytest.raises(RuntimeError):
             a.shutdown(), b.shutdown()
             a.server_close(), b.server_close()

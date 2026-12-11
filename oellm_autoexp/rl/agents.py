@@ -402,6 +402,9 @@ class OellmToolUseAgent(_RemoteSandboxMixin, RewardOnlyAgent):
                         think_closed=trace.think_closed, workspace=ws, sandbox=sandbox,
                         call_log=ctx.call_log, mock_state=ctx.mock_api.state)
             except Exception as exc:  # a broken verifier must not kill the run
+                if getattr(exc, "is_infra_error", False):  # sandbox server lost: drop, never a 0 reward
+                    logger.warning("infrastructure error verifying task %s: %s", task.get("id"), exc)
+                    raise
                 logger.exception("verifier failed for task %s", task.get("id"))
                 reward, info = 0.0, {"verifier_error": repr(exc)}
             if ctx.extra.get("infra_error"):  # sandbox server lost mid-episode
