@@ -39,7 +39,9 @@ def make(M):
     gate = torch.randn(M, D, device=DEV, dtype=torch.bfloat16)
     up = torch.randn(M, D, device=DEV, dtype=torch.bfloat16)
     out = torch.empty(M, D, device=DEV, dtype=torch.bfloat16)
-    return gate, up, out
+    # the training path's fc1 output is already one contiguous [rows, 2 * ffn] tensor: no cat
+    fused_in = torch.cat((gate, up), -1)
+    return gate, up, out, fused_in
 
 
 def plain(gate, up):
@@ -56,9 +58,9 @@ def reference(gate, up, out):
     out.copy_(act * scale)
 
 
-def compiled(gate, up):
+def compiled(fused_in):
     """The training path: SwiGLU + clamp + bound + (no probs), one torch.compile'd kernel."""
-    return normed_swiglu_impl(torch.cat((gate, up), -1), None, False, LIMIT, EPS, FLOOR)
+    return normed_swiglu_impl(fused_in, None, False, LIMIT, EPS, FLOOR)
 
 
 def main():
@@ -68,11 +70,11 @@ def main():
     print(f"torch {torch.__version__}  {torch.cuda.get_device_name(0)}")
     for M, label in ((8, "decode   M=8"), (64, "decode   M=64"), (4096, "prefill  M=4096"),
                      (81920, "training M=81920 (one rank's dispatched rows, 64k tokens x top5 / EP4)")):
-        gate, up, out = make(M)
+        gate, up, out, fused_in = make(M)
         t_plain = bench(lambda: plain(gate, up))
         t_ref = bench(lambda: reference(gate, up, out))
         try:
-            t_cmp = bench(lambda: compiled(gate, up))
+            t_cmp = bench(lambda: compiled(fused_in))
             cmp_s = f"{t_cmp:8.1f} us"
         except Exception as exc:  # torch.compile unavailable / failed
             t_cmp, cmp_s = float("nan"), f"   n/a ({type(exc).__name__})"
