@@ -99,11 +99,14 @@ def grade_number(answer: str, gold: float | int | str) -> tuple[bool, str | None
 
 # --------------------------------------------------------------------------- multiple choice
 
+# The option letter itself is matched case-sensitively (upper case), except when it stands alone on an
+# "Answer:" line: a case-insensitive letter made "the answer is a bit ..." extract "A".
 _MC_PATTERNS = (
-    re.compile(r"(?i)answer[ \t]*(?:is)?[ \t]*[:：][ \t]*\**[ \t]*\$?\(?([A-J])\)?\b"),
+    re.compile(r"(?i:answer)[ \t]*(?i:is)?[ \t]*[:：][ \t]*\**[ \t]*\$?(?:\\text(?:bf)?\{)?\(?([A-J])\)?\b"),
+    re.compile(r"(?im)^[ \t]*\**answer\**[ \t]*[:：][ \t]*\**\(?([a-j])\)?\**[ \t]*\.?[ \t]*$"),
     re.compile(r"\\boxed\{\s*(?:\\text(?:bf)?\{)?\s*\(?([A-J])\)?\s*\}?\s*\}"),
-    re.compile(r"(?i)answer is[ \t]*\**[ \t]*\(?([A-J])\)?\b"),
-    re.compile(r"(?i)(?:option|choice)[ \t]+\(?([A-J])\)?\b(?: is correct)"),
+    re.compile(r"(?i:answer is)[ \t]*\**[ \t]*\(?([A-J])\)?\b"),
+    re.compile(r"(?i:option|choice)[ \t]+\(?([A-J])\)?\b(?: is correct)"),
 )
 
 

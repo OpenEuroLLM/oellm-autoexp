@@ -472,3 +472,12 @@ def test_runner_chunked_generation_resumes_after_server_loss(tmp_path):
     assert all(s["text"].endswith("\\boxed{4}") and s["completion_tokens"] == 11
                for r in rows for s in r["samples"])
     assert not (out / "aime24" / "partial.jsonl").exists()
+
+
+@pytest.mark.parametrize("text,want", [
+    ("Answer: B", "B"), ("**Answer:** C", "C"), ("Answer: $\\text{D}$", "D"), ("answer: a", "A"),
+    ("The answer is a bit unclear.\nAnswer: (C)", "C"), ("The answer is a bit unclear.", None),
+    ("so the answer is B.", "B"), ("\\boxed{\\text{A}}", "A"), ("Answer: Both are wrong", None),
+    ("Final Answer: $\\boxed{B}$", "B"), ("Answer: c.", "C")])
+def test_extract_choice_letter_case(text, want):
+    assert G.extract_choice(text) == want
