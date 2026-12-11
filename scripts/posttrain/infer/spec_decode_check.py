@@ -87,6 +87,8 @@ def run(a) -> int:
         spec = {"method": "custom_class", "model": "oracle_proposer.RepeatProposer", "num_speculative_tokens": a.k}
     elif a.spec != "none":
         spec = {"method": a.spec, "num_speculative_tokens": a.k}
+        if a.draft_model:  # a separate drafter checkpoint (dflash, eagle3, draft_model)
+            spec["model"] = a.draft_model
         if a.spec in ("ngram", "ngram_gpu"):
             spec.update(prompt_lookup_min=a.lookup_min, prompt_lookup_max=a.lookup_max)
     kw = dict(
@@ -103,12 +105,16 @@ def run(a) -> int:
     llm = LLM(**kw)
     t_up = time.time() - t0
     vocab = llm.llm_engine.model_config.hf_config.vocab_size
-    prompts = make_prompts(a.num_prompts, vocab, a.seed, a.long_every)
+    if a.prompts_file:  # token-id prompts (e.g. real-text document starts), the first --num-prompts
+        prompts = [list(map(int, p)) for p in json.load(open(a.prompts_file))][: a.num_prompts]
+    else:
+        prompts = make_prompts(a.num_prompts, vocab, a.seed, a.long_every)
     if a.only:
         prompts = [prompts[int(i)] for i in a.only.split(",")]
     res = {"args": vars(a), "engine_up_s": t_up, "prompts": prompts, "runs": {}}
     temps = [0.0] + ([1.0] if a.sampled else [])
     for temp in temps:
+        c0 = counters(llm)
         sp = SamplingParams(temperature=temp, max_tokens=a.max_tokens, logprobs=0, detokenize=False,
                             ignore_eos=True, seed=1234 if temp > 0 else None)
         t0 = time.time()
@@ -140,6 +146,17 @@ def run(a) -> int:
             print(f"SPEC_CHECK logprobs_{a.spec}_T{temp} {'PASS' if bad == 0 else 'FAIL'}: {bad} of {len(d)} sampled "
                   f"tokens with |returned - re-scored| > {a.tol} (max {max(d):.2e})")
         print(f"[{a.spec} T={temp}] counters {res['runs'][str(temp)]['counters']}")
+        c1 = res["runs"][str(temp)]["counters"]
+        drafts = (c1.get("vllm:spec_decode_num_drafts") or 0) - (c0.get("vllm:spec_decode_num_drafts") or 0)
+        if drafts:  # this temperature's drafts only (the counters are cumulative over the engine's life)
+            acc = (c1.get("vllm:spec_decode_num_accepted_tokens") or 0) - (
+                c0.get("vllm:spec_decode_num_accepted_tokens") or 0)
+            pos = [x - y for x, y in zip(c1.get("vllm:spec_decode_num_accepted_tokens_per_pos") or [],
+                                         c0.get("vllm:spec_decode_num_accepted_tokens_per_pos") or [0] * a.k)]
+            res["runs"][str(temp)]["acceptance"] = {"drafts": drafts, "accepted": acc, "per_pos": pos,
+                                                   "mean_accepted_len": 1 + acc / drafts}
+            print(f"SPEC_ACCEPT {a.spec} k={a.k} T={temp}: mean accepted length {1 + acc / drafts:.3f} "
+                  f"(drafts {drafts}, accepted {acc}, per position {[round(x / drafts, 3) for x in pos]})")
     with open(a.out, "w") as f:
         json.dump(res, f)
     print(f"wrote {a.out}")
@@ -185,9 +202,11 @@ def main() -> int:
     r.add_argument("--spec", default="none", help="none | ngram | ngram_gpu | mtp | oracle | repeat | <any vLLM method>")
     r.add_argument("--oracle-ref", default="", help="--spec oracle: the reference run's json")
     r.add_argument("--k", type=int, default=3)
+    r.add_argument("--draft-model", default="", help="the drafter checkpoint (--spec dflash / eagle3 / draft_model)")
     r.add_argument("--lookup-min", type=int, default=2)
     r.add_argument("--lookup-max", type=int, default=4)
     r.add_argument("--num-prompts", type=int, default=12)
+    r.add_argument("--prompts-file", default="", help="json list of token-id prompts instead of the generated ones")
     r.add_argument("--max-tokens", type=int, default=96)
     r.add_argument("--max-num-seqs", type=int, default=4)
     r.add_argument("--max-batched", type=int, default=256)
