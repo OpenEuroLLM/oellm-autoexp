@@ -252,3 +252,4 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 **Prefix caching** (vLLM align-mode CKDA / Engram checkpoints: exactness audit, savings for GRPO vs multi-turn, RL server default, routing affinity, regression test): [`prefix_caching.md`](prefix_caching.md).
 
 **DeepInfer on Hopper** (verdict: do not port; vLLM + DSpark for the DeepSeek teacher; slice benchmarks; DSpark refuses PP): [`deepinfer_hopper.md`](deepinfer_hopper.md).
+- Latent reasoning prototypes (RiM / Coconut / CoT / ATF-lite at 1B, and how RiM enters the anneal + RL): [`latent_reasoning.md`](latent_reasoning.md).
