@@ -96,10 +96,21 @@ if [ "$NODE" -ge "$TRAIN" ]; then
   fi
   ( flock 9; echo "http://$ADDR:$PORT ${RL_VLLM_DP:-4}" >> "$ENDPOINTS" ) 9> "$ENDPOINTS.lock"
   echo "[rl_node] server http://$ADDR:$PORT up"
-  # serve until the trainer is done (or the server dies); a dead sandbox service is restarted on the same port and
-  # token (its open workspaces are lost: those episodes end with infra_error, new ones are routed as before)
-  RESTARTS=0
-  while [ ! -e "$DONE" ] && kill -0 $PID 2> /dev/null; do
+  # serve until the trainer is done; a dead sandbox service is restarted on the same port and token (its open
+  # workspaces are lost: those episodes end with infra_error, new ones are routed as before). A dead vLLM server is
+  # restarted too (up to RL_VLLM_RESTARTS times): meanwhile the trainer generates on the other servers; the restarted
+  # one reports its export's weight version, so the next push re-initializes and refits it and it rejoins the pool
+  # (megatron/rl/vllm/weight_sync.py, docs/nucleus_hybrid_posttraining/rl_validation.md)
+  RESTARTS=0 VLLM_RESTARTS=0
+  while [ ! -e "$DONE" ]; do
+    if ! kill -0 $PID 2> /dev/null; then
+      VLLM_RESTARTS=$(( VLLM_RESTARTS + 1 ))
+      [ "$VLLM_RESTARTS" -le "${RL_VLLM_RESTARTS:-3}" ] || { echo "[rl_node] vLLM died $VLLM_RESTARTS times, giving up" >&2; break; }
+      echo "[rl_node] vLLM died (restart $VLLM_RESTARTS), see $LOG" >&2
+      rm -f /dev/shm/oellm_engram_* 2> /dev/null
+      "${VLLM_PIN[@]}" bash scripts/posttrain/rl/vllm_server.sh "${RL_VLLM_MODEL:?}" "$PORT" >> "$LOG" 2>&1 &
+      PID=$!
+    fi
     if [ -n "$SBX_PID" ] && ! kill -0 "$SBX_PID" 2> /dev/null; then
       RESTARTS=$(( RESTARTS + 1 ))
       echo "[rl_node] sandbox service died (restart $RESTARTS), see $SBX_LOG" >&2

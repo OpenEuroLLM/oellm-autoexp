@@ -19,6 +19,9 @@
 #        and token_mean loss aggregation on hash_coin rewards (docs/nucleus_hybrid_posttraining/rl_algorithms.md).
 #        GPUs: RL_TRAIN_GPUS (0,1) / RL_SERVER_GPUS (2,3) / RL_SERVER_DP (2); the server may share a trainer GPU.
 # sft    scripts/posttrain/sft/sft_smoke.sh (the ChatML SFT path on the same tiny model).
+# rlval  RL validation on the rl suite's tiny model (rl_validation_suite.sh; RLVAL_SUITES="allon robust resume
+#        async"): everything on at once, vLLM server / sandbox / weight-push failures, checkpoint-resume, full async
+#        RL. Runs the rl suite's preparation; RL_MODES=none skips its own modes.
 # anneal scripts/posttrain/anneal/masked_anneal_smoke.sh (masked chat documents in a pretraining blend; not in the
 #        default suite list).
 #
@@ -136,7 +139,7 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
 fi
 
 # ------------------------------------------------------------------ rl
-if [[ ",$SUITES," == *",rl,"* ]]; then
+if [[ ",$SUITES," == *",rl,"* ]] || [[ ",$SUITES," == *",rlval,"* ]]; then
   note "== rl"
   source scripts/posttrain/gpu_tests/tiny_ambitious_args.sh
   # the main run's code-path switches (its config's backend.env), as sft_smoke.sh sets them
@@ -183,6 +186,7 @@ EOF
 EOF
   LOG=$RLW/vllm.log
   for MODE in ${RL_MODES:-disk nccl}; do
+    [ "$MODE" = none ] && continue
     PORT=8320; [ "$MODE" = nccl ] && PORT=8321; [ "$MODE" = ngu ] && PORT=8322
     [ "$MODE" = replay_full ] && PORT=8323; [ "$MODE" = replay_threshold ] && PORT=8324
     [ "$MODE" = async ] && PORT=8325; [ "$MODE" = tldr ] && PORT=8326
@@ -263,6 +267,11 @@ PY
     fi
     stop_server "$PID"
   done
+fi
+
+# ------------------------------------------------------------------ rlval
+if [[ ",$SUITES," == *",rlval,"* ]]; then
+  source scripts/posttrain/gpu_tests/rl_validation_suite.sh
 fi
 
 # ------------------------------------------------------------------ sft
