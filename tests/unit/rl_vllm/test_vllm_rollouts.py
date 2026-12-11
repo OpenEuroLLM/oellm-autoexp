@@ -107,8 +107,7 @@ def test_vllm_remote_roundtrip():
                         enable_thinking=False)
     remote._setup()
     remote._tokenizer.chat_template = template.read_text()  # the served export carries it
-    remote._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    remote._sems = [asyncio.Semaphore(4), asyncio.Semaphore(4)]
+    remote.transport = httpx.MockTransport(handler)
     remote.set_generation_epoch(7)
     req = InferenceRequest(prompt=[LLMChatMessage(role="user", content="2+2?")],
                            # a dict: Megatron-RL imports its own GenericGenerationArgs as megatron.rl.__init__
@@ -131,11 +130,14 @@ def test_vllm_remote_roundtrip():
 
 class _Stub(http.server.BaseHTTPRequestHandler):
     calls: list = []
+    version = None
 
     def do_POST(self):  # noqa: N802
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n)) if n else None
         type(self).calls.append((self.path, body))
+        if self.path == "/finish_weight_update":
+            type(self).version = body["weight_version"]
         if self.path == "/update_weights":
             from safetensors import safe_open
 
@@ -148,6 +150,11 @@ class _Stub(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.end_headers()
         self.wfile.write(b"{}")
+
+    def do_GET(self):  # noqa: N802  (/weight_info: the push's health probe)
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"weight_version": type(self).version}).encode())
 
     def log_message(self, *a):
         pass
@@ -178,6 +185,8 @@ def test_disk_push(tmp_path, monkeypatch):
     sync.mode, sync.rank, sync.version, sync.comm = "disk", 0, 0, None
     sync.gatherer, sync.converter = _FakeGatherer(), _FakeConverter()
     sync.servers = [ws.VLLMServerControl(url)]
+    sync.server_workers = [1]
+    sync._init_failure_state()
     torch_cuda_is_cuda = torch.Tensor.is_cuda
     try:
         sync.sync(version=3)
@@ -279,8 +288,8 @@ def test_vllm_remote_prefix_affinity():
     remote._setup()
     template = Path(__file__).resolve().parents[3] / "oellm_autoexp/hf_export/chat_template_oellm.jinja"
     remote._tokenizer.chat_template = template.read_text()
-    remote._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    remote._sems = [asyncio.Semaphore(64) for _ in range(3)]
+    remote.transport = httpx.MockTransport(handler)
+    remote.max_concurrency = 64
     gen = dict(temperature=1.0, top_p=0.0, top_k=-1, max_tokens=8)
 
     def req(content, key=None):

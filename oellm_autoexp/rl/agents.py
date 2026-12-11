@@ -437,11 +437,16 @@ class OellmToolUseAgent(_RemoteSandboxMixin, RewardOnlyAgent):
 
     async def prepare_group_rollout(self, request: GroupedRolloutRequest | RolloutRequest
                                     ) -> GroupRolloutParams:
-        task = self.get_dataset(request.validation).sample()
+        return self.params_for_task(request, self.get_dataset(request.validation).sample())
+
+    def params_for_task(self, request, task: dict) -> GroupRolloutParams:
+        """Episode / rollout builders for one task row (also rebuilds NGU carry-over prompts
+        from an RL checkpoint, megatron/rl/rl_state.py)."""
         return GroupRolloutParams(
             run_episode=functools.partial(self.run_task_episode, task,
                                           request.inference_interface, request.generation_args),
             build_rollout=functools.partial(self._build_rollout, request, task),
+            task=task,
         )
 
     # ---------------------------------------------------------------- evaluation

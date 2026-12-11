@@ -87,6 +87,16 @@ class TaskSet:
             self._order.reverse()
         return self.tasks[self._order.pop()]
 
+    def state_dict(self) -> dict:
+        """Sampler position (RL checkpoint state): RNG state + the rest of the current epoch."""
+        return {"rng": self._rng.getstate(), "order": list(self._order), "n": len(self.tasks)}
+
+    def load_state_dict(self, state: dict) -> None:
+        if state.get("n") != len(self.tasks):
+            raise ValueError(f"task set changed size ({state.get('n')} -> {len(self.tasks)})")
+        self._rng.setstate(state["rng"])
+        self._order = list(state["order"])
+
     def first(self, n: int) -> list[dict]:
         return self.tasks[:n]
 
