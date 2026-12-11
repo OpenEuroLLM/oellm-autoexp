@@ -7842,6 +7842,38 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=None,
         element_type=None,
     ),
+    "qat_format": MegatronArgMetadata(
+        arg_type=str,
+        default="none",
+        help="Quantization-aware training (megatron/core/quantization/int4_fake_quant.py): fake-quantize the --qat-targets weights after every Megatron-FSDP parameter all-gather (forward and backward see them, straight-through gradient to the fp32 main weights). none | q4_k_m (llama.cpp Q4_K_M: Q4_K, the ffn_down tensors it stores as Q6_K per --qat-q6k-tensors) | q4_k | q6_k | q4_0 | q5_0 | q8_0 | sym<g> | asym<g> (INT4 RTN, groups of g).",
+        choices=None,
+        nargs=None,
+        element_type=None,
+    ),
+    "qat_q6k_tensors": MegatronArgMetadata(
+        arg_type=str,
+        default="skip",
+        help="--qat-format q4_k_m: the ffn_down tensors llama.cpp Q4_K_M stores as Q6_K (use_more_bits layers): not fake-quantized (skip), Q6_K, or Q4_K.",
+        choices=("skip", "q6_k", "q4_k"),
+        nargs=None,
+        element_type=None,
+    ),
+    "qat_start_iter": MegatronArgMetadata(
+        arg_type=int,
+        default=0,
+        help="First iteration (completed steps) whose forward runs fake-quantized.",
+        choices=None,
+        nargs=None,
+        element_type=None,
+    ),
+    "qat_targets": MegatronArgMetadata(
+        arg_type=list,
+        default=["experts"],
+        help="Weights --qat-format applies to (routed experts by default).",
+        choices=("experts", "shared_experts", "attention", "dense_mlp"),
+        nargs="+",
+        element_type=str,
+    ),
     "qk_clip": MegatronArgMetadata(
         arg_type=bool,
         default=False,
@@ -16542,6 +16574,30 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
     ),
     "q_lora_rank": MegatronActionSpec(
         option_strings=("--q-lora-rank",), action_type="store", nargs=None, const=None, default=None
+    ),
+    "qat_format": MegatronActionSpec(
+        option_strings=("--qat-format",),
+        action_type="store",
+        nargs=None,
+        const=None,
+        default="none",
+    ),
+    "qat_q6k_tensors": MegatronActionSpec(
+        option_strings=("--qat-q6k-tensors",),
+        action_type="store",
+        nargs=None,
+        const=None,
+        default="skip",
+    ),
+    "qat_start_iter": MegatronActionSpec(
+        option_strings=("--qat-start-iter",), action_type="store", nargs=None, const=None, default=0
+    ),
+    "qat_targets": MegatronActionSpec(
+        option_strings=("--qat-targets",),
+        action_type="store",
+        nargs="+",
+        const=None,
+        default=["experts"],
     ),
     "qk_clip": MegatronActionSpec(
         option_strings=("--qk-clip",), action_type="store_true", nargs=0, const=True, default=False

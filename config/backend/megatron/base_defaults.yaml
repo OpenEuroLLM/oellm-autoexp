@@ -975,6 +975,11 @@ pytorch_profiler_collect_callstack: false  # Collect callstack in pytorch profil
 pytorch_profiler_collect_chakra: false  # Collect chakra trace in pytorch profiler.
 pytorch_profiler_collect_shapes: false  # Collect tensor shape in pytorch profiler.
 q_lora_rank: null  # Rank of Query tensor's low rank representation.
+qat_format: none  # Quantization-aware training (megatron/core/quantization/int4_fake_quant.py): fake-quantize the --qat-targets weights after every Megatron-FSDP parameter all-gather (forward and backward see them, straight-through gradient to the fp32 main weights). none | q4_k_m (llama.cpp Q4_K_M: Q4_K, the ffn_down tensors it stores as Q6_K per --qat-q6k-tensors) | q4_k | q6_k | q4_0 | q5_0 | q8_0 | sym<g> | asym<g> (INT4 RTN, groups of g).
+qat_q6k_tensors: skip  # choices: ['skip', 'q6_k', 'q4_k'] | --qat-format q4_k_m: the ffn_down tensors llama.cpp Q4_K_M stores as Q6_K (use_more_bits layers): not fake-quantized (skip), Q6_K, or Q4_K.
+qat_start_iter: 0  # First iteration (completed steps) whose forward runs fake-quantized.
+qat_targets:  # choices: ['experts', 'shared_experts', 'attention', 'dense_mlp'] | Weights --qat-format applies to (routed experts by default).
+- experts
 qk_clip: false  # Whether to clip the query and key weights. Needed for Muon MLA Model training.
 qk_clip_alpha: 0.5  # The balancing alpha for qk-clip. Q = Q * (eta ** alpha)
 qk_clip_threshold: 100  # The balancing threshold for qk-clip. eta = min(threshold / max_attention_logits, 1.0)

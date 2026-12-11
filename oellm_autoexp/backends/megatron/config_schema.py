@@ -3987,6 +3987,27 @@ class MegatronConfig(ConfigInterface):
     # quantization-aware training for W4A16 deployment).
     fsdp_param_gather_format: Literal["fp8", "int4"] = "fp8"
 
+    # Quantization-aware training (megatron/core/quantization/int4_fake_quant.py): fake-
+    # quantize the --qat-targets weights after every Megatron-FSDP parameter all-gather
+    # (forward and backward see them, straight-through gradient to the fp32 main weights).
+    # none | q4_k_m (llama.cpp Q4_K_M: Q4_K, the ffn_down tensors it stores as Q6_K per
+    # --qat-q6k-tensors) | q4_k | q6_k | q4_0 | q5_0 | q8_0 | sym<g> | asym<g> (INT4 RTN,
+    # groups of g).
+    qat_format: str = "none"
+
+    # Weights --qat-format applies to (routed experts by default).
+    qat_targets: (
+        list[Literal["experts", "shared_experts", "attention", "dense_mlp"]]
+        | Literal["experts", "shared_experts", "attention", "dense_mlp"]
+    ) = field(default_factory=lambda: ["experts"])
+
+    # First iteration (completed steps) whose forward runs fake-quantized.
+    qat_start_iter: int = 0
+
+    # --qat-format q4_k_m: the ffn_down tensors llama.cpp Q4_K_M stores as Q6_K (use_more_bits
+    # layers): not fake-quantized (skip), Q6_K, or Q4_K.
+    qat_q6k_tensors: Literal["skip", "q6_k", "q4_k"] = "skip"
+
     # Specifies the number of elements to communicate at once during FSDP (Fully Sharded Data
     # Parallel) operations. This flag also affects FSDP all-gather prefetch behavior. Setting
     # a larger value increases the communication buffer size, while a smaller value disables
