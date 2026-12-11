@@ -248,12 +248,40 @@ def convert_chat(e: dict, fi: int, ri: int, row: dict, sft) -> dict:
     return d
 
 
+def _strip_constraint_text(prompt: str, ver: dict) -> str:
+    """IF tasks: remove the constraint descriptions (the official classes' templated sentences, found
+    verbatim in ~96 % of IF_multi / Nemotron-RL-IF prompts) before matching. Otherwise the shared
+    templates match IFEval / IFBench / LiveBench-IF references and drop tasks whose base prompt is
+    clean."""
+    if ver.get("type") != "ifeval":
+        return prompt
+    import random
+
+    from oellm_autoexp.rl.rewards import ifeval_official
+
+    for c in ver.get("constraints", []):
+        if c.get("type") != "official" or c.get("suite") == "rlvr":
+            continue
+        state = random.getstate()
+        try:
+            random.seed(0)
+            desc = ifeval_official.registry(c["suite"])[c["id"]](c["id"]).build_description(**c.get("kwargs", {}))
+        except Exception:  # noqa: BLE001 - a description we cannot rebuild is simply not stripped
+            continue
+        finally:
+            random.setstate(state)
+        desc = (desc or "").strip().rstrip(".")
+        if len(desc) > 10:
+            prompt = prompt.replace(desc, " ")
+    return prompt
+
+
 def texts_for_decon(d: dict) -> list[str]:
     """Prompt-side texts (user / system turns, task prompt) and the reference / assistant text,
     matched separately (traces/decontam.py: long answers must not dilute a copied prompt)."""
     parts = []
     if d.get("prompt"):
-        parts.append(d["prompt"])
+        parts.append(_strip_constraint_text(d["prompt"], d.get("verifier") or {}))
     for m in d.get("messages") or []:
         c = m.get("content") or ""
         if c:
