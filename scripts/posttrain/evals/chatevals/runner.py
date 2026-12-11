@@ -46,11 +46,16 @@ class TaskRun:
     ks: tuple[int, ...] = (1,)
     limit: int | None = None
     thinking: bool | None = True
+    presence_penalty: float | None = None
+    # generate each sample in segments of <= chunk_tokens (continued from the generated token ids;
+    # a fresh random continuation is a sample from the same distribution): a killed server loses
+    # one segment, not the sample (login-node GPUs, Slurm time limits); None = one request per item
+    chunk_tokens: int | None = None
 
 
 def load_profile(suite: Mapping[str, Any], profile: str, tasks: Sequence[str] | None = None,
                  limit: int | None = None, max_tokens_cap: int | None = None,
-                 n_override: int | None = None) -> list[TaskRun]:
+                 n_override: int | None = None, chunk_tokens: int | None = None) -> list[TaskRun]:
     """Suite YAML (config/eval_tasks/chat_suite_v1.yaml) -> TaskRuns of one profile."""
     try:
         prof = suite["profiles"][profile]
@@ -70,6 +75,8 @@ def load_profile(suite: Mapping[str, Any], profile: str, tasks: Sequence[str] | 
             tr.max_tokens = min(tr.max_tokens, max_tokens_cap)
         if n_override:
             tr.n = n_override
+        if chunk_tokens:
+            tr.chunk_tokens = chunk_tokens
         tr.ks = tuple(k for k in tr.ks if k <= tr.n) or (1,)
         if tr.style not in get_task(name).styles:
             raise ValueError(f"{name}: style {tr.style!r} not in {get_task(name).styles}")
@@ -110,9 +117,20 @@ def build_prompt(task: Task, rec: Mapping[str, Any], tr: TaskRun, renderer) -> t
     return renderer.text(req.text), req
 
 
+class ServerLost(RuntimeError):
+    """The inference server stopped answering; the run stops (rerun to resume)."""
+
+
+def _extra(tr: TaskRun) -> dict | None:
+    return {"presence_penalty": tr.presence_penalty} if tr.presence_penalty else None
+
+
 def generate(task: Task, recs: list[dict], tr: TaskRun, client, renderer, out_dir: Path,
              concurrency: int = 64, seed: int = 0) -> list[dict]:
     """Samples for every record not yet in ``samples.jsonl`` (resumable)."""
+    if tr.chunk_tokens:
+        return generate_chunked(task, recs, tr, client, renderer, out_dir,
+                                concurrency=concurrency * max(1, tr.n), seed=seed)
     path = out_dir / "samples.jsonl"
     done = {r["id"]: r for r in _read_jsonl(path) if len(r.get("samples", [])) >= tr.n
             or r.get("error")}
@@ -134,8 +152,10 @@ def generate(task: Task, recs: list[dict], tr: TaskRun, client, renderer, out_di
             return row
         out = client.complete(ids, n=tr.n, max_tokens=budget, temperature=tr.temperature,
                               top_p=tr.top_p, top_k=tr.top_k, min_p=tr.min_p,
-                              seed=_seed(tr.task, str(rec["id"]), seed), stop=req.stop)
+                              seed=_seed(tr.task, str(rec["id"]), seed), stop=req.stop,
+                              extra=_extra(tr))
         for s in out["samples"]:
+            s.pop("token_ids", None)
             s["completion_tokens"] = renderer.count(s["text"])
         row["samples"] = out["samples"]
         return row
@@ -158,6 +178,132 @@ def generate(task: Task, recs: list[dict], tr: TaskRun, client, renderer, out_di
                     dt = time.time() - t0
                     log.info("%s: %d/%d items, %.0f tok/s", tr.task, counter["done"], len(todo),
                              counter["tokens"] / max(dt, 1e-6))
+    return [done[r["id"]] for r in recs if r["id"] in done]
+
+
+def generate_chunked(task: Task, recs: list[dict], tr: TaskRun, client, renderer, out_dir: Path,
+                     concurrency: int = 256, seed: int = 0) -> list[dict]:
+    """Like :func:`generate`, one request per sample and segment of <= ``tr.chunk_tokens``.
+
+    Segment state goes to ``partial.jsonl`` ({id, si, ids, text, finish_reason, done}; the last
+    line of an (id, si) wins); an item moves to ``samples.jsonl`` once its n samples are done.
+    Needs a server that returns generated token ids (vLLM ``return_token_ids``); without them
+    the text is re-tokenized. Stops with :class:`ServerLost` when the server goes away.
+    """
+    path, ppath = out_dir / "samples.jsonl", out_dir / "partial.jsonl"
+    done = {r["id"]: r for r in _read_jsonl(path) if len(r.get("samples", [])) >= tr.n
+            or r.get("error")}
+    state: dict[tuple[str, int], dict] = {}
+    for r in _read_jsonl(ppath):
+        if r.get("id") not in done:
+            state[(r["id"], int(r["si"]))] = r
+    todo = [r for r in recs if r["id"] not in done]
+    log.info("%s: %d items, %d done, %d to generate (n=%d, max_tokens=%d, segments of %d, "
+             "%d samples resumed)", tr.task, len(recs), len(done), len(todo), tr.n, tr.max_tokens,
+             tr.chunk_tokens, len(state))
+    lock = threading.Lock()
+    lost = threading.Event()
+    t0 = time.time()
+    counter = {"done": 0, "tokens": 0, "fails": 0}
+    prompts: dict[str, tuple[list[int], Any]] = {}
+
+    def prompt_of(rec: dict) -> tuple[list[int], Any]:
+        with lock:
+            hit = prompts.get(rec["id"])
+        if hit is None:
+            hit = build_prompt(task, rec, tr, renderer)
+            with lock:
+                prompts[rec["id"]] = hit
+        return hit
+
+    def finish_item(rec: dict, ids: list[int], fh) -> None:
+        samples = []
+        for si in range(tr.n):
+            st = state[(rec["id"], si)]
+            samples.append({"text": st["text"], "finish_reason": st["finish_reason"],
+                            "completion_tokens": len(st["ids"]), "segments": st.get("seg", 1)})
+        row = {"id": rec["id"], "prompt_tokens": len(ids), "max_tokens": tr.max_tokens,
+               "samples": samples}
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        fh.flush()
+        done[rec["id"]] = row
+        counter["done"] += 1
+
+    def one(rec: dict, si: int, fh, pfh) -> None:
+        ids, req = prompt_of(rec)
+        key = (rec["id"], si)
+        while not lost.is_set():
+            with lock:
+                st = dict(state.get(key) or {"id": rec["id"], "si": si, "ids": [], "text": "",
+                                             "finish_reason": None, "done": False, "seg": 0})
+            if st["done"]:
+                break
+            budget = tr.max_tokens - len(st["ids"])
+            if client.max_model_len:
+                budget = min(budget, client.max_model_len - len(ids) - len(st["ids"]))
+            if budget < 1:
+                st.update(done=True, finish_reason="length")
+            else:
+                if len(ids) + 16 > (client.max_model_len or 1 << 30):
+                    with lock:
+                        row = {"id": rec["id"], "prompt_tokens": len(ids),
+                               "error": f"prompt too long ({len(ids)} tokens)"}
+                        fh.write(json.dumps(row) + "\n")
+                        fh.flush()
+                        done[rec["id"]] = row
+                    return
+                try:
+                    out = client.complete(ids + st["ids"], n=1, max_tokens=min(budget, tr.chunk_tokens),
+                                          temperature=tr.temperature, top_p=tr.top_p, top_k=tr.top_k,
+                                          min_p=tr.min_p, stop=req.stop,
+                                          seed=_seed(tr.task, f"{rec['id']}/{si}/{st['seg']}", seed),
+                                          extra={**(_extra(tr) or {}), "return_token_ids": True})
+                except Exception as e:  # noqa: BLE001
+                    with lock:
+                        counter["fails"] += 1
+                    if not client.healthy():
+                        lost.set()
+                        log.error("%s: server lost (%s)", tr.task, e)
+                        return
+                    log.error("%s/%s/%d: %s", tr.task, rec["id"], si, e)
+                    return
+                smp = out["samples"][0]
+                new = smp.get("token_ids")
+                if new is None:
+                    new = renderer.tok.encode(smp["text"], add_special_tokens=False)
+                fin = smp.get("finish_reason")
+                st["ids"] = st["ids"] + list(new)
+                st["text"] = st["text"] + smp["text"]
+                st["seg"] += 1
+                st["finish_reason"] = fin
+                if fin != "length" or len(st["ids"]) >= tr.max_tokens:
+                    st["done"] = True
+            with lock:
+                state[key] = st
+                pfh.write(json.dumps(st, ensure_ascii=False) + "\n")
+                pfh.flush()
+                counter["tokens"] += len(st["ids"]) if st["done"] else 0
+                if st["done"] and all(state.get((rec["id"], j), {}).get("done") for j in range(tr.n)) \
+                        and rec["id"] not in done:
+                    finish_item(rec, ids, fh)
+                    if counter["done"] % 20 == 0 or counter["done"] == len(todo):
+                        dt = time.time() - t0
+                        log.info("%s: %d/%d items, %.0f tok/s (finished samples)", tr.task,
+                                 counter["done"], len(todo), counter["tokens"] / max(dt, 1e-6))
+
+    with path.open("a", encoding="utf-8") as fh, ppath.open("a", encoding="utf-8") as pfh, \
+            ThreadPoolExecutor(max(1, concurrency)) as ex:
+        futs = [ex.submit(one, r, si, fh, pfh) for r in todo for si in range(tr.n)]
+        for fut in as_completed(futs):
+            try:
+                fut.result()
+            except Exception as e:  # noqa: BLE001
+                log.error("%s: %s", tr.task, e)
+    if lost.is_set():
+        raise ServerLost(f"{tr.task}: server lost after {counter['done']} items "
+                         f"({counter['fails']} failed requests); rerun to resume")
+    if len(done) == len(recs) and ppath.exists():
+        ppath.unlink()  # every item is in samples.jsonl
     return [done[r["id"]] for r in recs if r["id"] in done]
 
 
@@ -322,6 +468,9 @@ def run_suite(runs: list[TaskRun], data_dir: str, out: Path, client, renderer, *
         else:
             conc = max(1, concurrency_seqs // max(1, tr.n))
             rows = generate(task, recs, tr, client, renderer, tdir, concurrency=conc, seed=seed)
+            if len(rows) < len(recs):
+                log.warning("%s: %d/%d items generated (failed requests); rerun to resume",
+                            tr.task, len(rows), len(recs))
         graded = grade(task, recs, rows, tr, tdir, sandbox_require, workspace_root)
         m = task_metrics(task, graded, tr, len(recs))
         (tdir / "metrics.json").write_text(json.dumps(m, indent=1, default=str))

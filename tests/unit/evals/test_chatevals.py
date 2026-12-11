@@ -426,3 +426,49 @@ def test_chat_launch_composes_in_a_run_autoexp_dry_run(tmp_path):
     assert f"scripts/posttrain/evals/chat_job.sh {d}/job.json" in sb
     with pytest.raises(SystemExit):
         chat_launch.validate(chat_launch.apply_sets(dict(spec), ["model.kind=bad"]))
+
+
+class ChunkClient:
+    """Fake server: each sample is the word list 'w0 w1 ... w9 \\boxed{4}' (one token per word);
+    returns token ids; ``die_after`` requests later it stops answering (a killed login server)."""
+    model, max_model_len = "fake", 4096
+
+    def __init__(self, die_after=None):
+        self.calls, self.die_after, self.alive = 0, die_after, True
+
+    def healthy(self):
+        return self.alive
+
+    def complete(self, ids, *, n, max_tokens, extra=None, **kw):
+        assert n == 1 and extra and extra.get("return_token_ids")
+        if self.die_after is not None and self.calls >= self.die_after:
+            self.alive = False
+            raise ConnectionError("server gone")
+        self.calls += 1
+        words = [f"w{i} " for i in range(10)] + ["\\boxed{4}"]
+        pos = len(ids) - 11  # FakeRenderer prompt = 11 tokens
+        chunk = words[pos:pos + max_tokens]
+        fin = "stop" if pos + len(chunk) >= len(words) else "length"
+        return {"samples": [{"text": "".join(chunk), "finish_reason": fin,
+                             "token_ids": [100 + pos + i for i in range(len(chunk))]}]}
+
+
+def test_runner_chunked_generation_resumes_after_server_loss(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "aime24.jsonl").write_text("\n".join(json.dumps(
+        {"id": f"a/{i}", "problem": "2+2", "answer": "4"}) for i in range(2)))
+    runs = [runner.TaskRun(task="aime24", n=2, max_tokens=64, chunk_tokens=4, thinking=False)]
+    out = tmp_path / "out"
+    dying = ChunkClient(die_after=5)  # 4 samples x 3 segments = 12 requests needed
+    with pytest.raises(runner.ServerLost):
+        runner.run_suite(runs, str(data), out, dying, FakeRenderer(), concurrency_seqs=1)
+    assert (out / "aime24" / "partial.jsonl").exists()
+    fresh = ChunkClient()
+    m = runner.run_suite(runs, str(data), out, fresh, FakeRenderer(), concurrency_seqs=1)[0]
+    assert dying.calls + fresh.calls == 12  # no segment generated twice
+    assert m["items"] == 2 and m["score"] == pytest.approx(1.0)
+    rows = [json.loads(x) for x in (out / "aime24" / "samples.jsonl").read_text().splitlines()]
+    assert all(s["text"].endswith("\\boxed{4}") and s["completion_tokens"] == 11
+               for r in rows for s in r["samples"])
+    assert not (out / "aime24" / "partial.jsonl").exists()

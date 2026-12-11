@@ -45,6 +45,11 @@ def main(argv=None) -> int:
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--max-tokens-cap", type=int, default=None)
     ap.add_argument("--n", type=int, default=None, help="override samples per prompt")
+    ap.add_argument("--chunk-tokens", type=int, default=None,
+                    help="generate each sample in segments of this many tokens (resumable per "
+                         "segment; for servers that get killed, e.g. MN5 login GPUs)")
+    ap.add_argument("--presence-penalty", type=float, default=None,
+                    help="override the profile's presence_penalty (Qwen3 instruct: 1.5)")
     ap.add_argument("--concurrency", type=int, default=256, help="sequences in flight")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--sandbox-require", default="net,fs",
@@ -60,7 +65,11 @@ def main(argv=None) -> int:
     runner.setup_logging()
     suite = yaml.safe_load(Path(args.suite).read_text())
     tasks = [t for t in (args.tasks or "").split(",") if t] or None
-    runs = runner.load_profile(suite, args.profile, tasks, args.limit, args.max_tokens_cap, args.n)
+    runs = runner.load_profile(suite, args.profile, tasks, args.limit, args.max_tokens_cap, args.n,
+                               args.chunk_tokens)
+    if args.presence_penalty is not None:
+        for r in runs:
+            r.presence_penalty = args.presence_penalty or None
     if args.thinking is not None:
         for r in runs:
             r.thinking = {"on": True, "off": False, "default": None}[args.thinking]
@@ -92,11 +101,23 @@ def main(argv=None) -> int:
               "profile": args.profile, "suite": args.suite, "data_dir": args.data_dir,
               "base_url": args.base_url}
     req = tuple(x for x in args.sandbox_require.split(",") if x)
-    metrics = runner.run_suite(runs, args.data_dir, Path(args.out), client, renderer,
-                               concurrency_seqs=args.concurrency, seed=args.seed,
-                               sandbox_require=req, workspace_root=args.workspace_root,
-                               header=header, grade_only=args.grade_only)
+    try:
+        metrics = runner.run_suite(runs, args.data_dir, Path(args.out), client, renderer,
+                                   concurrency_seqs=args.concurrency, seed=args.seed,
+                                   sandbox_require=req, workspace_root=args.workspace_root,
+                                   header=header, grade_only=args.grade_only)
+    except runner.ServerLost as e:
+        print(f"[chat_eval] {e}", file=sys.stderr)
+        return 75  # EX_TEMPFAIL: the caller restarts the server and reruns
     print(json.dumps({m["task"]: m["score"] for m in metrics}, indent=1))
+    incomplete = [m["task"] for m in metrics
+                  if m["items"] + m["items_failed"] < m["items_expected"]]
+    marker = Path(args.out) / "COMPLETE"
+    if incomplete:
+        marker.unlink(missing_ok=True)
+        print(f"[chat_eval] incomplete: {incomplete}; rerun to resume", file=sys.stderr)
+        return 75
+    marker.write_text(",".join(m["task"] for m in metrics) + "\n")
     return 0
 
 

@@ -72,6 +72,14 @@ class CompletionClient:
         with urllib.request.urlopen(req, timeout=timeout or self.timeout_s) as resp:
             return json.loads(resp.read().decode())
 
+    def healthy(self, timeout: float = 10.0) -> bool:
+        """Whether the server still answers (``/models``; ``/health`` is not under /v1)."""
+        try:
+            self._req("/models", timeout=timeout)
+            return True
+        except Exception:  # noqa: BLE001
+            return False
+
     def _discover(self, model: str | None) -> None:
         cards = self._req("/models", timeout=60).get("data", [])
         card = next((c for c in cards if c.get("id") == model), cards[0] if cards else None)
@@ -105,7 +113,9 @@ class CompletionClient:
                 out = self._req("/completions", payload)
                 choices = sorted(out["choices"], key=lambda c: c.get("index", 0))
                 return {"samples": [{"text": c.get("text", ""),
-                                     "finish_reason": c.get("finish_reason")} for c in choices],
+                                     "finish_reason": c.get("finish_reason"),
+                                     **({"token_ids": c["token_ids"]} if c.get("token_ids") is not None
+                                        else {})} for c in choices],
                         "usage": out.get("usage", {})}
             except urllib.error.HTTPError as e:
                 body = e.read().decode(errors="replace")[:500]
