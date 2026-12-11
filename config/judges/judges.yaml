@@ -1,0 +1,14 @@
+# Judge models per role (judges.md §2 rule: never evaluate with the judge we optimize against; never let a family
+# judge its own traces). Endpoints are given at run time (--judge-url / OELLM_JUDGE_URL); here only identities.
+version: 2026-12-11
+roles:
+  # local plumbing / meta-eval tests only (fits one H100 or the 3090 Ti)
+  test:
+    model: Qwen3-8B            # /gpfs/projects/ehpc533/models/Qwen3-8B
+    chat_template_kwargs: {enable_thinking: false}
+  # J-eval (Arena-Hard-v2 / AlpacaEval-LC style), two families averaged [open: pick after J0 numbers]
+  eval: [GLM-5.3, Kimi-K3.1-Pro]
+  # J-reward / J-data (rubric judging), a third family [open]
+  reward: DeepSeek-V4.1-Flash-1017
+  # held-out judge for the gaming monitor (judges.md §5) [open]
+  heldout: MiniMax-M3.1-Flash

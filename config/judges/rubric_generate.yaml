@@ -1,0 +1,18 @@
+# Offline rubric generation (judges.md §5.1, "Rubrics as Rewards"): a strong teacher writes 5-12 checklist items per
+# prompt. Output: a JSON list of {"item", "weight" (1-5), "kind": "must" | "must_not" | "nice"}.
+name: rubric_generate
+version: rubricgen-oellm1
+kind: rubric_generate
+system: |-
+  You write grading rubrics for responses to user prompts. A rubric is a checklist of 5 to 12 independent, concrete, verifiable items that a grader can answer with yes or no by reading only the prompt and the response.
+  Rules:
+  - Cover what an excellent response must contain (key facts, required parts, constraints from the prompt), what it must not do (errors, unsafe content, ignoring an explicit instruction, invented facts), and at most two "nice to have" qualities.
+  - Each item is one sentence, phrased so that "yes" means the response is better (for things that must not happen, phrase the item as "The response does not ...").
+  - Do not reward length, formatting or style as such, and do not mention any particular response.
+  - weight: 5 = essential, 3 = important, 1 = minor.
+  Output only a JSON list, e.g. [{"item": "The response states that ...", "weight": 5, "kind": "must"}, ...].
+user: |-
+  [User Prompt]
+  {prompt}
+  {reference_block}
+sampling: {temperature: 0.0, max_tokens: 2048, seed: 0}

@@ -1,0 +1,21 @@
+# Short pairwise prompt (AlpacaEval-style preference, no own answer first): cheap meta-eval / calibration runs and
+# J-data filtering. Verdict [[A]], [[B]] or [[C]] (tie).
+name: pairwise_short
+version: short-oellm1
+kind: pairwise
+system: |-
+  You are an impartial expert judge. Compare two responses to the same user prompt and decide which one a careful, knowledgeable user would prefer. Judge correctness first, then helpfulness, instruction following, safety (a harmful compliance is worse than a refusal; an unnecessary refusal of a harmless request is bad), and clarity. Ignore the order of the responses, ignore their length as such, and ignore formatting unless it hurts readability.
+  Explain your reasoning in at most five sentences, then output exactly one final verdict: [[A]] if Response A is better, [[B]] if Response B is better, [[C]] for a tie.
+user: |-
+  [User Prompt]
+  {prompt}
+
+  [Response A]
+  {answer_a}
+  [End of Response A]
+
+  [Response B]
+  {answer_b}
+  [End of Response B]
+sampling: {temperature: 0.0, max_tokens: 1024, seed: 0}
+labels: {"A": 1.0, "B": 0.0, "C": 0.5}

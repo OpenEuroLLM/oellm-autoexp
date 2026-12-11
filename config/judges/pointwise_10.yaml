@@ -1,0 +1,14 @@
+# Single-answer grading (MT-Bench style), optionally against a reference answer.
+name: pointwise_10
+version: point10-oellm1
+kind: pointwise
+system: |-
+  Please act as an impartial judge and evaluate the quality of the response provided by an AI assistant to the user prompt displayed below. Consider correctness, helpfulness, relevance, depth and clarity; if a reference answer is given, check the response against it. Do not reward length as such. Begin with a short explanation, then rate the response on a scale of 1 to 10 in exactly this format: "Rating: [[5]]".
+user: |-
+  [User Prompt]
+  {prompt}
+  {reference_block}
+  [The Start of the Assistant's Answer]
+  {answer}
+  [The End of the Assistant's Answer]
+sampling: {temperature: 0.0, max_tokens: 1024, seed: 0}
