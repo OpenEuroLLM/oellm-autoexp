@@ -250,8 +250,21 @@ def _sparse_params(t: dict, p: str, hp: str, add) -> None:
         add(hp + "mixer.sparse." + rest, t.pop(k).float())
 
 
+def mtp_pattern(m: dict) -> tuple[str, list[str]]:
+    """Megatron's unified hybrid pattern ``<main>/<mtp depth>/<mtp depth>...`` -> (main pattern, the depths'
+    layer kinds). Every depth must have the same kinds; only stateless kinds (attention, moe, mlp) are
+    servable as an MTP drafter (vLLM gives a drafter KV-cache layers, no recurrent state)."""
+    main, *depths = m["hybrid_layer_pattern"].split("/")
+    kinds = [[_KINDS[c] for c in d if c != "|"] for d in depths]
+    if kinds and any(k != kinds[0] for k in kinds):
+        raise ValueError(f"MTP depths with different layer kinds: {depths}")
+    if kinds and set(kinds[0]) - {"attention", "moe", "mlp"}:
+        raise ValueError(f"MTP layers with a recurrent state cannot be served as a drafter: {depths[0]}")
+    return main, (kinds[0] if kinds else [])
+
+
 def hf_config(m: dict, vocab: int) -> dict:
-    syms = [c for c in m["hybrid_layer_pattern"] if c != "|"]
+    syms = [c for c in mtp_pattern(m)[0] if c != "|"]
     bad = sorted({c for c in syms if c not in _KINDS})
     if bad:
         raise ValueError(f"unsupported pattern symbols {bad}")
@@ -721,6 +734,41 @@ def convert_layer(i: int, t: dict, cfg: dict, m: dict, add, cast: torch.dtype, t
         raise KeyError(f"layer {i} ({kind}): unmapped tensors {sorted(t)}")
 
 
+def convert_mtp(t: dict, cfg: dict, m: dict, add, cast: torch.dtype, tcast: torch.dtype, expert_dtype: str) -> None:
+    """Megatron's MTP depths (``mtp.layers.<d>.{enorm, hnorm, eh_proj, final_layernorm}`` and the nested hybrid
+    stack ``mtp.layers.<d>.mtp_model_layer.layers.<j>.*``) -> the vLLM drafter's names (models/oellm_ambitious_mtp.py):
+    ``mtp.layers.<d>.<norms / eh_proj>`` and ``mtp.layers.<d>.blocks.<j>.<the main model's layer tensor names>``.
+    A block converts like a decoder layer of its kind (layer index n + d * blocks + j, n the main layers); sets
+    ``mtp_num_layers`` / ``mtp_block_types`` in cfg. The embedding and output head are shared with the main model."""
+    kinds = mtp_pattern(m)[1]
+    depths = sorted({int(mm.group(1)) for k in t if (mm := re.match(r"mtp\.layers\.(\d+)\.", k))})
+    if not kinds or depths != list(range(len(depths))):
+        raise KeyError(f"MTP tensors {sorted(t)[:5]} do not match the pattern {m['hybrid_layer_pattern']}")
+    base, n, nb = list(cfg["block_types"]), len(cfg["block_types"]), len(kinds)
+    cfg["block_types"] = base + kinds * len(depths)  # convert_layer reads a block's kind by its index
+    try:
+        for d in depths:
+            pre = f"mtp.layers.{d}."
+            for name in ("enorm.weight", "hnorm.weight", "eh_proj.weight", "final_layernorm.weight"):
+                add(pre + name, t.pop(pre + name).to(cast))
+            for j in range(nb):
+                idx, lp, hp = n + d * nb + j, f"{pre}mtp_model_layer.layers.{j}.", f"model.layers.{n + d * nb + j}."
+                lt = {f"decoder.layers.{idx}." + k[len(lp):]: t.pop(k) for k in list(t) if k.startswith(lp)}
+
+                def renamed(name, w, hp=hp, bp=f"{pre}blocks.{j}."):
+                    if not name.startswith(hp):
+                        raise KeyError(f"MTP block tensor outside its layer: {name}")
+                    add(bp + name[len(hp):], w)
+
+                convert_layer(idx, lt, cfg, m, renamed, cast, tcast, expert_dtype)
+    finally:
+        cfg["block_types"] = base
+    if t:
+        raise KeyError(f"unmapped MTP tensors {sorted(t)}")
+    cfg["mtp_num_layers"], cfg["mtp_block_types"] = len(depths), kinds
+    LOGGER.info("MTP: %d depths of %s", len(depths), kinds)
+
+
 # the model code an export carries (page_sparse.py / sparse_variants.py: Megatron's, linked into the package)
 MODEL_CODE = ("configuration_oellm_ambitious.py", "modeling_oellm_ambitious.py", "mhc_kernels.py", "oellm_kernels.py",
               "sparse_attention.py", "page_sparse.py", "sparse_variants.py")
@@ -754,13 +802,17 @@ def convert(ckpt_dir: Path, config_yaml: Path, out_dir: Path, tokenizer: Path | 
     out_dir = Path(out_dir)
     writer = ShardedSafetensorsWriter(out_dir)
     cfg = None
+    mtp = {}
     for i, t in iter_layers(Path(ckpt_dir)):
         if i is None:
+            mtp = {k: t.pop(k) for k in list(t) if k.startswith("mtp.")}
             cfg = export_hf_config(m, t["embedding.word_embeddings.weight"].shape[0], dtype, engram_table_dtype, expert_dtype)
             convert_nonlayer(t, cfg, writer.add, cast)
             continue
         convert_layer(i, t, cfg, m, writer.add, cast, tcast, expert_dtype)
         LOGGER.info("layer %d (%s) done", i, cfg["block_types"][i])
+    if mtp:
+        convert_mtp(mtp, cfg, m, writer.add, cast, tcast, expert_dtype)
     writer.close()
     finish_export(out_dir, cfg, tokenizer, ckpt_dir, config_yaml)
     return out_dir
