@@ -17,7 +17,9 @@ export CHAT_EVAL_CONCURRENCY=${CHAT_EVAL_CONCURRENCY:-64} TRITON_LIBCUDA_PATH=/.
 # SINGULARITYENV_* (singularity --env splits values at commas, e.g. a --compilation-config JSON)
 for v in CUDA_VISIBLE_DEVICES VLLM_DP VLLM_TP VLLM_GPU_MEM VLLM_MAX_MODEL_LEN CHAT_EVAL_SERVE_ARGS CHAT_EVAL_CONCURRENCY \
          TRITON_LIBCUDA_PATH CC CXX; do export "SINGULARITYENV_$v=${!v}"; done
-exec flock "$LOCKS/gpu$GPU.lock" singularity exec --nv --bind /gpfs \
+LOCK=(flock "$LOCKS/gpu$GPU.lock")
+[ "${LOGIN_GPU_LOCK_HELD:-0}" = 1 ] && LOCK=()  # the caller (mn5_login_loop.sh) holds it
+exec "${LOCK[@]}" singularity exec --nv --bind /gpfs \
   "$HYB/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif" bash -c \
   'source scripts/korbi/vllm/setup_vllm_uv.sh && exec bash scripts/posttrain/evals/chat_eval_node.sh "$@"' _ \
   "$MODEL" "$KIND" "$(basename "$MODEL")" "$WORK" /gpfs/projects/ehpc533/users/korbip/data/chat_evals/chat_v1 \

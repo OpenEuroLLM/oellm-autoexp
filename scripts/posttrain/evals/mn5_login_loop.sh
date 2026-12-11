@@ -12,6 +12,13 @@ ROUNDS=${1:?MAX_ROUNDS}; GPU=${2:?GPU}; MODEL=${3:?MODEL}; KIND=${4:?KIND}; WORK
 TASKS=${7:?TASKS (comma list)}
 shift 7
 HERE=$(cd "$(dirname "$0")" && pwd)
+LOCKS=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/gpulocks
+# hold the GPU lock across all rounds and tasks (re-acquiring it per round lets other users take the GPU in the
+# gaps); LOGIN_LOOP_PER_ROUND_LOCK=1 restores the per-round lock
+if [ "${LOGIN_LOOP_PER_ROUND_LOCK:-0}" != 1 ] && [ "${LOGIN_GPU_LOCK_HELD:-0}" != 1 ]; then
+  export LOGIN_GPU_LOCK_HELD=1
+  exec flock "$LOCKS/gpu$GPU.lock" bash "$0" "$ROUNDS" "$GPU" "$MODEL" "$KIND" "$WORK" "$PROFILE" "$TASKS" "$@"
+fi
 OUT=$WORK/$(basename "$MODEL")/$PROFILE
 rc=0
 for task in ${TASKS//,/ }; do
