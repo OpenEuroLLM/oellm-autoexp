@@ -265,3 +265,5 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 **Decode baseline and drafters** (the user's tuned vLLM decode settings as server defaults + login-node 84B measurement, the unseeded-T=1 question; MTP in the anneal + export + vLLM, a post-hoc DFlash pipeline, tiny end-to-end tests): [`decode_baseline.md`](decode_baseline.md), [`drafter.md`](drafter.md).
 
 **Post-training datasets** (licence registry + decisions, streamed / deduped / decontaminated RL task sets and masked chat shards on MN5 with token counts, identity templates, the official IFEval / IFTrain / IFBench checkers and their coverage): [`datasets.md`](datasets.md).
+
+**RL validation** (s3 learning-signal probe / run, everything-on test, vLLM server / sandbox / push failures, RL checkpoint state and exact resume, full async RL, MTP head in the push): [`rl_validation.md`](rl_validation.md).

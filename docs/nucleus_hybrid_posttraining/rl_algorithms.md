@@ -71,8 +71,8 @@ A collection still returns `grpo_prompts_per_step` groups. Each output slot runs
 - The paper's Table 1: synchronous NGU (p 0.75) *underperforms* plain GRPO. Its benefit comes from
   asynchronous RL, which replaces quickly filtered easy prompts with fresh ones without waiting for the hard
   ones. Carry-over moves that reallocation to collection granularity at bounded latency.
-- **Fully asynchronous rollouts** (generation overlapping training, in-flight weight updates, per-token
-  staleness) **are a separate project and not implemented.**
+- **Fully asynchronous rollouts** (generation overlapping training, in-flight weight updates): implemented
+  since 2026-12-11 as `OELLM_RL_ASYNC_MAX_AHEAD`, see [`rl_validation.md`](rl_validation.md) §4.
 
 **Advantage for NGU groups:** `--grpo-advantage-mode ngu_anchor` (§2).
 
@@ -300,8 +300,7 @@ them on a curriculum. The deadline only masks or carries; it does not penalise.
 - Collection 2: cut and carried again.
 - Every collection: batch shapes OK, `pi_over_pi_old` 1.00003.
 
-**Defaults:** all off. Full asynchronous rollouts (in-flight weight updates, generation overlapping training)
-are still not implemented.
+**Defaults:** all off. Full asynchronous rollouts: [`rl_validation.md`](rl_validation.md) §4.
 
 ## 10. RLTL;DR (arXiv 2609.37633, phase 2)
 
