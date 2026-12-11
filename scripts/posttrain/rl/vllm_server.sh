@@ -37,7 +37,8 @@ TRANSFER=${RL_VLLM_TRANSFER:-oellm_nccl}
 if [ "$TRANSFER" = oellm_nccl ] && [ -z "${VLLM_NCCL_SO_PATH:-}" ] && [ -e /usr/lib/x86_64-linux-gnu/libnccl.so.2 ]; then
   export VLLM_NCCL_SO_PATH=$(readlink -f /usr/lib/x86_64-linux-gnu/libnccl.so.2)
 fi
-rm -f /dev/shm/oellm_engram_* 2>/dev/null  # stale tables of a killed server
+# stale tables of a killed server; OELLM_ENGRAM_UVA_KEEP=1 keeps tables staged beforehand (infer/stage_uva_tables.py)
+[ "${OELLM_ENGRAM_UVA_KEEP:-0}" = 1 ] || rm -f /dev/shm/oellm_engram_* 2>/dev/null
 # RL routing replay (docs/nucleus_hybrid_posttraining/rl_algorithms.md): OELLM_ROUTING_REPLAY=full|threshold makes
 # the server return the routed experts (all / those with a selection margin < OELLM_ROUTING_REPLAY_TAU)
 REPLAY=()

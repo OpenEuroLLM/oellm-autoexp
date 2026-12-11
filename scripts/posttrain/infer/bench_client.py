@@ -60,7 +60,9 @@ def stream_one(url: str, prompt: list[int], a, seed: int) -> dict:
     u = urllib.parse.urlparse(url)
     conn = http.client.HTTPConnection(u.hostname, u.port, timeout=3600)
     body = {"model": "policy", "prompt": prompt, "max_tokens": a.max_tokens, "temperature": a.temperature,
-            "ignore_eos": True, "stream": True, "logprobs": 0, "seed": seed, "return_token_ids": True}
+            "ignore_eos": True, "stream": True, "logprobs": 0, "return_token_ids": True}
+    if not a.unseeded:  # a per-request seed (reproducible samples) puts a torch.Generator per request in the sampler
+        body["seed"] = seed
     t0 = time.time()
     conn.request("POST", "/v1/completions", json.dumps(body), {"Content-Type": "application/json"})
     resp = conn.getresponse()
@@ -108,6 +110,7 @@ def main() -> int:
     ap.add_argument("--temperature", type=float, default=1.0)
     ap.add_argument("--thinking", action="store_true")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--unseeded", action="store_true", help="no per-request seed (as RL rollouts sample)")
     ap.add_argument("--out", default="")
     a = ap.parse_args()
     from transformers import AutoTokenizer

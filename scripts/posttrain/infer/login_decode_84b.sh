@@ -10,7 +10,9 @@
 # of it on loading (page-cache prefetch, UVA staging) and CUDA graph capture, so the capture list is kept short
 # (DECODE84_CAPTURE, default 25 sizes up to 1024; a level of C requests runs C/4 rows per DP rank, which is in
 # the list for C = 1, 256 and 1024, so those levels run the same graphs as the full list) and prefix caching is off
-# (bench prompts repeat; RL_VLLM_PREFIX_CACHING=1 to turn it on). cpu.txt shows the margin left.
+# (bench prompts repeat; RL_VLLM_PREFIX_CACHING=1 to turn it on). The Engram tables are staged into /dev/shm
+# beforehand by stage_uva_tables.py processes (an engine worker that stages them runs out of CPU time) and removed
+# at the end (DECODE84_KEEP_SHM=1 keeps them for a rerun). cpu.txt shows the margin left.
 set -uo pipefail
 cd "${DECODE84_ROOT:-$(dirname "$0")/../../..}"  # DECODE84_ROOT: the snapshot root when run from a copy
 EXPORT=${1:?login_decode_84b.sh <export> <out> [levels] [max tokens]}
@@ -21,6 +23,7 @@ CAPTURE=${DECODE84_CAPTURE:-1,2,4,8,16,24,32,48,64,80,96,128,160,192,224,256,288
 HYB=/gpfs/projects/ehpc533/users/korbip/hybrid_v019
 LOCKS=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/gpulocks
 PORT=${DECODE84_PORT:-8377}
+CLIENT=${DECODE84_CLIENT:-scripts/posttrain/infer/bench_client.py}  # unseeded requests, as RL samples
 mkdir -p "$OUT" "$LOCKS"
 module load singularity/4.1.5 > /dev/null 2>&1
 INNER=$OUT/inner.sh
@@ -35,6 +38,13 @@ export CUDA_VISIBLE_DEVICES=0,1,2,3 VLLM_LOGGING_LEVEL=INFO RL_VLLM_TRANSFER=\${
 export RL_VLLM_PREFIX_CACHING=\${RL_VLLM_PREFIX_CACHING:-0}
 export RL_VLLM_COMPILATION='{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","cudagraph_capture_sizes":[$CAPTURE]}'
 T0=\$SECONDS
+# the Engram tables staged by processes of their own (one per table), so no engine worker pays that CPU time
+export OELLM_ENGRAM_UVA_KEEP=1
+NT=\$("\$INFER_PY" scripts/posttrain/infer/stage_uva_tables.py "$EXPORT" --count 2>/dev/null | tail -1)
+for ((t = 0; t < \${NT:-0}; t++)); do
+  "\$INFER_PY" scripts/posttrain/infer/stage_uva_tables.py "$EXPORT" --only \$t 2>&1 | grep -v Warn | tail -1 | tee -a "$OUT/cpu.txt"
+done
+echo "tables staged after \$((SECONDS - T0)) s" | tee -a "$OUT/cpu.txt"
 bash scripts/posttrain/rl/vllm_server.sh "$EXPORT" $PORT --max-model-len 8192 > "$OUT/server.log" 2>&1 &
 SPID=\$!
 up=0
@@ -45,17 +55,17 @@ done
 echo "server up=\$up after \$((SECONDS - T0)) s" | tee -a "$OUT/cpu.txt"
 cpu ready
 if [ \$up = 1 ]; then
-  "\$INFER_PY" scripts/posttrain/infer/bench_client.py --url http://127.0.0.1:$PORT --tokenizer "$EXPORT" \
+  "\$INFER_PY" $CLIENT --unseeded --url http://127.0.0.1:$PORT --tokenizer "$EXPORT" \
     --levels 4 --max-tokens 16 --temperature 1.0 > "$OUT/warmup.txt" 2>&1  # first-request JIT / prefill paths
   cpu warm
-  for c in \${LEVELS//,/ }; do
-    "\$INFER_PY" scripts/posttrain/infer/bench_client.py --url http://127.0.0.1:$PORT --tokenizer "$EXPORT" \
+  for c in ${LEVELS//,/ }; do
+    "\$INFER_PY" $CLIENT --unseeded --url http://127.0.0.1:$PORT --tokenizer "$EXPORT" \
       --levels \$c --max-tokens $MAXTOK --temperature 1.0 --out "$OUT/bench_c\$c.json" 2>&1 | tee -a "$OUT/bench.txt"
     cpu "after C=\$c"
   done
 fi
 kill \$SPID 2>/dev/null; sleep 10; pkill -P \$SPID 2>/dev/null
-rm -f /dev/shm/oellm_engram_* 2>/dev/null
+[ "\${DECODE84_KEEP_SHM:-0}" = 1 ] || rm -f /dev/shm/oellm_engram_* 2>/dev/null  # 166 GB of a shared login node
 echo "decode84 done"
 EOF
 setsid nohup flock "$LOCKS/gpu0.lock" flock "$LOCKS/gpu1.lock" flock "$LOCKS/gpu2.lock" flock "$LOCKS/gpu3.lock" \
