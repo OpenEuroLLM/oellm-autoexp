@@ -16,7 +16,9 @@
 #   template (oellm_autoexp/hf_export/chat_template_oellm.jinja) unless the export ships one.
 # Settings (env, defaults in brackets):
 #   VLLM_TP [1]  VLLM_DP [4]  VLLM_EP [1 when dp*tp > 1]  VLLM_MAX_MODEL_LEN [40960]
-#   VLLM_GPU_MEM [0.85 oellm, 0.90 ref]  VLLM_MAX_NUM_SEQS [128 oellm, 256 ref]  VLLM_SERVED_NAME [basename]
+#   VLLM_GPU_MEM [0.85 oellm, 0.90 ref]  VLLM_MAX_NUM_SEQS [1024 oellm, 256 ref]  VLLM_SERVED_NAME [basename]
+#   VLLM_COMPILATION [oellm: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":1024}'; the
+#   decode baseline of docs/nucleus_hybrid_posttraining/decode_baseline.md; "none" passes no --compilation-config]
 #   VLLM_CHAT_TEMPLATE [see above]  VLLM_HOST [0.0.0.0]
 wait_health() {
   local url=${1:?wait_health URL TIMEOUT [PID]} timeout=${2:-1800} pid=${3:-} t0=$SECONDS
@@ -63,7 +65,9 @@ case $KIND in
       OELLM_DECODE_GRAPHS OELLM_GRAPH_MAX_ROWS OELLM_VLLM_CUDAGRAPH OELLM_VLLM_ENFORCE_EAGER VLLM_MAX_STOP_STRINGS
     rm -f /dev/shm/oellm_engram_* 2>/dev/null  # stale UVA tables of a killed server on this node
     ARGS+=(--trust-remote-code --gpu-memory-utilization "${VLLM_GPU_MEM:-0.85}"
-           --max-num-seqs "${VLLM_MAX_NUM_SEQS:-128}")
+           --max-num-seqs "${VLLM_MAX_NUM_SEQS:-1024}")
+    COMPILATION=${VLLM_COMPILATION:-'{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":1024}'}
+    [ "$COMPILATION" != none ] && ARGS+=(--compilation-config "$COMPILATION")
     TEMPLATE=${VLLM_CHAT_TEMPLATE:-}
     if [ -z "$TEMPLATE" ] && [ ! -f "$MODEL/chat_template.jinja" ] && [ ! -f "$MODEL/chat_template_oellm.jinja" ] \
        && ! grep -qs '"chat_template"' "$MODEL/tokenizer_config.json"; then

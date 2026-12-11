@@ -10,6 +10,10 @@
 # - one server per node: DP4 x EP over its 4 GPUs (RL_VLLM_DP, default 4), so the trainer's weight push
 #   counts 4 workers per server (--rl-vllm-workers-per-server).
 # - the Engram tables stay in host memory (UVA, frozen in RL); the fast-decode switches of experiment 012.
+# - decode baseline (docs/nucleus_hybrid_posttraining/decode_baseline.md): fp8 experts through the w8a16 MoE kernel
+#   (OELLM_MOE_FP8=w8a16 + _DIRECT; a no-op for bf16 exports), the model's own decode graphs off (OELLM_DECODE_GRAPHS=0)
+#   and vLLM's FULL_DECODE_ONLY CUDA graphs up to 1024 rows instead (RL_VLLM_COMPILATION), --max-num-seqs 1024
+#   (RL_VLLM_MAX_NUM_SEQS).
 # - RL_VLLM_EXTRA_ARGS: more vLLM flags (word-split), e.g. --skip-tokenizer-init --enforce-eager for tests.
 set -uo pipefail
 MODEL=${1:?vllm_server.sh <hf export> <port> [vllm args]}
@@ -22,6 +26,9 @@ export OELLM_MHC_IMPL=${OELLM_MHC_IMPL:-triton} OELLM_LOCAL_EXPERT_LOAD=${OELLM_
 export OELLM_ENGRAM_DECODE_IMPL=${OELLM_ENGRAM_DECODE_IMPL:-batched} OELLM_FUSION_IMPL=${OELLM_FUSION_IMPL:-triton}
 export OELLM_ENGRAM_TABLES=${OELLM_ENGRAM_TABLES:-uva} OELLM_ENGRAM_LOOKUP=${OELLM_ENGRAM_LOOKUP:-replicated}
 export OELLM_DECODE_KERNELS=${OELLM_DECODE_KERNELS:-triton} VLLM_LOGGING_LEVEL=${VLLM_LOGGING_LEVEL:-INFO}
+export OELLM_MOE_FP8=${OELLM_MOE_FP8-w8a16} OELLM_MOE_FP8_DIRECT=${OELLM_MOE_FP8_DIRECT:-1}
+export OELLM_DECODE_GRAPHS=${OELLM_DECODE_GRAPHS:-0}
+COMPILATION=${RL_VLLM_COMPILATION:-'{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":1024}'}
 DP=${RL_VLLM_DP:-4}
 TRANSFER=${RL_VLLM_TRANSFER:-oellm_nccl}
 # the weight push's NCCL group joins this server's workers with the trainer, and NCCL needs one version on
@@ -51,5 +58,6 @@ fi
 exec "$INFER_PY" -m vllm.entrypoints.openai.api_server --model "$MODEL" --trust-remote-code \
   --host 0.0.0.0 --port "$PORT" "${PAR[@]}" \
   --max-model-len "${RL_VLLM_MAX_MODEL_LEN:-32768}" --gpu-memory-utilization "${RL_VLLM_GPU_MEM:-0.85}" \
+  --compilation-config "$COMPILATION" --max-num-seqs "${RL_VLLM_MAX_NUM_SEQS:-1024}" \
   --weight-transfer-config "{\"backend\": \"$TRANSFER\"}" \
   --served-model-name policy "${REPLAY[@]}" ${RL_VLLM_EXTRA_ARGS:-} "$@"
