@@ -19,6 +19,8 @@
 #        and token_mean loss aggregation on hash_coin rewards (docs/nucleus_hybrid_posttraining/rl_algorithms.md).
 #        GPUs: RL_TRAIN_GPUS (0,1) / RL_SERVER_GPUS (2,3) / RL_SERVER_DP (2); the server may share a trainer GPU.
 # sft    scripts/posttrain/sft/sft_smoke.sh (the ChatML SFT path on the same tiny model).
+# anneal scripts/posttrain/anneal/masked_anneal_smoke.sh (masked chat documents in a pretraining blend; not in the
+#        default suite list).
 #
 # Every check prints a line "<NAME> PASS|FAIL ..."; the summary is GPU_TESTS PASS|FAIL.
 set -uo pipefail
@@ -271,6 +273,12 @@ if [[ ",$SUITES," == *",sft,"* ]]; then
   else
     note "SFT_SMOKE FAIL: scripts/posttrain/sft/sft_smoke.sh missing"
   fi
+fi
+
+# ------------------------------------------------------------------ anneal (masked chat documents in a blend)
+if [[ ",$SUITES," == *",anneal,"* ]]; then
+  note "== anneal"
+  bash scripts/posttrain/anneal/masked_anneal_smoke.sh "$WORK/anneal" 2>&1 | grep -E "MASKED_ANNEAL_SMOKE" | tee -a "$RESULTS"
 fi
 
 echo "=========================================="
