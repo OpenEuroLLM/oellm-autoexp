@@ -356,12 +356,24 @@ def map_ifeval(iid: str, kw: Mapping | None) -> dict | None:
 
 def adapt_ifeval(row: Mapping, fields: Mapping, opts: Mapping) -> dict:
     """IFEval-style rows: ``instruction_id_list`` + ``kwargs`` (IFEval / RLVR-IFeval
-    ``ground_truth`` JSON / IF_multi_constraints), or already-mapped ``constraints``."""
+    ``ground_truth`` JSON / IF_multi_constraints), or already-mapped ``constraints``.
+    ``options: {official: true}`` keeps the official ids with the vendored official checkers
+    (all IFEval / IFTrain / IFBench ids and RLVR ``func_name`` targets) instead of our short ones."""
     prompt = _prompt(row, fields)
     cons = _loads(_get(row, fields.get("constraints", "constraints")))
     if isinstance(cons, list) and cons and isinstance(cons[0], Mapping) and "type" in cons[0]:
         return {"prompt": prompt, "verifier": {"type": "ifeval", "constraints": cons}}
     gt = _loads(_first(row, fields.get("ground_truth", ("ground_truth", "reward_model.ground_truth"))))
+    if opts.get("official"):  # official vendored checkers for every id (rl/rewards/ifeval_official)
+        from oellm_autoexp.rl.rewards.instruction import constraints_from_ground_truth
+        target = gt if gt is not None else {"instruction_id": _loads(row.get("instruction_id_list")),
+                                            "kwargs": _loads(row.get("kwargs"))}
+        try:
+            cons = constraints_from_ground_truth(target, prompt=prompt)
+        except (ValueError, TypeError) as exc:
+            raise Skip(f"official: {str(exc)[:60]}") from exc
+        return {"prompt": prompt, "verifier": {"type": "ifeval", "constraints": cons,
+                                               "mode": opts.get("mode", "all")}}
     if isinstance(gt, list) and gt and isinstance(gt[0], Mapping):  # IF_multi_constraints: [{...}]
         gt = gt[0]
     if isinstance(gt, Mapping):
