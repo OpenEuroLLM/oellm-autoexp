@@ -259,3 +259,5 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 - Latent reasoning prototypes (RiM / Coconut / CoT / ATF-lite at 1B, and how RiM enters the anneal + RL): [`latent_reasoning.md`](latent_reasoning.md).
 
 **Single training phase: chat data inside the anneal** (masked chat documents: `.lossmask` sidecar + `--dataloader-loss-mask-sidecar`, per-group losses `--log-loss-groups`, `build_chat_mask_data.py` / `mask_chatml_shards.py`, the CH group and chat-share arms, two-phase chat ramp, launch readiness + enqueue commands): [`single_phase_anneal.md`](single_phase_anneal.md).
+
+**Generated tool environments** (multi-hop web QA over the Simple English Wikipedia store, messy-data analysis, repo bug-fix with hidden tests; verifier registry, task sets on MN5, smoke runs): [`tool_environments.md`](tool_environments.md).

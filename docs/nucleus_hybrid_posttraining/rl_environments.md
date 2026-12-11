@@ -35,8 +35,9 @@ config/posttrain/rl_envs/*.yaml ──> WeightedMultiTask ──> Oellm*Agent (o
 | `OellmVerifiableAgent` | 1 | the task's `verifier`: code (sandbox), ifeval, qa, answer, math |
 | `OellmToolUseAgent` | many | end state: workspace files, hidden tests, call log + final answer |
 
-Configs: `math.yaml`, `tool_use.yaml` (fs / search-QA / mock-API envs), `mix_v0.yaml` (first
-R1 mix). Paths use `${OELLM_RL_DATA}`. The repo root must be on `PYTHONPATH` of the trainer so
+Configs: `math.yaml`, `tool_use.yaml` (fs / search-QA / mock-API envs), `tool_envs.yaml`
+(generated multi-hop web QA / data analysis / repo bug-fix, see
+[`tool_environments.md`](tool_environments.md)), `mix_v0.yaml` (first R1 mix). Paths use `${OELLM_RL_DATA}`. The repo root must be on `PYTHONPATH` of the trainer so
 that `oellm_autoexp.rl.agents` imports.
 
 ## 2. Rollout contract with Megatron-RL [V]
@@ -280,6 +281,8 @@ at runtime.
 | `command` | `command`, hidden `files`, `clean` | run in the episode workspace after the episode |
 | `calls` | `required`, `ordered`, `forbidden`, `final_state`, `max_calls` | mock-API call log |
 | `composite` | `parts` (weights), `require_all` | weighted mean |
+| `short_answer` | `answers` (aliases), `match: exact \| contains`, `max_extra_tokens`, `kind: set` | registered via `register_verifier` (`env_answers.py`) |
+| `numeric` | `value`, `abs_tol` / `rel_tol` | exactly one number in the answer |
 
 ## 8. Data to gather (todo)
 
