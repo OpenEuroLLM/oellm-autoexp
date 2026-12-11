@@ -394,3 +394,36 @@ def test_async_producer_error_reaches_trainer():
                              epoch=lambda: 0, max_ahead=1)
     with pytest.raises(RuntimeError, match="boom"):
         p.take()
+
+
+# --------------------------------------------------------------------------- MTP head in the weight push
+
+
+def test_mtp_head_pushed_only_on_request(monkeypatch):
+    """mtp.* tensors form their own gather group after the decoder layers (OELLM_RL_PUSH_MTP=1) and the
+    converter routes them through export_ambitious.convert_mtp; by default they stay on the trainer."""
+    g = ws.CheckpointLayoutGatherer.__new__(ws.CheckpointLayoutGatherer)
+    sd = {"embedding.word_embeddings.weight": torch.ones(2), "decoder.layers.0.x": torch.ones(1),
+          "decoder.layers.1.x": torch.ones(1), "mtp.layers.0.enorm.weight": torch.ones(1)}
+    g._state_dict = lambda: dict(sd)
+    g.rank, g.ep_rank, g.local_experts, g.ep_size = 0, 0, 0, 1
+    monkeypatch.delenv("OELLM_RL_PUSH_MTP", raising=False)
+    assert [grp for grp, _ in g] == [None, 0, 1]
+    monkeypatch.setenv("OELLM_RL_PUSH_MTP", "1")
+    groups = list(g)
+    assert [grp for grp, _ in groups] == [None, 0, 1, "mtp"] and list(groups[-1][1]) == ["mtp.layers.0.enorm.weight"]
+
+    from oellm_autoexp.hf_export import inmemory
+
+    seen = {}
+
+    def fake_convert_mtp(t, cfg, m, add, cast, tcast, expert_dtype, table=True):
+        seen.update(table=table, keys=sorted(t))
+        add("mtp.layers.0.enorm.weight", t["mtp.layers.0.enorm.weight"])
+
+    monkeypatch.setattr(inmemory.ea, "convert_mtp", fake_convert_mtp)
+    conv = inmemory.AmbitiousConverter.__new__(inmemory.AmbitiousConverter)
+    conv.args, conv.m, conv.cast, conv.expert_dtype, conv.cfg = SimpleNamespace(), {}, torch.bfloat16, "bf16", {"block_types": []}
+    out = conv.convert("mtp", dict(groups[-1][1]))
+    assert [n for n, _ in out] == ["mtp.layers.0.enorm.weight"] and seen["table"] is False
+    assert inmemory.AmbitiousConverter.skip("mtp.layers.0.mtp_model_layer.layers.1.table")

@@ -734,7 +734,8 @@ def convert_layer(i: int, t: dict, cfg: dict, m: dict, add, cast: torch.dtype, t
         raise KeyError(f"layer {i} ({kind}): unmapped tensors {sorted(t)}")
 
 
-def convert_mtp(t: dict, cfg: dict, m: dict, add, cast: torch.dtype, tcast: torch.dtype, expert_dtype: str) -> None:
+def convert_mtp(t: dict, cfg: dict, m: dict, add, cast: torch.dtype, tcast: torch.dtype, expert_dtype: str,
+                table: bool = True) -> None:
     """Megatron's MTP depths (``mtp.layers.<d>.{enorm, hnorm, eh_proj, final_layernorm}`` and the nested hybrid
     stack ``mtp.layers.<d>.mtp_model_layer.layers.<j>.*``) -> the vLLM drafter's names (models/oellm_ambitious_mtp.py):
     ``mtp.layers.<d>.<norms / eh_proj>`` and ``mtp.layers.<d>.blocks.<j>.<the main model's layer tensor names>``.
@@ -760,7 +761,7 @@ def convert_mtp(t: dict, cfg: dict, m: dict, add, cast: torch.dtype, tcast: torc
                         raise KeyError(f"MTP block tensor outside its layer: {name}")
                     add(bp + name[len(hp):], w)
 
-                convert_layer(idx, lt, cfg, m, renamed, cast, tcast, expert_dtype)
+                convert_layer(idx, lt, cfg, m, renamed, cast, tcast, expert_dtype, table=table)
     finally:
         cfg["block_types"] = base
     if t:

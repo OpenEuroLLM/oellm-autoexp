@@ -26,7 +26,7 @@ import torch
 
 from . import export_ambitious as ea
 
-_TABLE = re.compile(r"^decoder\.layers\.\d+\.table$")
+_TABLE = re.compile(r"^(decoder\.layers\.\d+|mtp\.layers\.\d+\.mtp_model_layer\.layers\.\d+)\.table$")
 
 
 def _routed_experts_on_device(t: dict, p: str, cast: torch.dtype, expert_dtype: str) -> dict[str, torch.Tensor]:
@@ -99,6 +99,11 @@ class AmbitiousConverter:
             return out
         if self.cfg is None:
             raise RuntimeError("the non-layer group (embedding) must come first")
+        if group == "mtp":  # the MTP head -> the vLLM drafter's mtp.* names (export_ambitious.convert_mtp)
+            with _experts_on_device():
+                ea.convert_mtp(t, dict(self.cfg), self.m, add, self.cast, self.cast, self.expert_dtype,
+                               table=False)
+            return out
         # convert_layer records a V layer's rho in cfg and refuses a changed value; RL may
         # train it, so start each layer from no record and ship rho as a tensor instead
         self.cfg["kv_share_res_gate"] = {}
