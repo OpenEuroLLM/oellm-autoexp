@@ -4,6 +4,16 @@ A task lists constraints as dicts ``{"type": <name>, **kwargs}``; :func:`if_rewa
 1/0 (``mode="all"``, strict) or the satisfied fraction (``mode="mean"``). Checkers see only
 the visible answer (after ``</think>``). These are checkers, not the IFEval eval prompts:
 RL prompts come from Tulu-3-RLVR-IF-like sets, decontaminated against IFEval/IFBench.
+
+Two kinds of constraint:
+
+* our own short checkers below (``num_words``, ``keywords_include``, ...; pure Python), used by
+  programmatically augmented prompts (traces/synth.py);
+* ``{"type": "official", "id": "<instruction id>", "kwargs": {...}, "suite": ..., "prompt": ...}``:
+  the official checker code of IFEval / IFTrain (open-instruct IFEvalG), IFBench and the RLVR-IFeval
+  ``func_name`` functions, vendored unchanged in ``ifeval_official`` (Apache-2.0). Data that comes
+  with official ids keeps them (:func:`constraints_from_ground_truth`), so the reward is exactly the
+  dataset authors' check. Needs nltk (+ data), langdetect, emoji, syllapy for some ids.
 """
 
 from __future__ import annotations
@@ -169,6 +179,69 @@ def max_chars(text, n):
     return len(text) <= n
 
 
+@checker("official")
+def official(text, id, kwargs=None, suite=None, prompt=None):
+    from . import ifeval_official
+
+    return ifeval_official.check(text, id, kwargs, suite=suite, prompt=prompt)
+
+
+def needs_prompt(instruction_id: str, kwargs: Mapping[str, Any] | None = None,
+                 suite: str | None = None) -> bool:
+    """True when the official checker re-reads the prompt (IFBench ``prompt`` argument)."""
+    from . import ifeval_official
+
+    suite = suite or ifeval_official.suite_of(instruction_id)
+    if suite in (None, "rlvr"):
+        return False
+    inst = ifeval_official.registry(suite)[instruction_id](instruction_id)
+    inst.build_description(**{k: v for k, v in (kwargs or {}).items() if v is not None})
+    args = inst.get_instruction_args() or {}
+    return "prompt" in args
+
+
+_UNWRAP_SINGLETON = {"count:count_increment_word": ("keyword1", "keyword2")}
+
+
+def constraints_from_ground_truth(gt: Any, prompt: str | None = None,
+                                  suite: str | None = None) -> list[dict]:
+    """Official ground truth -> ``official`` constraint specs.
+
+    Accepts the IFEvalG bundle ``{"instruction_id": [...], "kwargs": [...]}`` in any of the wrappings
+    open-instruct accepts (list, JSON / Python-literal strings: IF_multi_constraints_upto5, Dolci /
+    Tulu RLVR-IF, Nemotron-RL-instruction_following) and the RLVR-IFeval ``{"func_name": ..., **args}``
+    form. Raises ValueError for unknown ids or malformed targets."""
+    from . import ifeval_official
+    from .ifeval_official.ifeval_constraints import parse_constraint_bundle
+
+    obj = gt
+    if isinstance(obj, str):
+        try:
+            obj = json.loads(obj)
+        except ValueError:
+            obj = None
+    if isinstance(obj, Mapping) and "func_name" in obj:
+        args = {k: v for k, v in obj.items() if k != "func_name" and v is not None}
+        if obj["func_name"] not in ifeval_official.registry("rlvr"):
+            raise ValueError(f"unknown RLVR func_name {obj['func_name']!r}")
+        return [{"type": "official", "suite": "rlvr", "id": obj["func_name"], "kwargs": args}]
+    bundle = parse_constraint_bundle(gt)
+    out = []
+    for iid, kw in zip(bundle["instruction_id"], bundle["kwargs"]):
+        kw = {k: v for k, v in (kw or {}).items() if v is not None}
+        if iid in _UNWRAP_SINGLETON:  # Nemotron-RL-instruction_following writes ["word"] for "word"
+            kw = {k: (v[0] if k in _UNWRAP_SINGLETON[iid] and isinstance(v, list) and len(v) == 1 else v)
+                  for k, v in kw.items()}
+        s = suite or ifeval_official.suite_of(iid)
+        if s is None:
+            raise ValueError(f"unknown instruction id {iid!r}")
+        spec = {"type": "official", "suite": s, "id": iid, "kwargs": kw}
+        if prompt is not None and needs_prompt(iid, kw, s):
+            spec["prompt"] = prompt
+        out.append(spec)
+    return out
+
+
 def check_constraints(text: str, constraints: Sequence[Mapping[str, Any]]) -> list[bool]:
     out = []
     for c in constraints:
@@ -179,7 +252,7 @@ def check_constraints(text: str, constraints: Sequence[Mapping[str, Any]]) -> li
             raise ValueError(f"unknown constraint type {kind!r}; known: {sorted(CHECKERS)}")
         try:
             out.append(bool(fn(text, **c)))
-        except (TypeError, re.error) as exc:
+        except (TypeError, KeyError, re.error) as exc:
             raise ValueError(f"bad constraint {kind}: {exc}") from exc
     return out
 

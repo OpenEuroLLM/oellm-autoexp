@@ -1,0 +1,13 @@
+Vendored instruction-following checkers (Apache License 2.0, copy in LICENSE).
+
+ifevalg_instructions.py, ifevalg_util.py, ifevalg_registry.py, if_functions.py, ifeval_constraints.py
+  from https://github.com/allenai/open-instruct (open_instruct/IFEvalG/*, if_functions.py, ifeval_constraints.py)
+  commit 2fb477bcb24267395764bebcaa453521ed1fa437. Copyright 2024 The Google Research Authors and
+  the Allen Institute for AI. Based on Google's IFEval (google-research/instruction_following_eval).
+
+ifbench_instructions.py, ifbench_util.py, ifbench_registry.py
+  from https://github.com/allenai/IFBench (ifbench/*) commit 36e538d6c7fd293a810c662db36f2e359f87855d.
+  Copyright 2025 Allen Institute for AI. The registry keeps only the IFBench OOD entries.
+
+Modifications: import lines only (lazy optional dependencies through _deps.py, no nltk.download at
+import time, immutabledict replaced by dict). The checking logic is unchanged.
