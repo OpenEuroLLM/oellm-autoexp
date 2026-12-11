@@ -471,6 +471,15 @@ It is not the rejection sampler, the processed / raw logprob mode, or the CKDA /
 
 ---
 
+## H. Follow-ups (2026-12-11)
+
+- **Decode baseline:** the user's settings are now the server defaults (w8a16 fp8 experts, vLLM FULL_DECODE_ONLY
+  graphs up to 1024, `--max-num-seqs 1024`, tuned MoE tiles). Measured on the login node, and the unseeded-T=1
+  question resolved (benchmark artifact): [`decode_baseline.md`](decode_baseline.md).
+- **Drafters:** E.3 (MTP head) and E.4 (DFlash) are done end to end on a tiny model: MTP export + vLLM accepted length
+  1.83 (k=1) / 2.53 (k=2) greedy; a DFlash pipeline with 4.19 (k=4). The anneal recommendation is in
+  [`drafter.md`](drafter.md).
+
 ## E. Open items
 
 1. **84B measurements (needs a compute node; nothing was submitted).** From a synced snapshot root:

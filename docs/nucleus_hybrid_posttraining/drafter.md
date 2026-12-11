@@ -1,0 +1,248 @@
+# Speculative-decoding drafter for the 84B ambitious hybrid: MTP in the anneal, DFlash post hoc
+
+Written 2026-12-11. The user wants a drafter ("Yes, we should definitely get a drafter (DFlash / MTP / ...)").
+Before RL there is one training phase: the anneal, with the masked SFT data mixed in.
+
+This doc covers both candidates end to end on a tiny model of the 84B's architecture:
+- **MTP:** an MTP head trained jointly with the model, through Megatron, the HF export and the vLLM drafter;
+- **DFlash:** a block-diffusion drafter trained post hoc on the model's own outputs.
+
+The verify side, CKDA / Engram state rollback for 1 + k tokens, was built earlier (inference_speed.md §C-D). Decode
+speed itself is in [`decode_baseline.md`](decode_baseline.md).
+
+## Recommendation in short
+
+| | MTP (1 depth, attention + MoE) | DFlash (post hoc) |
+|---|---|---|
+| trained | in the anneal, jointly; also in RL if its loss stays on | after the anneal, on the model's own generations |
+| extra cost | ~+12-17 % anneal step FLOPs per depth (§1.3); ~+8-10 % with `mtp_loss_stride 2` | data generation + feature extraction + drafter training, a few hundred GPU-h (§2.3) |
+| drafts per pass | 1 per depth (k = 2 reuses depth 0) | k (block of k + 1) in one parallel pass |
+| tiny model, greedy (fp32) | k=1: **1.83**, k=2: **2.53** | k=4: **4.19** |
+| tiny model, T = 1 | k=1: 1.26, k=2: 1.32 | k=4: 1.28 |
+| RL refit | can track the policy (the MTP loss also runs in RL) once `mtp.*` is pushed to the drafter (open) | stale after the policy moves; retrain or accept lower acceptance |
+
+(The numbers are mean accepted length per verify step, bonus token included.)
+
+**Recommendation: both, in this order.**
+1. **Put 1 MTP depth (`/*E`) into the anneal now.** It is the only drafter that can come out of the single training
+   phase for free, and the only one that can keep up with the policy in RL. Settings:
+   `mtp_loss_scaling_factor 0.1-0.3`, `mtp_loss_stride 2`, not detached.
+2. **Train DFlash post hoc on the anneal checkpoint for evaluation / serving (T ≤ 0.6).** There its multi-token
+   blocks pay off: on the tiny model k = 4 accepts 4.2 tokens per step greedy, against 2.5 for MTP k = 2.
+   - For RL at T = 1 the gain is small with either drafter: each extra position is accepted with probability
+     Σ min(p, q), which collapses on a high-entropy target. On the tiny model (loss 5.6 nats) the first draft was
+     accepted 22-26 % of the time.
+   - On the 84B (~1-2 nats on reasoning text) acceptance at T = 1 will be much higher, but it stays below T = 0.
+   - Measure on the 84B before investing in DFlash for RL.
+
+---
+
+## 1. MTP in Megatron for the hybrid
+
+### 1.1 What exists, and how it fits the 84B's layer kinds
+
+- **Megatron HybridModel MTP.** `megatron/core/transformer/multi_token_prediction.py` and `hybrid_model.py` already
+  support it.
+  - The unified pattern `"<main>/<depth>/<depth>"` gives one MTP depth per `/` part. A depth is a nested
+    `HybridStack` (`MultiTokenPredictionLayer`, `pre_process=True`, `post_layer_norm=False`).
+  - Depth d computes `final_layernorm(stack(eh_proj(cat(enorm(emb(x_{i+1+d})), hnorm(h_i)))))`.
+  - `h_i` is the decoder's output after its final norm. The shared output head gives the logits.
+  - The loss is `mtp_loss_scaling_factor x mean over depths`. It uses the rolled `loss_mask`, so on masked chat
+    documents the MTP loss is assistant-only, like the main loss.
+  - Packed documents roll with `packed_seq_params` (no cross-document targets).
+  - RL forwards derive the MTP labels from `input_ids` (`process_mtp_loss`).
+- **Which layer kinds a depth can have:**
+  - **Attention + MoE (`*E`): use this.** A depth is stateless, so vLLM can serve it as a drafter. vLLM's proposer
+    gives a drafter KV-cache layers but no mamba state, so CKDA / KronLSTM depths are not servable.
+    `export_ambitious.mtp_pattern` refuses them.
+  - **Engram: no.** The nested stack is called without `input_ids`, so an Engram layer in a depth has no n-grams.
+  - **V layers (kvshare): no.** They read a source attention layer's KV, which a depth does not have.
+- **mHC.** The nested stack widens the embedding projection into 4 copies (`expand_streams`) and collapses with the
+  mean (`collapse_streams`). The vLLM drafter (`oellm_ambitious_mtp.py`) does the same. The depth's own mHC
+  coefficients export like a decoder layer's.
+- **Page-sparse attention / XSA / gates** inside the depth's attention: the depth is built from the main model's
+  config, so these are the main model's settings. The vLLM port attends densely, as for the main model.
+- **Fork extras, not used here:** `mtp_latent`, `mtp_parallel`, `mtp_detach_heads`, `mtp_use_repeated_layer`.
+  `mtp_loss_stride k` computes the MTP loss (and, with the Liger fused CE, the vocabulary head) on every k-th
+  position only.
+
+### 1.2 Export and vLLM
+
+- **`oellm_autoexp/hf_export/export_ambitious.py`** (commit `6c07c57d`):
+  - `mtp_pattern()` parses `<main>/<depth>...`. The main pattern gives `block_types`; the depth kinds give
+    `mtp_block_types`.
+  - `convert_mtp()` maps:
+    - `mtp.layers.<d>.{enorm,hnorm,eh_proj,final_layernorm}.weight` 1:1;
+    - `mtp.layers.<d>.mtp_model_layer.layers.<j>.*` through `convert_layer` (as decoder layer n + d·nb + j) to
+      `mtp.layers.<d>.blocks.<j>.<the main model's HF names>`.
+  - `config.json` gets `mtp_num_layers` / `mtp_block_types`.
+- **vLLM** (already in the fork): `oellm_ambitious` + `mtp_num_layers` maps to `OellmAmbitiousMTP`. The embedding and
+  head are shared with the target, and the target's `load_weights` skips `mtp.*`.
+  - Serve with `--speculative-config '{"method":"mtp","num_speculative_tokens":1}'`.
+  - k = 2 reuses depth 0 for the second draft. That second draft was accepted 69 % of the time greedy on the tiny
+    model (vs 83 % for the first).
+
+### 1.3 Cost in the 84B anneal (estimate from the export's config)
+
+- **One `*E` depth, active parameters ≈ 65 M:**
+  - attention (16 x 256 q + gate, 2 KV heads, o): 27 M;
+  - MoE (shared + 5 of 360 routed experts at 768, router): 29 M;
+  - `eh_proj`: 8.4 M.
+- **Forward per token:**
+  - the depth itself: 0.13 GFLOP, plus attention scores ≈ 0.13 GFLOP at 16k context;
+  - the shared 262k x 2048 head: **1.07 GFLOP**.
+- **The main model:**
+  - ≈ 3.1 B active parameters (42 CKDA, 6 + 6 attention / V, 48 MoE, head): 6.2 GFLOP;
+  - plus ≈ 1.6 GFLOP of attention scores at 16k.
+- **Overhead:** about **+17 % FLOPs per depth**. With `mtp_loss_stride 2` the head runs on half the positions:
+  ≈ +10 %. With stride 4: ≈ +7 %.
+- **Wall time.** The head GEMM is efficient and the extra MoE layer adds 1/48 of the EP all-to-all, so expect
+  **+12-17 % step time per depth (stride 1), ~+8-10 % (stride 2)**. Measure on the anneal config: open item 1.
+- **Memory.** The 262k logits per depth need the fused CE path (`--cross-entropy-loss-fusion` / Liger), as the main
+  head does.
+
+**Anneal config to use:**
+- `hybrid_layer_pattern: "<main pattern>/*E"`;
+- `mtp_loss_scaling_factor: 0.1` (0.3 if the anneal is short; DeepSeek-V3 used 0.3 then 0.1);
+- `mtp_loss_stride: 2`;
+- `mtp_detach_heads: false`, so the trunk also learns from the MTP signal, as in DeepSeek-V3. If the anneal is
+  judged too risky for that, `true` keeps the trunk's gradients untouched and still trains the head.
+- 2 depths only if k = 2 at high acceptance matters more than another ~10 % of anneal compute.
+
+### 1.4 Test on the tiny model
+
+`scripts/posttrain/drafter/mtp_tiny.sh <work> train|export|serve`, on alogin2 inside the training image, one GPU,
+per-GPU flocks. `login_image.sh` sets up the env.
+- **Model.** The tiny model of `gpu_tests/tiny_ambitious_args.sh` has every 84B layer kind: attention with gates /
+  XSA / page-sparse, CKDA, MoE with pab, Engram with per-stream gates, V layers, mHC-4 and Megatron-FSDP. Changes
+  for this test:
+  - pattern `*ENLELVE*ELNELVE/*E`;
+  - EP 1;
+  - Adam instead of muown (faster steps for a minutes-long test).
+- **Data.** One real-text dclm shard of `flag-decon-v2-agenttok` with the 256k agent tokenizer: seq 1024,
+  batch 8 x 1024, lr 3e-3.
+- **Training.** 3 segments of 4 min (the 300 s CPU limit), 685 steps: **lm loss 5.65, mtp_1 loss 5.66**. The first
+  step costs 95 s (kernel JIT); then 0.59 s/step.
+- **Export.** 329 tensors, `mtp_num_layers 1`, `mtp_block_types ['attention', 'moe']`.
+- **vLLM.** 48 unseen real-text prompts (64 tokens: the shard's last documents), 128 new tokens, 16 at a time, the
+  serving switches of vllm_server.sh:
+
+| run | mean accepted length, greedy (per position) | at T = 1 | greedy identical to no spec |
+|---|---|---|---|
+| mtp k=1, bf16 + CUDA graphs | 1.85 (0.85) | 1.26 | 47/48 |
+| mtp k=2, bf16 + CUDA graphs | 2.57 (0.85, 0.72) | 1.33 | 45/48 |
+| mtp k=1, fp32 eager | **1.83** (0.83) | 1.26 | **48/48** |
+| mtp k=2, fp32 eager | **2.53** (0.83, 0.69) | 1.32 | **48/48** |
+
+- **Divergences.** The bf16 ones are batch noise: the no-spec bf16 run's decode vs its own prefill re-scoring
+  already differs by up to 0.20 nats. In fp32 every prompt is identical.
+- **Logprobs.** The returned logprobs equal prefill re-scoring to 3e-4 mean in fp32, with and without MTP.
+
+---
+
+## 2. DFlash (and EAGLE-3): post-hoc drafters
+
+### 2.1 What vLLM 0.32 (our fork) expects
+
+The source is a code survey of `qwen3_dflash.py`, `v1/spec_decode/dflash.py` and `config/speculative.py`.
+
+- **Checkpoint.**
+  - Config: `architectures ["DFlashDraftModel"]`, `model_type qwen3`,
+    `dflash_config {mask_token_id, target_layer_ids}`, `target_hidden_size`.
+  - Weights (no `model.` prefix): `fc` [h, n·h], `hidden_norm`, Qwen3 decoder layers (q/k norms), `norm`.
+  - The embedding and head are the target's (shared, not shipped). A trained mask vector ships as
+    `mask_embedding.pt`.
+- **Inference.**
+  - The target's aux hidden states at `target_layer_ids` are the residual stream entering layer j + 1, i.e. the
+    output of layer j; under mHC, the streams' mean. `OellmAmbitiousForCausalLM` already implements `SupportsEagle3`.
+  - They are concatenated and passed through `fc`. Every drafter layer then turns
+    `hidden_norm(fc(...))` of every context token into K/V with its own k/v projection (k_norm, RoPE).
+  - The query block is `[bonus token, mask x k]` at positions a..a+k. It attends to the context (positions < a) and
+    bidirectionally within the block.
+  - Mask slot i predicts token a + i. All k drafts come from one pass.
+- **Hybrid target.** No blocker. It needs a non-causal-capable attention backend for the drafter (FLASH_ATTN on
+  H100), PP = 1, and the target's own spec-decode support (CKDA / Engram rollback: done; KronLSTM still refuses).
+
+### 2.2 The pipeline (`scripts/posttrain/drafter/dflash_train.py`)
+
+1. **`gen`.** The target generates continuations of real-text prompts in vLLM: half greedy, half T = 1.
+2. **`feats`.** One eager prefill per sequence in an in-process vLLM engine. `OellmAmbitiousModel.forward` is wrapped
+   to set `aux_hidden_state_layers` and keep the aux tensors. These are exactly the tensors the drafter sees at
+   inference, from the same kernels.
+3. **`train`.** A PyTorch re-implementation of vLLM's DFlash forward (context K/V path, block attention mask,
+   neox RoPE):
+   - random anchors in the continuation; loss on the k mask slots against the target's next k tokens, weighted
+     exp(−(i−1)/γ);
+   - frozen target embedding and head;
+   - writes `model.safetensors`, `config.json` and `mask_embedding.pt`.
+   - Checks: a synthetic local test (the drafter learns a deterministic k-step map to 100 % top-1 when the features
+     carry the token, and memorizes but does not generalize when they are noise), then the tiny end to end below.
+4. **Serve.** `spec_decode_check.py run --spec dflash --draft-model <out> --k 4`.
+
+**Tiny test** (`mtp_tiny.sh <work> dflash`, the same tiny export as §1.4 as the target):
+- 3000 unseen prompts, 565k tokens (gen 18 s, features 70 s);
+- `target_layer_ids [1, 7, 13]`, a 2-layer drafter (h 256, 4 heads, 2 KV heads), block k = 4, 4000 steps in 3.5 min.
+
+| run | mean accepted length, greedy (per position) | at T = 1 | greedy identical |
+|---|---|---|---|
+| dflash k=4, bf16 + CUDA graphs (target) | 4.12 (0.90, 0.80, 0.73, 0.69) | 1.30 | 46/48 (bf16 noise, as §1.4) |
+| dflash k=4, fp32 eager | **4.19** (0.93, 0.82, 0.74, 0.70) | 1.28 | **48/48** |
+
+Caveats on this comparison:
+- The tiny target is weak and repetitive at greedy (loss 5.6). DFlash trained on the target's *own* greedy loops,
+  whereas MTP saw only the data. So 4.2 vs 2.5 overstates DFlash's lead on the 84B.
+- The teacher-forced validation estimate of the trainer (1.23) is computed on held-out T = 1 samples and is not
+  comparable to the greedy serving number.
+
+### 2.3 Cost for the 84B
+
+- **Data.** 100k-300k generations of 1-2k tokens, i.e. 100-500 M tokens. At the measured 6.4k tok/s per login-node
+  server (decode_baseline.md §2), up to ~14k tok/s on a compute node, that is roughly 2-20 node-hours per 100 M
+  tokens.
+- **Features.**
+  - 3 layers x 2048 x bf16 = 12 KB per token, i.e. 1.2 TB per 100 M tokens. **Do not store them for the 84B.**
+  - Instead, compute them in the drafter's training job: the 84B forward in vLLM (`extract_hidden_states`) or a
+    Megatron forward next to the drafter; prefill is ~10x cheaper per token than decode.
+  - Or keep only short windows around sampled anchors.
+- **Drafter.** About 5 layers at h = 2048 (≈ 0.3 B parameters), k = 7-8. The head runs on every mask slot
+  (k x 1.07 GFLOP per anchor). A few hundred GPU-h for ~100 M tokens.
+- **EAGLE-3** (`llama_eagle3`, fc of 3 aux layers + one decoder layer, causal, chained) is the fallback with the
+  same data. It needs training-time-test unrolling for good k > 1 acceptance. DFlash drafts k tokens in one pass,
+  which suits our expensive 262k head.
+
+### 2.4 In RL
+
+- **Refit.** `refit_weights` updates the target only. MTP can follow the policy if the RL forward keeps its loss on
+  (Megatron computes it from `input_ids`) **and** the refit pushes `mtp.*` to the drafter (open item 2). A DFlash
+  drafter is frozen: as the policy drifts, acceptance falls.
+- **Correctness is unaffected either way.** Verification is exact. The returned logprobs are the target's
+  (rejection sampler), checked to prefill re-scoring in §1.4.
+- **Temperature 1** is where drafters gain least (§Recommendation). `ngram_gpu` remains the zero-cost option for
+  copy-heavy tool / SWE turns (inference_speed.md §C.3).
+
+## 3. Files and commits
+
+| commit | what |
+|---|---|
+| `6c07c57d` | export_ambitious: MTP depths -> vLLM drafter names, `mtp_num_layers` / `mtp_block_types` |
+| `df4526ae` | spec_decode_check.py: `--prompts-file`, `--draft-model`, per-temperature `SPEC_ACCEPT` lines |
+| `813f4824` | `scripts/posttrain/drafter/{mtp_tiny.sh,login_image.sh}`: tiny MTP train / export / serve on a login GPU |
+| `e6240508` | `scripts/posttrain/drafter/dflash_train.py` + the `dflash` stage of mtp_tiny.sh |
+
+Logs: `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/drafter/{mtp2,mtp2fp}` (bf16 / fp32 runs, the
+export, the DFlash drafter and data).
+
+## 4. Open items / decisions
+
+1. **The anneal config with MTP on the production layout.**
+   - The tiny test ran Megatron-FSDP at world size 1, EP 1. A depth's parameters at scale (FSDP units, EP 64-256,
+     MoonEP dispatcher, recompute) are untested, and so is the measured step-time overhead.
+   - Next: a short multi-node run of the anneal config with `"<pattern>/*E"`, `mtp_loss_stride 2`.
+   - **Decision for the user:** MTP weight (0.1 vs 0.3), detach or not, 1 vs 2 depths.
+2. **RL refit of `mtp.*`.** Route the MTP tensors through `refit_weights` to the drafter model, if MTP keeps training
+   in RL. The RL trainer is another agent's track (megatron/rl).
+3. **The 84B's acceptance at T = 1 and T = 0.6.** Measure MTP after the anneal. DFlash would need the data run of
+   §2.3, i.e. compute.
+4. **A reduced draft vocabulary** (d2t, 32k) for both drafters. It cuts the head cost per draft by about 8x
+   (inference_speed.md §C.2) and makes k = 3 MTP worthwhile. Not implemented in `oellm_ambitious_mtp.py`.
+   DFlash supports `d2t` natively.

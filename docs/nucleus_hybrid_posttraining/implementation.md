@@ -261,3 +261,5 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 **Single training phase: chat data inside the anneal** (masked chat documents: `.lossmask` sidecar + `--dataloader-loss-mask-sidecar`, per-group losses `--log-loss-groups`, `build_chat_mask_data.py` / `mask_chatml_shards.py`, the CH group and chat-share arms, two-phase chat ramp, launch readiness + enqueue commands): [`single_phase_anneal.md`](single_phase_anneal.md).
 
 **Generated tool environments** (multi-hop web QA over the Simple English Wikipedia store, messy-data analysis, repo bug-fix with hidden tests; verifier registry, task sets on MN5, smoke runs): [`tool_environments.md`](tool_environments.md).
+
+**Decode baseline and drafters** (the user's tuned vLLM decode settings as server defaults + login-node 84B measurement, the unseeded-T=1 question; MTP in the anneal + export + vLLM, a post-hoc DFlash pipeline, tiny end-to-end tests): [`decode_baseline.md`](decode_baseline.md), [`drafter.md`](drafter.md).

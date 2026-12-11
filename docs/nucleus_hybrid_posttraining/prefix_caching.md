@@ -110,8 +110,9 @@ and turn end.
 - Seeded sampling: +13 % (6.8 vs 7.7 ms/step). The scheduler's cache bookkeeping costs about 0.9 ms of CPU per
   step, and it is exposed only when the GPU step is that short.
 - On the full 84B a step is 28-50 ms at 16-64 requests/GPU, so this is hidden.
-- (Side observation, not investigated, for the inference-speed owner: on the slice the unseeded steps were slower
-  than the seeded ones, 11.0 vs 6.8 ms/step.)
+- (Side observation: on the slice the unseeded steps were slower than the seeded ones, 11.0 vs 6.8 ms/step.
+  Resolved in [`decode_baseline.md`](decode_baseline.md) §3: with one shared seed the n samples of a GRPO group are
+  identical tokens, so the MoE / Engram touch fewer rows. With distinct samples, seeded and unseeded cost the same.)
 
 **Extrapolation to the full 84B RL setting** (16 sequences/GPU):
 - Decode costs ~28 ms/step / 16 = 1.75 ms of GPU time per token.
