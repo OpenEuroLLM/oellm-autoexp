@@ -7,7 +7,7 @@
 # Holds the GPU's flock of the shared lock dir for the whole time. Env: VLLM_GPU_MEM [0.85], VLLM_MAX_MODEL_LEN
 # [32768], VLLM_SERVE_ARGS [FULL_DECODE_ONLY CUDA graphs without torch.compile].
 set -uo pipefail
-cd "$(dirname "$0")/../../.."
+cd "${OELLM_REPO:-$(dirname "$0")/../../..}"  # OELLM_REPO: a synced snapshot when this file is a copy
 GPU=${1:?GPU}; MODEL=${2:?MODEL}; PORT=${3:?PORT}; DEADLINE_MIN=${4:?DEADLINE_MIN}; KIND=${5:-ref}
 shift 4; [ $# -gt 0 ] && shift
 HYB=/gpfs/projects/ehpc533/users/korbip/hybrid_v019
@@ -18,11 +18,11 @@ export CUDA_VISIBLE_DEVICES=$GPU VLLM_DP=1 VLLM_TP=1 VLLM_GPU_MEM=${VLLM_GPU_MEM
 export VLLM_MAX_MODEL_LEN=${VLLM_MAX_MODEL_LEN:-32768} TRITON_LIBCUDA_PATH=/.singularity.d/libs CC=gcc-13 CXX=g++-13
 export VLLM_SERVE_ARGS=${VLLM_SERVE_ARGS:---compilation-config={\"mode\":0,\"cudagraph_mode\":\"FULL_DECODE_ONLY\"}}
 export END=$(( $(date +%s) + DEADLINE_MIN * 60 ))
-ENVS=()
+# SINGULARITYENV_* (not --env, which splits values at commas: the compilation-config JSON has commas)
 for v in CUDA_VISIBLE_DEVICES VLLM_DP VLLM_TP VLLM_GPU_MEM VLLM_MAX_MODEL_LEN TRITON_LIBCUDA_PATH CC CXX VLLM_SERVE_ARGS END; do
-  ENVS+=(--env "$v=${!v}")
+  export "SINGULARITYENV_$v=${!v}"
 done
-exec flock "$LOCKS/gpu$GPU.lock" singularity exec "${ENVS[@]}" --nv --bind /gpfs \
+exec flock "$LOCKS/gpu$GPU.lock" singularity exec --nv --bind /gpfs \
   "$HYB/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif" bash -c '
   source scripts/korbi/vllm/setup_vllm_uv.sh
   n=0
