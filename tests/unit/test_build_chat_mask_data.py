@@ -218,3 +218,29 @@ def test_megatron_dataset_applies_the_mask(tmp_path, hf):
     assert (lm[labels == hf.bos_token_id] == 0).all()
     trained = sorted(t for toks, m in docs for t in toks[m == 1].tolist())
     assert sorted(labels[lm == 1].tolist()) == trained
+
+
+MASKER = _load("mask_chatml_shards", ROOT / "scripts/posttrain/anneal/mask_chatml_shards.py")
+
+
+def test_mask_from_tokens_equals_the_renderer_mask(tmp_path):
+    """mask_chatml_shards.py (ids only) reproduces build_chat_mask_data.py's masks, as a masked view."""
+    out, _ = _run(tmp_path)
+    ids = MASKER.chatml_ids(TOKENIZER)
+    for k in (0, 1):
+        src = str(out / f"in_{k:04d}_text_document")
+        docs = _read(src)
+        toks = np.concatenate([t for t, _ in docs])
+        starts = np.cumsum([0] + [len(t) for t, _ in docs[:-1]])
+        lv = MASKER.mask_levels(toks, starts, ids)
+        np.testing.assert_array_equal(lv, np.concatenate([m for _, m in docs]))
+        # as a view: .bin/.idx linked, sidecar written, the source untouched
+        view = str(tmp_path / "view" / f"in_{k:04d}_text_document")
+        r = MASKER.mask_shard((src, view, ids, 64))           # tiny chunks: documents cut across chunks
+        assert r["docs_with_turns"] == len(docs)
+        np.testing.assert_array_equal(np.fromfile(view + ".lossmask", np.uint8), lv)
+        assert os.path.samefile(view + ".bin", src + ".bin")
+        assert json.load(open(view + ".lossmask.json"))["num_tokens"] == len(toks)
+    # plain text (no turns) keeps weight 1; a truncated open user turn is masked to the end
+    plain = np.array([5, 6, 7, 2, ids["im_start"], 6689, ids["nl"], 9, 9], np.int64)
+    np.testing.assert_array_equal(MASKER.mask_levels(plain, np.array([0, 4]), ids), [1, 1, 1, 1, 0, 0, 0, 0, 0])
