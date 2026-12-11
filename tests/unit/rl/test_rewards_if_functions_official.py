@@ -6,6 +6,7 @@ pytest.importorskip("nltk")
 pytest.importorskip("langdetect")
 pytest.importorskip("emoji")
 pytest.importorskip("syllapy")
+pytest.importorskip("parameterized")
 """Tests for IFEval constraint verifiers in open_instruct.if_functions.
 
 Covers regression fixes from PRs #1615 / #1646 (validate_choice operand

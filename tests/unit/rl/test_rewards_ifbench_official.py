@@ -6,6 +6,7 @@ pytest.importorskip("nltk")
 pytest.importorskip("langdetect")
 pytest.importorskip("emoji")
 pytest.importorskip("syllapy")
+pytest.importorskip("absl.testing.parameterized")
 # coding=utf-8
 # Copyright 2025 Allen Institute for AI.
 #
