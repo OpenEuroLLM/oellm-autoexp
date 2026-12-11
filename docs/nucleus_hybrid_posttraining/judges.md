@@ -1,6 +1,6 @@
 # Judges and reward models: plan
 
-Status: plan, 2026-12-10. Nothing here is implemented yet. It extends README §6.2 (environment 6, "general chat
+Status: plan, 2026-12-10. **Update 2026-12-11:** the tooling of J0 (templates in `config/judges/`, meta-eval vs human labels and public benchmarks), J1 (judged `arenahard_v2` / `alpacaeval` tasks in the chat-eval suite) and J3 (rubric generation + the `rubric_judge` RL verifier) is implemented and tested with Qwen3-8B as a small judge; see `judge_harness.md`. Judge choice and human labels are still open. It extends README §6.2 (environment 6, "general chat
 against a reward model or an offline LLM judge [open]") and §7.2 (judged chat evals, "[open: which]").
 
 Constraints, decided by the user:
