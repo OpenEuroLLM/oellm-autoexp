@@ -53,6 +53,30 @@ profiles:
       bfcl: {max_tokens: 1024}
       gpqa_diamond: {max_tokens: 4096}
       ruler32k: {max_tokens: 256}
+  # grader validation against published numbers (Qwen3 tech report, arXiv 2505.09388 §4.6 settings: thinking
+  # T 0.6 / p 0.95 / k 20; non-thinking T 0.7 / p 0.8 / k 20 + presence penalty 1.5; 32k output, AIME 38,912;
+  # AIME 64 and GPQA 10 samples there, fewer here (CIs in chat_evals.md §7); LiveCodeBench is our v6 window, the
+  # report used v5 (2024.10-2025.02), so LCB is not directly comparable
+  qwen3report_thinking:
+    thinking: true
+    sampling: {temperature: 0.6, top_p: 0.95, top_k: 20}
+    tasks:
+      math500: {n: 1, max_tokens: 32768}
+      aime24: {n: 8, max_tokens: 38912, ks: [1, 8]}
+      aime25: {n: 8, max_tokens: 38912, ks: [1, 8]}
+      gpqa_diamond: {n: 2, max_tokens: 32768, ks: [1, 2]}
+      ifeval: {n: 1, max_tokens: 32768}
+      livecodebench: {n: 1, max_tokens: 32768}
+  qwen3report_nothink:
+    thinking: false
+    sampling: {temperature: 0.7, top_p: 0.8, top_k: 20, presence_penalty: 1.5}
+    tasks:
+      math500: {n: 1, max_tokens: 32768}
+      aime24: {n: 8, max_tokens: 32768, ks: [1, 8]}
+      aime25: {n: 8, max_tokens: 32768, ks: [1, 8]}
+      gpqa_diamond: {n: 4, max_tokens: 32768, ks: [1, 4]}
+      ifeval: {n: 1, max_tokens: 32768}
+      livecodebench: {n: 1, max_tokens: 32768}
   # judged chat quality (J-eval, docs/nucleus_hybrid_posttraining/judge_harness.md): Arena-Hard-v2 (750 prompts vs
   # o3-mini / gemini-2.0-flash answers) and AlpacaEval 2 (805 vs gpt4_1106_preview), judged pairwise in both orders
   # with --judge-url (template config/judges/pairwise_arenahard_v2.yaml); data: prepare_chat_data.py --only judged

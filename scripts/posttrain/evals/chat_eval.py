@@ -129,6 +129,12 @@ def main(argv=None) -> int:
     print(json.dumps({m["task"]: m["score"] for m in metrics}, indent=1))
     incomplete = [m["task"] for m in metrics
                   if m["items"] + m["items_failed"] < m["items_expected"]]
+    for m in metrics:  # per-task markers (mn5_login_loop.sh runs one task per round)
+        tmark = Path(args.out) / m["task"] / "COMPLETE"
+        if m["task"] in incomplete:
+            tmark.unlink(missing_ok=True)
+        else:
+            tmark.write_text("ok\n")
     marker = Path(args.out) / "COMPLETE"
     if incomplete:
         marker.unlink(missing_ok=True)
