@@ -26,8 +26,14 @@ source_report: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/data/datamix_v8ml
 # stage / fresh view roots stripped before the lookup: <data>/v8ml-stages/s3/X -> <data>/X
 view_root_regex: '/(v8ml-stages[^/]*|v8ml-fresh[^/]*)/s\d+/'
 
-# groups whose share no boost / Dirichlet arm changes (README §4.2: G7 fixed at the long_64k share)
-fixed: [G7]
+# groups whose share no boost / Dirichlet arm changes (README §4.2: G7 fixed at the long_64k share; CH = the masked
+# chat group of the single-phase anneal, set per arm only by `shares`)
+fixed: [G7, CH]
+
+# Single-phase anneal (docs/nucleus_hybrid_posttraining/single_phase_anneal.md): every arm starts from the stage mix
+# with the masked chat group CH put in at this share (the other non-fixed groups scaled down), unless the arm sets
+# CH in its own `shares` (arms NC / CH05 / CH20 below). [open: the user's chat share; 10 % is the prior]
+default_shares: {CH: 0.10}
 
 groups:
   G1:
@@ -153,6 +159,52 @@ groups:
         group_fraction: 0.2
         todo: data                        # multi-document QA, retrieval, citation from our own long documents
 
+  CH:
+    desc: >-
+      masked chat / SFT data, assistant-only loss (.lossmask sidecars, --dataloader-loss-mask-sidecar): the SFT blocks
+      of README §5.2 inside the anneal. New conversations: scripts/posttrain/anneal/build_chat_mask_data.py
+      (-> anneal_sources/chat_sft/<block>/<dataset>/*_text_document); the v8 agent / reasoning SFT sets already in
+      the mix: masked views by scripts/posttrain/anneal/mask_chatml_shards.py (-> v8ml-fresh-masked/s3). The
+      fractions are README §5.2's block shares (renormalized over the extras that exist).
+    sources: {}
+    extra:
+      - name: CH_v8_sft_masked
+        glob: v8ml-fresh-masked/s3
+        group_fraction: 0.30
+        todo: data                        # mask_chatml_shards.py over the fresh views of G4's ChatML SFT sets
+      - name: CH_B1_general_chat
+        glob: anneal_sources/chat_sft/B1_general/*/*_text_document.idx
+        group_fraction: 0.14
+        todo: data
+      - name: CH_B2_reasoning_traces
+        glob: anneal_sources/chat_sft/B2_reasoning/*/*_text_document.idx
+        group_fraction: 0.245
+        todo: data                        # teacher traces (docs/nucleus_hybrid_posttraining/teacher_traces.md)
+      - name: CH_B3_instruction_following
+        glob: anneal_sources/chat_sft/B3_if/*/*_text_document.idx
+        group_fraction: 0.056
+        todo: data
+      - name: CH_B4_rc_abstention
+        glob: anneal_sources/chat_sft/B4_rc/*/*_text_document.idx
+        group_fraction: 0.049
+        todo: data
+      - name: CH_B5_tool_use
+        glob: anneal_sources/chat_sft/B5_tools/*/*_text_document.idx
+        group_fraction: 0.084
+        todo: data
+      - name: CH_B6_multilingual
+        glob: anneal_sources/chat_sft/B6_multilingual/*/*_text_document.idx
+        group_fraction: 0.084
+        todo: data
+      - name: CH_B7_long_context
+        glob: anneal_sources/chat_sft/B7_long/*/*_text_document.idx
+        group_fraction: 0.028
+        todo: data
+      - name: CH_B8_safety
+        glob: anneal_sources/chat_sft/B8_safety/*/*_text_document.idx
+        group_fraction: 0.014
+        todo: data
+
 # Arms. `boost: {G: b}` adds b (absolute share) to G, the other non-fixed groups scale down; `shares: {G: s}` sets
 # absolute shares; `quality: [G, ...]` applies the groups' multipliers; `extras: [G, ...]` overrides which groups'
 # extras are included (default: the changed groups); `fixed: [...]` overrides the global list.
@@ -160,8 +212,14 @@ groups:
 # 30 %), +5 pp for math / code / reasoning (G2 11 -> 16 %, G3 23 -> 28 %, G4 21 -> 26 %), +3 pp for G5 (0.3B tokens
 # per 10B arm: about the whole public pool once; the synthetic part must exist first). G5's arm cannot be built until G5 data exists (no source).
 # G7 is fixed; its share is set once long-document views exist (e.g. shares: {G7: 0.05} in every arm).
+# Single phase: every arm below carries CH at default_shares (10 %) unless it sets CH itself; M0 = the stage mix +
+# 10 % masked chat (the control of the single-phase anneal), NC = the pure stage mix (no chat: what chat costs or
+# gains on the base targets), CH05 / CH20 = the chat-share arms.
 arms:
   M0: {}
+  NC: {shares: {CH: 0.0}}
+  CH05: {shares: {CH: 0.05}}
+  CH20: {shares: {CH: 0.20}}
   G1: {boost: {G1: 0.10}}
   G2: {boost: {G2: 0.05}}
   G3: {boost: {G3: 0.05}}
@@ -170,6 +228,8 @@ arms:
   G6: {boost: {G6: 0.10}}
   # within-group quality re-weighting at base group shares (a document-quality arm, README §4.3)
   Q1: {quality: [G1, G2, G3, G6], extras: []}
-  # D2 template: Dirichlet arms are written by mix_law_fit.py --propose-dirichlet (CSV, --shares-csv); an explicit
+  # Chat late in the decay (a two-phase final anneal, anneal_final_mn5 aux.late_mix): build e.g. CH20 for the last
+# 30 % of the steps and M0 for the first 70 %.
+# D2 template: Dirichlet arms are written by mix_law_fit.py --propose-dirichlet (CSV, --shares-csv); an explicit
   # example of the format:
   # D2_01: {shares: {G1: 0.40, G2: 0.12, G3: 0.15, G4: 0.16, G5: 0.02, G6: 0.15}, quality: [G1, G3]}

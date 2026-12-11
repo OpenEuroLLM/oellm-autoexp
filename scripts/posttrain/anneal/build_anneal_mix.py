@@ -70,6 +70,9 @@ class Spec:
         self.mix_name = d.get("mix_name", "anneal")
         self.groups: OrderedDict[str, dict] = OrderedDict((g, v or {}) for g, v in d["groups"].items())
         self.fixed = list(d.get("fixed", []))
+        # absolute shares every arm starts from (e.g. the masked chat group of the single-phase anneal), unless the
+        # arm sets that group in its own `shares`
+        self.default_shares = {g: float(v) for g, v in (d.get("default_shares") or {}).items()}
         self.arms: OrderedDict[str, dict] = OrderedDict((a, v or {}) for a, v in (d.get("arms") or {}).items())
         self.src_group: dict[str, str] = {}
         for g, gd in self.groups.items():
@@ -77,8 +80,8 @@ class Spec:
                 if s in self.src_group:
                     raise SystemExit(f"source {s} is in groups {self.src_group[s]} and {g}")
                 self.src_group[s] = g
-        for g in self.fixed:
-            assert g in self.groups, f"fixed group {g} not defined"
+        for g in list(self.fixed) + list(self.default_shares):
+            assert g in self.groups, f"group {g} (fixed / default_shares) not defined"
 
     def quality(self, g: str, src: str) -> float:
         v = (self.groups[g].get("sources") or {}).get(src)
@@ -178,11 +181,23 @@ def arm_group_shares(spec: Spec, base: dict, arm: dict) -> OrderedDict:
     return s
 
 
+def reference_shares(spec: Spec, base: dict, arm: dict) -> OrderedDict:
+    """The arm's starting point: the base mix with the spec's default_shares (those the arm does not set itself)
+    put in, the other non-fixed groups scaled down."""
+    own = set((arm.get("shares") or {}).keys())
+    defaults = {g: v for g, v in spec.default_shares.items() if g not in own}
+    if not defaults:
+        return OrderedDict((g, float(base.get(g, 0.0))) for g in spec.groups)
+    return arm_group_shares(spec, base, {"shares": defaults, "fixed": [g for g in spec.fixed if g not in defaults]})
+
+
 def build_arm(spec: Spec, rows, extras, name: str, arm: dict, path_map, respread: bool, with_tokens: bool):
     """[(weight %, prefix)] + report rows of one arm."""
-    base = base_group_shares(rows)
+    base = reference_shares(spec, base_group_shares(rows), arm)
     shares = arm_group_shares(spec, base, arm)
-    changed = [g for g in spec.groups if abs(shares[g] - base.get(g, 0.0)) > 1e-12]
+    # extras come in where the arm changes a group against its reference (default_shares groups: whenever > 0)
+    changed = [g for g in spec.groups if abs(shares[g] - base.get(g, 0.0)) > 1e-12
+               or (g in spec.default_shares and shares[g] > 0)]
     use_extras = set(arm.get("extras", changed))
     use_quality = set(arm.get("quality", []))
     if use_quality == {"all"}:

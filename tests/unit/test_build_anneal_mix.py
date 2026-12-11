@@ -170,3 +170,31 @@ def test_shares_csv(tree):
     rows = {r["arm"]: r for r in csv.DictReader(open(out / "t_arms.csv"))}
     assert float(rows["D2_01"]["w_G3"]) == pytest.approx(0.3)
     assert sum(w for w, _ in _read(out / "t_D2_01_mn5.txt")) == pytest.approx(100.0)
+
+
+def test_default_shares_put_the_chat_group_into_every_arm(tree):
+    """Single-phase anneal: default_shares {CH: 0.1} -> every arm carries CH at 10 % (fixed under boosts), an arm with
+    its own CH share overrides it; extras of other groups stay out of M0."""
+    tmp, spec = tree
+    d = yaml.safe_load(spec.read_text())
+    _write_idx(str(tmp / "data" / "chat" / "B1" / "x" / "s_0000_text_document"), 60)
+    d["groups"]["CH"] = {"sources": {}, "extra": [
+        {"name": "B1", "glob": "chat/B1/*/*_text_document.idx", "group_fraction": 0.5},
+        {"name": "B2", "glob": "chat/B2/*/*_text_document.idx", "group_fraction": 0.5, "todo": "data"}]}
+    d["fixed"] = ["G7", "CH"]
+    d["default_shares"] = {"CH": 0.1}
+    d["arms"].update({"NC": {"shares": {"CH": 0.0}}, "CH20": {"shares": {"CH": 0.2}}})
+    spec.write_text(yaml.safe_dump(d))
+    out = _run(tree, "--all-arms", "--no-tokens")
+    rows = {r["arm"]: {k: float(v) for k, v in r.items() if k != "arm"} for r in csv.DictReader(open(out / "t_arms.csv"))}
+    m0, nc, g1, ch20 = rows["M0"], rows["NC"], rows["G1"], rows["CH20"]
+    assert m0["w_CH"] == pytest.approx(0.1) and nc["w_CH"] == 0.0 and ch20["w_CH"] == pytest.approx(0.2)
+    assert g1["w_CH"] == pytest.approx(0.1) and g1["w_G1"] == pytest.approx(m0["w_G1"] + 0.1)
+    for g in ("G2", "G3", "G6"):
+        assert m0[f"w_{g}"] == pytest.approx(nc[f"w_{g}"] * 0.9)
+    m0_lines = _read(out / "t_M0_mn5.txt")
+    assert sum(w for w, p in m0_lines if "/chat/" in p) == pytest.approx(10.0)    # B1 alone (B2 missing)
+    assert not any("new/rc" in p for _, p in m0_lines)                             # G5's extra not in M0
+    nc_lines = _read(out / "t_NC_mn5.txt")
+    base = _read(tmp / "base.txt")
+    np.testing.assert_allclose([w for w, _ in nc_lines], [w for w, _ in base], rtol=1e-9)
