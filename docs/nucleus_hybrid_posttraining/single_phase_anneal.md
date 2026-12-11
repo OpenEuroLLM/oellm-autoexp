@@ -53,7 +53,7 @@ A masked chat dataset is a normal Megatron indexed dataset plus a sidecar:
 
 ## 2. Megatron: what the flags do
 
-Megatron `dc8e26260` (`oellm/v0.19-hybrid`):
+Megatron `dc8e26260` + `f32546316` (`oellm/v0.19-hybrid`):
 
 | piece | file |
 |---|---|
@@ -225,11 +225,34 @@ python scripts/posttrain/anneal/mask_chatml_shards.py \
 | `mask_chatml_shards.py` == the tool's masks (incl. chunks that cut documents), view links, plain text 1, truncated open turn 0 | same file | passed |
 | mix builder: `default_shares` | `tests/unit/test_build_anneal_mix.py` | **8 passed** |
 | Megatron mirror regenerated | `tests/unit/test_megatron_mirror.py` | 7 passed |
-| **GPU end to end**: tiny ambitious model (every layer kind, FSDP, EP 2), 2 GPUs. Arm A: 50 % plain + 50 % masked chat, document masking + BOS, per-group losses, fixed validation on the masked chat valid shard + plain text. Arm Z: all chat tokens masked (weights [0, 0]), aux / z losses and weight decay off → grad norm must be exactly 0 | `scripts/posttrain/anneal/masked_anneal_smoke.sh` (`run_gpu_tests.sh … anneal`, alogin2 under flock) | see §6.1 |
+| **GPU end to end**: tiny ambitious model (every layer kind, FSDP, EP 2), 2 GPUs. Arm A: 50 % plain + 50 % masked chat, document masking + BOS, per-group losses, fixed validation on the masked chat valid shard + plain text. Arm Z: all chat tokens masked (weights [0, 0]), aux / z losses and weight decay off → grad norm must be exactly 0 | `scripts/posttrain/anneal/masked_anneal_smoke.sh` (`run_gpu_tests.sh … anneal`, alogin2 under flock) | **PASS** (§6.1) |
 
 ### 6.1 GPU smoke
 
-RESULT_PLACEHOLDER
+**`MASKED_ANNEAL_SMOKE PASS`** (2026-12-11; alogin2, GPUs 2-3 under flock, snapshot `autoexp_anneal1`,
+`login_node.sh <work> anneal`, ~3.5 min). The first attempt found a bug: BlendedDataset's `dataset_id` is int16,
+which cannot index a tensor. Fixed in Megatron `f32546316` (`loss_groups.push` casts to int64, and the unit test
+uses int16).
+
+Data: 600 synthetic conversations (chat + pairs) gave 2 masked shards; the held-out chat valid shard has 59
+conversations, 10,148 tokens, of which 4,658 carry loss (46 %). 1,500 plain documents.
+
+| step | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| A `lm loss` | 12.532 | 12.519 | 12.409 | 12.292 | 12.252 | 11.994 | 11.249 | 12.007 | 11.219 | 10.818 | 10.936 | 9.349 |
+| A `lm loss [chat]` | 12.540 | – | 12.277 | 12.292 | 11.881 | 11.443 | 11.249 | – | 10.260 | 9.798 | – | 9.349 |
+| A `lm loss [plain]` | 12.529 | 12.518 | 12.476 | – | 12.367 | 12.275 | – | 12.007 | 11.706 | 11.337 | 10.936 | – |
+| A grad norm | 3.60 | 1.86 | 4.04 | 6.54 | 3.58 | 5.09 | 6.99 | 5.61 | 6.59 | 5.56 | 6.30 | 8.16 |
+| **Z grad norm** (all tokens masked) | **0.0** | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+
+- "–" = the group had no sample in that 4-sample batch. It logs NaN, and the iteration line omits it.
+- Where only one group was present, `lm loss` equals that group's loss exactly (steps 7, 8, 11, 12).
+- Fixed validation, assistant-only loss on the masked chat valid shard vs plain text: chat 11.266 → 9.697,
+  plain 12.154 → 10.182 (steps 6 → 12).
+- Arm Z: every chat token masked, aux / z losses and weight decay off. The gradient is exactly zero through the
+  whole stack (FSDP, EP 2, CKDA, Engram, mHC, document masking + BOS) at all 12 steps, so masked positions
+  contribute no gradient.
+- Not covered on the GPU: packing plans with masked segments (CPU-tested only), the 84B layout, and multi-node.
 
 ## 7. Launch readiness: what exists, what is missing, the commands
 
