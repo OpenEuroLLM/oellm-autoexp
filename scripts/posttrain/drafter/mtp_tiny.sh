@@ -111,7 +111,7 @@ EOF
     done
     grep DFLASH_VALID "$WORK/dflash_train.log" | tail -2
     RUN=(run --model "$WORK/export" --prompts-file "$WORK/prompts.json" --num-prompts 48 --max-tokens 128
-         --max-num-seqs 16 --max-batched 2048 --gpu-mem 0.3 --sampled)
+         --max-num-seqs 16 --max-batched 2048 --gpu-mem 0.3 --sampled ${MTP_TINY_SERVE_EXTRA:-})
     [ -f "$WORK/none.json" ] || { "$INFER_PY" $C "${RUN[@]}" --spec none --out "$WORK/none.json" > "$WORK/none.log" 2>&1; }
     "$INFER_PY" $C "${RUN[@]}" --spec dflash --draft-model "$WORK/dflash" --k $K --out "$WORK/dflash$K.json" \
       > "$WORK/dflash$K.log" 2>&1; echo "dflash k=$K exit $?"
