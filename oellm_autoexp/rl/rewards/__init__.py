@@ -8,6 +8,7 @@ penalties.
 from __future__ import annotations
 
 import hashlib
+import inspect
 from typing import Any, Mapping
 
 from .code_tests import code_reward
@@ -176,7 +177,8 @@ async def _compute_reward(
     if kind in VERIFIERS:
         if finish_reason == "length" or not think_closed:
             return 0.0, {"truncated": True}
-        return VERIFIERS[kind](visible, spec)
+        res = VERIFIERS[kind](visible, spec)
+        return (await res) if inspect.isawaitable(res) else res  # async verifiers (rubric_judge)
     raise ValueError(f"unknown verifier type {kind!r}")
 
 
@@ -193,6 +195,10 @@ def register_verifier(name: str, fn) -> None:
 from . import env_answers as _env_answers  # noqa: E402  (short_answer, numeric)
 
 _env_answers.register(register_verifier)
+
+from oellm_autoexp.judges import reward as _judge_reward  # noqa: E402  (rubric_judge, remote LLM judge)
+
+_judge_reward.register(register_verifier)
 
 __all__ = ["register_verifier", "VERIFIERS", "compute_reward", "math_reward", "if_reward",
            "qa_reward", "code_reward", "fs_state_reward", "command_reward", "calls_reward", "answer_reward"]
