@@ -3236,6 +3236,9 @@ class MegatronConfig(ConfigInterface):
     # RLTL;DR: generation budget of one insight (thinking + JSON).
     rl_tldr_insight_tokens: int = 4096
 
+    # RLTL;DR: append each collection's (task, insights) pairs to this JSONL (SFTL;DR data).
+    rl_tldr_export: str | None = None
+
     # RLTL;DR: lambda of the insight SFT loss.
     rl_tldr_sft_weight: float = 0.5
 
@@ -4205,6 +4208,17 @@ class MegatronConfig(ConfigInterface):
     # Prepend the tokenizer BOS token to every document at load time (the tokenized data
     # carries only an EOD at each document end).
     dataloader_add_bos: bool = False
+
+    # OELLM: multiply the loss mask by per-token loss weights read from <prefix>.lossmask (+
+    # .lossmask.json) wherever a dataset of the blend has that sidecar
+    # (megatron/core/datasets/loss_mask_sidecar.py): masked chat documents (assistant-only
+    # loss) blended with plain documents. Other datasets unchanged.
+    dataloader_loss_mask_sidecar: bool = False
+
+    # OELLM: also log the training loss per group of blend datasets as "lm loss [NAME]"; a
+    # dataset belongs to the first group whose regex matches its path
+    # (megatron/training/loss_groups.py; tensor-parallel size 1).
+    log_loss_groups: list[str] | None = None
 
     # Return cu_seqlens marking document boundaries within each sample so that attention is
     # restricted to individual documents. Note that --reset-attention-mask does NOT achieve

@@ -1253,6 +1253,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=0,
         element_type=None,
     ),
+    "dataloader_loss_mask_sidecar": MegatronArgMetadata(
+        arg_type=bool,
+        default=False,
+        help="OELLM: multiply the loss mask by per-token loss weights read from <prefix>.lossmask (+ .lossmask.json) wherever a dataset of the blend has that sidecar (megatron/core/datasets/loss_mask_sidecar.py): masked chat documents (assistant-only loss) blended with plain documents. Other datasets unchanged.",
+        choices=None,
+        nargs=0,
+        element_type=None,
+    ),
     "dataloader_prefetch_factor": MegatronArgMetadata(
         arg_type=int,
         default=None,
@@ -4678,6 +4686,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         choices=None,
         nargs=None,
         element_type=None,
+    ),
+    "log_loss_groups": MegatronArgMetadata(
+        arg_type=list,
+        default=None,
+        help='OELLM: also log the training loss per group of blend datasets as "lm loss [NAME]"; a dataset belongs to the first group whose regex matches its path (megatron/training/loss_groups.py; tensor-parallel size 1).',
+        choices=None,
+        nargs="+",
+        element_type=str,
     ),
     "log_loss_scale_to_tensorboard": MegatronArgMetadata(
         arg_type=bool,
@@ -8474,6 +8490,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=0,
         element_type=None,
     ),
+    "rl_tldr_export": MegatronArgMetadata(
+        arg_type=str,
+        default=None,
+        help="RLTL;DR: append each collection's (task, insights) pairs to this JSONL (SFTL;DR data).",
+        choices=None,
+        nargs=None,
+        element_type=None,
+    ),
     "rl_tldr_insight_tokens": MegatronArgMetadata(
         arg_type=int,
         default=4096,
@@ -10971,6 +10995,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
     ),
     "dataloader_inter_document_masking": MegatronActionSpec(
         option_strings=("--dataloader-inter-document-masking",),
+        action_type="store_true",
+        nargs=0,
+        const=True,
+        default=False,
+    ),
+    "dataloader_loss_mask_sidecar": MegatronActionSpec(
+        option_strings=("--dataloader-loss-mask-sidecar",),
         action_type="store_true",
         nargs=0,
         const=True,
@@ -13868,6 +13899,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
     ),
     "log_interval": MegatronActionSpec(
         option_strings=("--log-interval",), action_type="store", nargs=None, const=None, default=100
+    ),
+    "log_loss_groups": MegatronActionSpec(
+        option_strings=("--log-loss-groups",),
+        action_type="store",
+        nargs="+",
+        const=None,
+        default=None,
     ),
     "log_loss_scale_to_tensorboard": MegatronActionSpec(
         option_strings=(
@@ -17065,6 +17103,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
     ),
     "rl_tldr": MegatronActionSpec(
         option_strings=("--rl-tldr",), action_type="store_true", nargs=0, const=True, default=False
+    ),
+    "rl_tldr_export": MegatronActionSpec(
+        option_strings=("--rl-tldr-export",),
+        action_type="store",
+        nargs=None,
+        const=None,
+        default=None,
     ),
     "rl_tldr_insight_tokens": MegatronActionSpec(
         option_strings=("--rl-tldr-insight-tokens",),

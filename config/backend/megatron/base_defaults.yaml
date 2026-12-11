@@ -158,6 +158,7 @@ dataloader_document_segment_length: null  # With --dataloader-inter-document-mas
 dataloader_fast_cache_load: false  # Option to use the fast cache loading path when building the datasets. Requires all the dataset caches to be built and stored in --data-cache-path.
 dataloader_index_bundle: null  # Prefix of an index bundle (<prefix>.bin + <prefix>.json, built by tools/prepare_cache.py --write-index-bundle): the cached dataset indices it holds are byte-identical views of one file instead of one file each, and no rank waits for rank 0 to build first. An index it lacks is loaded from --data-cache-path.
 dataloader_inter_document_masking: false  # Return cu_seqlens marking document boundaries within each sample so that attention is restricted to individual documents. Note that --reset-attention-mask does NOT achieve this: the GPT layer specs pin attn_mask_type to causal and TE only reads attention_mask for padding and arbitrary mask types, so the dataloader mask is silently discarded. This also restarts RoPE at every document boundary, making --reset-position-ids redundant.
+dataloader_loss_mask_sidecar: false  # OELLM: multiply the loss mask by per-token loss weights read from <prefix>.lossmask (+ .lossmask.json) wherever a dataset of the blend has that sidecar (megatron/core/datasets/loss_mask_sidecar.py): masked chat documents (assistant-only loss) blended with plain documents. Other datasets unchanged.
 dataloader_prefetch_factor: null  # Number of batches each dataloader worker keeps prefetched. Deepens the buffer that absorbs parallel-filesystem read-latency spikes without adding more concurrent readers. Requires --num-workers > 0. Unset = torch default (2).
 dataloader_type: null  # choices: ['single', 'cyclic', 'external'] | Single pass vs multiple pass data loader
 ddp_average_in_collective: false  # If set, average directly in data-parallel communication collective.
@@ -582,6 +583,7 @@ local_rank: 0  # local rank passed from distributed launcher.
 log_device_memory_used: false  # Log device memory used (as reported by nvidia-smi).
 log_energy: false  # If set, log energy consumption (in Joules).
 log_interval: 100  # Report loss and timing interval.
+log_loss_groups: null  # OELLM: also log the training loss per group of blend datasets as "lm loss [NAME]"; a dataset belongs to the first group whose regex matches its path (megatron/training/loss_groups.py; tensor-parallel size 1).
 log_loss_scale_to_tensorboard: true  # Disable loss-scale logging to tensorboard.
 log_max_attention_logit: false  # Enable max attention logit logging to tensorboard.
 log_memory_interval: null  # Report memory interval.
@@ -1054,6 +1056,7 @@ rl_sequence_packing_max_sequences_per_bin: 50  # Maximum number of sequences tha
 rl_skip_bos_token: false  # Skip BOS token at the beginning of the sequences. Default is False.
 rl_submission_granularity: B  # choices: ['R', 'G', 'B'] | Granularity for submitting rollout generation work. R submits individual rollouts independently while still yielding complete rollout groups to training. G submits one rollout group at a time. B submits grpo_prompts_per_step rollout groups together.
 rl_tldr: false  # RLTL;DR (arXiv 2609.37633): grpo_group_size sequential attempts per task with self-generated insights after failures (in context while the success rate is <= --rl-tldr-success-cap) and an SFT loss on the insights given the task. Needs the vLLM backend and sequence packing.
+rl_tldr_export: null  # RLTL;DR: append each collection's (task, insights) pairs to this JSONL (SFTL;DR data).
 rl_tldr_insight_tokens: 4096  # RLTL;DR: generation budget of one insight (thinking + JSON).
 rl_tldr_sft_weight: 0.5  # RLTL;DR: lambda of the insight SFT loss.
 rl_tldr_success_cap: 0.5
