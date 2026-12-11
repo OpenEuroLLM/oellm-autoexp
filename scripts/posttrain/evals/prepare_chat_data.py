@@ -10,6 +10,10 @@ Idavidrein/gpqa (gated: needs an HF token with access), google/IFEval, evalplus/
 evalplus/mbppplus, gorilla-llm/Berkeley-Function-Calling-Leaderboard (v3 AST categories),
 juletxara/mgsm, livecodebench/code_generation_lite (test6.jsonl = release v6, contests
 2025-01..2025-04). RULER-lite (32k) is generated here (synthetic, seeded).
+Judged tasks (group ``judged``, not in the default selection): Arena-Hard-v2.0 (lmarena-ai/arena-hard-auto,
+Apache-2.0; 750 prompts, baselines o3-mini-2025-01-31 for hard prompts and gemini-2.0-flash-001 for creative
+writing, as upstream) and AlpacaEval 2 (tatsu-lab/alpaca_eval GitHub, data CC BY-NC 4.0: research use only;
+805 instructions, baseline gpt4_1106_preview).
 """
 
 from __future__ import annotations
@@ -168,6 +172,43 @@ RULER_HEADER = ("Some special magic {kind} are hidden within the following text.
                 "memorize it. I will quiz you about the {kind} afterwards.\n")
 
 
+AH2 = "data/arena-hard-v2.0"
+AH2_BASELINES = {"hard_prompt": "o3-mini-2025-01-31", "creative_writing": "gemini-2.0-flash-001"}
+ALPACA_BASELINE_URL = ("https://raw.githubusercontent.com/tatsu-lab/alpaca_eval/main/results/"
+                       "gpt4_1106_preview/model_outputs.json")
+
+
+def _ah2_answers(path: Path) -> dict[str, str]:
+    out = {}
+    for line in path.open(encoding="utf-8"):
+        r = json.loads(line)
+        c = r["messages"][-1]["content"]
+        out[r["uid"]] = c.get("answer", "") if isinstance(c, dict) else str(c)
+    return out
+
+
+def prep_judged(raw: Path, out: Path) -> None:
+    import urllib.request
+
+    qs = [json.loads(x) for x in fetch(raw, "lmarena-ai/arena-hard-auto", f"{AH2}/question.jsonl").open()]
+    base = {cat: _ah2_answers(fetch(raw, "lmarena-ai/arena-hard-auto", f"{AH2}/model_answer/{m}.jsonl"))
+            for cat, m in AH2_BASELINES.items()}
+    write(out, "arenahard_v2.jsonl", [
+        {"id": f"ah2/{q['uid']}", "prompt": q["prompt"], "category": q["category"],
+         "subcategory": q.get("subcategory"), "lang": q.get("language"),
+         "baseline": base[q["category"]].get(q["uid"]), "baseline_model": AH2_BASELINES[q["category"]]}
+        for q in qs if base.get(q["category"], {}).get(q["uid"])])
+    path = raw / "alpaca_eval" / "gpt4_1106_preview_model_outputs.json"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(ALPACA_BASELINE_URL, timeout=300) as r:
+            path.write_bytes(r.read())
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    write(out, "alpacaeval.jsonl", [
+        {"id": f"alpaca/{i}", "prompt": r["instruction"], "category": r["dataset"], "lang": "English",
+         "baseline": r["output"], "baseline_model": r["generator"]} for i, r in enumerate(rows)])
+
+
 def _insert(lines: list[str], items: list[str], rng: random.Random) -> list[str]:
     out = list(lines)
     for it in items:
@@ -238,7 +279,7 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--raw", default=None, help="HF download dir (default <out>/_raw)")
     ap.add_argument("--only", default=None, help="comma list of groups: math,gpqa,ifeval,evalplus,"
-                    "lcb,bfcl,mgsm,ruler")
+                    "lcb,bfcl,mgsm,ruler,judged (judged is opt-in)")
     ap.add_argument("--bfcl-per-category", type=int, default=100)
     args = ap.parse_args(argv)
     out = Path(args.out)
@@ -254,8 +295,9 @@ def main(argv=None) -> int:
         "bfcl": lambda: prep_bfcl(raw, out, args.bfcl_per_category),
         "mgsm": lambda: prep_mgsm(raw, out),
         "ruler": lambda: write(out, "ruler32k_lite.jsonl", ruler_lite()),
+        "judged": lambda: prep_judged(raw, out),
     }
-    sel = args.only.split(",") if args.only else list(groups)
+    sel = args.only.split(",") if args.only else [g for g in groups if g != "judged"]
     for g in sel:
         groups[g]()
     return 0

@@ -53,6 +53,21 @@ profiles:
       bfcl: {max_tokens: 1024}
       gpqa_diamond: {max_tokens: 4096}
       ruler32k: {max_tokens: 256}
+  # judged chat quality (J-eval, docs/nucleus_hybrid_posttraining/judge_harness.md): Arena-Hard-v2 (750 prompts vs
+  # o3-mini / gemini-2.0-flash answers) and AlpacaEval 2 (805 vs gpt4_1106_preview), judged pairwise in both orders
+  # with --judge-url (template config/judges/pairwise_arenahard_v2.yaml); data: prepare_chat_data.py --only judged
+  judged_nothink:
+    thinking: false
+    sampling: {temperature: 0.7, top_p: 0.8, top_k: 20}
+    tasks:
+      arenahard_v2: {n: 1, max_tokens: 8192}
+      alpacaeval: {n: 1, max_tokens: 4096}
+  judged_thinking:
+    thinking: true
+    sampling: {temperature: 0.6, top_p: 0.95, top_k: 20}
+    tasks:
+      arenahard_v2: {n: 1, max_tokens: 32768}
+      alpacaeval: {n: 1, max_tokens: 16384}
   # plumbing check: every task, few items, short budgets
   smoke:
     thinking: true

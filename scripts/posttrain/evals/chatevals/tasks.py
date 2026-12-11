@@ -94,6 +94,7 @@ class Task:
     styles = ("chat",)
     breakdown: str | None = None  # record field for per-group metrics
     is_async = False
+    judged = False  # graded by an LLM judge in the runner (runner.JudgeSpec)
 
     def load(self, data_dir: str | Path, limit: int | None = None) -> list[dict[str, Any]]:
         path = Path(data_dir) / self.file
@@ -242,6 +243,26 @@ class RulerTask(Task):
         return {"correct": score}
 
 
+class JudgedTask(Task):
+    """Open-ended chat prompts judged pairwise against a baseline answer (Arena-Hard-v2 / AlpacaEval style).
+
+    Records: {id, prompt | messages, baseline, [category, lang]}. The runner judges each sample's visible
+    answer against ``baseline`` in both orders (``runner.JudgeSpec``); without a judge the items stay pending
+    (score None) and ``--grade-only --judge-url ...`` judges them later."""
+
+    def __init__(self, name: str, file: str, breakdown: str | None = "category"):
+        self.name, self.file, self.breakdown = name, file, breakdown
+
+    judged = True
+
+    def build(self, rec, style):
+        msgs = rec.get("messages") or [{"role": "user", "content": rec["prompt"]}]
+        return Request(messages=[dict(m) for m in msgs])
+
+    def grade(self, rec, parsed, style):
+        return {"correct": 0.0, "pending_judge": bool(parsed.scorable and parsed.answer.strip())}
+
+
 TASKS: dict[str, Task] = {t.name: t for t in [
     MathTask("aime24", "aime24.jsonl"),
     MathTask("aime25", "aime25.jsonl"),
@@ -254,6 +275,8 @@ TASKS: dict[str, Task] = {t.name: t for t in [
     LCBTask(),
     BFCLTask(),
     RulerTask(),
+    JudgedTask("arenahard_v2", "arenahard_v2.jsonl"),
+    JudgedTask("alpacaeval", "alpacaeval.jsonl"),
 ]}
 
 

@@ -307,12 +307,100 @@ def generate_chunked(task: Task, recs: list[dict], tr: TaskRun, client, renderer
     return [done[r["id"]] for r in recs if r["id"] in done]
 
 
+# --------------------------------------------------------------------------- judged tasks
+
+
+@dataclasses.dataclass
+class JudgeSpec:
+    """LLM judge for ``JudgedTask``s: an ``oellm_autoexp.judges.JudgeClient`` + pairwise template."""
+    client: Any
+    template: Any
+    baseline_field: str = "baseline"
+    mode: str = "average"  # or "consistent" (inconsistent order pairs count as ties)
+
+    def header(self) -> dict[str, Any]:
+        return {"judge_model": self.client.model, "judge_template": self.template.version,
+                "judge_mode": self.mode, "judge_baseline_field": self.baseline_field}
+
+
+def judge_items(task: Task, recs_by_id: Mapping[str, dict], graded: list[dict], rows: list[dict],
+                tr: TaskRun, judge: JudgeSpec) -> None:
+    """Judge every pending sample (visible answer = a, baseline = b, both orders) in place."""
+    from oellm_autoexp.judges.pairwise import judge_pairs
+
+    texts = {r["id"]: r.get("samples", []) for r in rows}
+    pairs, where = [], []
+    for item in graded:
+        rec = recs_by_id[item["id"]]
+        base = rec.get(judge.baseline_field)
+        for si, g in enumerate(item["grades"]):
+            if not g.get("pending_judge"):
+                continue
+            if not base:
+                g.update(pending_judge=False, grade_error=f"no {judge.baseline_field!r} answer")
+                continue
+            parsed = split_reasoning(texts[item["id"]][si]["text"],
+                                     texts[item["id"]][si].get("finish_reason"), thinking=bool(tr.thinking))
+            prompt = rec.get("prompt") or "\n\n".join(m["content"] for m in rec.get("messages", [])
+                                                      if m.get("role") == "user")
+            pairs.append({"id": f"{item['id']}#{si}", "prompt": prompt, "a": parsed.answer, "b": base})
+            where.append((g, parsed.answer, base))
+    if not pairs:
+        return
+    log.info("%s: judging %d samples with %s (%s)", tr.task, len(pairs), judge.client.model,
+             judge.template.version)
+    for (g, ans, base), res in zip(where, judge_pairs(judge.client, judge.template, pairs, mode=judge.mode)):
+        if res.score_a is None:
+            g.update(grade_error="judge verdict unparsable", judge_raw=[t[-300:] for t in res.raw])
+            continue
+        g.update(correct=res.score_a, pending_judge=False, verdicts=[res.verdict_ab, res.verdict_ba],
+                 battles=res.battles, consistent=res.consistent, len_model=len(ans.split()),
+                 len_base=len(base.split()), style_model=_style(ans), style_base=_style(base))
+
+
+def _style(text: str) -> dict[str, float]:
+    from oellm_autoexp.judges.stats import style_counts
+
+    return style_counts(text)
+
+
+def judged_metrics(items: list[dict]) -> dict[str, Any]:
+    """Win rate (ties .5, both orders averaged), Arena-Hard battle win rate, AlpacaEval-LC-style and
+    style-controlled win rates, with bootstrap CIs over prompts."""
+    from oellm_autoexp.judges import stats as S
+
+    grades = [s for g in items for s in g["grades"]]
+    m: dict[str, Any] = {"judge_pending": sum(1 for s in grades if s.get("pending_judge"))}
+    done = [s for s in grades if "verdicts" in s or not s.get("pending_judge")]
+    if m["judge_pending"]:
+        m["score"] = None
+        return m
+    per_item = [S.mean([float(s.get("correct", 0.0)) for s in g["grades"]]) for g in items]
+    m["win_rate_ci"] = S.bootstrap_ci(per_item, S.mean)
+    m["battle_win_rate"] = S.battle_win_rate([b for s in done for b in s.get("battles", [])])
+    judged = [s for s in done if "verdicts" in s]
+    m["unscorable_losses"] = len(done) - len(judged)
+    if len(judged) >= 10:
+        prefs = [float(s["correct"]) for s in judged]
+        m["lc_win_rate"], m["lc_length_coef"] = S.lc_win_rate(
+            prefs, [s["len_model"] for s in judged], [s["len_base"] for s in judged])
+        keys = ("length", "header", "list", "bold")
+        feats = [S.style_features(s["style_model"], s["style_base"], keys) for s in judged]
+        m["style_controlled_win_rate"], coefs = S.controlled_win_rate(prefs, feats)
+        m["style_coefs"] = dict(zip(keys, coefs))
+    cons = [float(s["consistent"]) for s in judged if s.get("consistent") is not None]
+    m["swap_consistency"] = S.mean(cons)
+    m["len_model_mean"] = S.mean([s["len_model"] for s in judged])
+    m["len_base_mean"] = S.mean([s["len_base"] for s in judged])
+    return m
+
+
 # --------------------------------------------------------------------------- grading
 
 
 def grade(task: Task, recs: list[dict], rows: list[dict], tr: TaskRun, out_dir: Path,
           sandbox_require: Sequence[str] | None = None, workspace_root: str | None = None,
-          sandbox_concurrency: int | None = None) -> list[dict]:
+          sandbox_concurrency: int | None = None, judge: JudgeSpec | None = None) -> list[dict]:
     by_id = {r["id"]: r for r in recs}
     graded: list[dict] = []
     jobs: list[tuple[dict, int, Any, dict]] = []
@@ -348,6 +436,8 @@ def grade(task: Task, recs: list[dict], rows: list[dict], tr: TaskRun, out_dir: 
             await asyncio.gather(*(one(*j) for j in jobs))
 
         asyncio.run(run_all())
+    if task.judged and judge is not None:
+        judge_items(task, by_id, graded, rows, tr, judge)
     for item in graded:
         scores = [float(g.get("correct", 0.0)) for g in item["grades"]]
         item["n"], item["c"] = len(scores), sum(scores)
@@ -395,6 +485,8 @@ def task_metrics(task: Task, graded: list[dict], tr: TaskRun, n_total: int) -> d
             flat = [float(x) for s in grades for x in (s.get(key) or [])]
             m[key] = _mean(flat)
         m["score"] = m["prompt_level_strict_acc"]
+    if task.judged:
+        m.update(judged_metrics(items))
     if task.breakdown:
         groups: dict[str, list[float]] = defaultdict(list)
         for g in items:
@@ -439,6 +531,18 @@ def write_summary(out: Path, metrics: list[dict], header: Mapping[str, Any]) -> 
                      f"{pk or '-'} | {maj} | {f(m['completion_tokens_mean'], False)} | "
                      f"{f(m['truncated_frac'])} | {f(m['think_unclosed_frac'])} |")
     for m in metrics:
+        if "judge_pending" in m:
+            if m["judge_pending"]:
+                lines.append(f"\n{m['task']}: {m['judge_pending']} samples not judged yet "
+                             "(--grade-only --judge-url ...)")
+            else:
+                lines.append(f"\n{m['task']} (judge {header.get('judge_model')}, {header.get('judge_template')}): "
+                             f"win rate {f(m['score'])} CI {[f(x) for x in m.get('win_rate_ci') or ()]}, "
+                             f"battle {f(m.get('battle_win_rate'))}, LC {f(m.get('lc_win_rate'))}, "
+                             f"style-controlled {f(m.get('style_controlled_win_rate'))}, swap-consistent "
+                             f"{f(m.get('swap_consistency'))}, words {f(m.get('len_model_mean'), False)} vs "
+                             f"baseline {f(m.get('len_base_mean'), False)}")
+    for m in metrics:
         if m.get("breakdown"):
             parts = ", ".join(f"{k} {f(v['score'])}" for k, v in m["breakdown"].items())
             lines.append(f"\n{m['task']} breakdown: {parts}")
@@ -448,13 +552,15 @@ def write_summary(out: Path, metrics: list[dict], header: Mapping[str, Any]) -> 
 def run_suite(runs: list[TaskRun], data_dir: str, out: Path, client, renderer, *,
               concurrency_seqs: int = 256, seed: int = 0, sandbox_require=None,
               workspace_root: str | None = None, header: Mapping[str, Any] | None = None,
-              grade_only: bool = False) -> list[dict]:
+              grade_only: bool = False, judge: JudgeSpec | None = None) -> list[dict]:
     out.mkdir(parents=True, exist_ok=True)
     header = {**(header or {}), "git_commit": _git_commit(), "seed": seed,
               "runs": [dataclasses.asdict(r) for r in runs],
               "started": time.strftime("%Y-%m-%d %H:%M:%S")}
     if client is not None:
         header.update(served_model=client.model, max_model_len=client.max_model_len)
+    if judge is not None:
+        header.update(judge.header())
     (out / "run_config.json").write_text(json.dumps(header, indent=1, default=str))
     metrics = []
     for tr in runs:
@@ -471,7 +577,7 @@ def run_suite(runs: list[TaskRun], data_dir: str, out: Path, client, renderer, *
             if len(rows) < len(recs):
                 log.warning("%s: %d/%d items generated (failed requests); rerun to resume",
                             tr.task, len(rows), len(recs))
-        graded = grade(task, recs, rows, tr, tdir, sandbox_require, workspace_root)
+        graded = grade(task, recs, rows, tr, tdir, sandbox_require, workspace_root, judge=judge)
         m = task_metrics(task, graded, tr, len(recs))
         (tdir / "metrics.json").write_text(json.dumps(m, indent=1, default=str))
         log.info("%s: score %s", tr.task, m["score"])

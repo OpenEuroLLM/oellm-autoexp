@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -48,6 +49,15 @@ def main(argv=None) -> int:
     ap.add_argument("--chunk-tokens", type=int, default=None,
                     help="generate each sample in segments of this many tokens (resumable per "
                          "segment; for servers that get killed, e.g. MN5 login GPUs)")
+    ap.add_argument("--judge-url", default=None, help="judge server for judged tasks (arenahard_v2, "
+                    "alpacaeval); default $OELLM_JUDGE_URL; without one judged tasks stay pending")
+    ap.add_argument("--judge-model", default=None)
+    ap.add_argument("--judge-template", default="pairwise_arenahard_v2", help="config/judges/<name>.yaml")
+    ap.add_argument("--judge-mode", choices=["average", "consistent"], default="average")
+    ap.add_argument("--judge-no-think", action="store_true",
+                    help="judge chat_template_kwargs enable_thinking=false (Qwen3-style judges)")
+    ap.add_argument("--judge-cache", default=None, help="judge cache JSONL (default <out>/judge_cache.jsonl)")
+    ap.add_argument("--judge-concurrency", type=int, default=32)
     ap.add_argument("--presence-penalty", type=float, default=None,
                     help="override the profile's presence_penalty (Qwen3 instruct: 1.5)")
     ap.add_argument("--concurrency", type=int, default=256, help="sequences in flight")
@@ -101,11 +111,18 @@ def main(argv=None) -> int:
               "profile": args.profile, "suite": args.suite, "data_dir": args.data_dir,
               "base_url": args.base_url}
     req = tuple(x for x in args.sandbox_require.split(",") if x)
+    judge = None
+    if any(get_task(r.task).judged for r in runs) and (args.judge_url or os.environ.get("OELLM_JUDGE_URL")):
+        from oellm_autoexp.judges import JudgeClient, load_template
+        jc = JudgeClient(args.judge_url, args.judge_model, concurrency=args.judge_concurrency,
+                         cache_path=args.judge_cache or str(Path(args.out) / "judge_cache.jsonl"),
+                         chat_template_kwargs={"enable_thinking": False} if args.judge_no_think else None)
+        judge = runner.JudgeSpec(jc, load_template(args.judge_template), mode=args.judge_mode)
     try:
         metrics = runner.run_suite(runs, args.data_dir, Path(args.out), client, renderer,
                                    concurrency_seqs=args.concurrency, seed=args.seed,
                                    sandbox_require=req, workspace_root=args.workspace_root,
-                                   header=header, grade_only=args.grade_only)
+                                   header=header, grade_only=args.grade_only, judge=judge)
     except runner.ServerLost as e:
         print(f"[chat_eval] {e}", file=sys.stderr)
         return 75  # EX_TEMPFAIL: the caller restarts the server and reruns
