@@ -173,8 +173,26 @@ async def _compute_reward(
         return calls_reward(call_log or [], spec, mock_state)
     if kind == "hash_coin":
         return hash_coin_reward(visible, float(spec.get("rate", 0.5))), {"test_only": True}
+    if kind in VERIFIERS:
+        if finish_reason == "length" or not think_closed:
+            return 0.0, {"truncated": True}
+        return VERIFIERS[kind](visible, spec)
     raise ValueError(f"unknown verifier type {kind!r}")
 
 
-__all__ = ["compute_reward", "math_reward", "if_reward", "qa_reward", "code_reward",
-           "fs_state_reward", "command_reward", "calls_reward", "answer_reward"]
+# Final-answer verifiers registered by environment modules: ``fn(visible, spec) -> (reward,
+# info)``; truncated / unclosed-think responses score 0 before the call. A verifier may put
+# its own ground-truth-free ``feedback`` into ``info``.
+VERIFIERS: dict = {}
+
+
+def register_verifier(name: str, fn) -> None:
+    VERIFIERS[name] = fn
+
+
+from . import env_answers as _env_answers  # noqa: E402  (short_answer, numeric)
+
+_env_answers.register(register_verifier)
+
+__all__ = ["register_verifier", "VERIFIERS", "compute_reward", "math_reward", "if_reward",
+           "qa_reward", "code_reward", "fs_state_reward", "command_reward", "calls_reward", "answer_reward"]
