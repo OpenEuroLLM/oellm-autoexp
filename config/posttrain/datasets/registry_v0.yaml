@@ -1,0 +1,656 @@
+# Post-training dataset registry v0 (docs/nucleus_hybrid_posttraining/datasets.md).
+# Facts from the HF dataset cards + metadata at the pinned revision (read 2026-12-11); decisions per
+# docs/aiact/copyright_policy.md §4 and the rules in datasets.md §1:
+#   ok              permissive licence, clean provenance
+#   ok_attribution  attribution licence (CC-BY / ODC-BY / Apache NOTICE / CC-BY-SA) -> record + cite;
+#                   flags: P-contest = prompts from contest / forum sites (AoPS, Codeforces, ...), used
+#                   for training only (TDM), our derived files are not redistributed without a legal check
+#   needs_legal     unclear licence / generator terms -> not built until legal answers
+#   exclude         NC / no-redistribution / restrictive model-output terms (OpenAI, Anthropic, Gemma,
+#                   Llama naming clause, DeepSeek-License distillation) / benchmark-derived
+#   eval_only       an evaluation set: never train on it (it is in the decontamination refs)
+# Built entries carry the adapter config of scripts/posttrain/data/posttrain_data.py. build: false =
+# allowed but not part of v0 (redundant or too large for the v0 transfer).
+datasets:
+# ============================================================== RL task sets (rl_tasks/)
+  - name: dapo_math
+    repo: BytedTsinghua-SIA/DAPO-Math-17k
+    revision: 65877096c24ffa7abc4e4fa5edb95cf3413a5674
+    kind: rl
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/BytedTsinghua-SIA/DAPO-Math-17k (YAML tag only; card body empty)
+    provenance: "AoPS + competition problems (DAPO paper, arXiv:2503.14476); integer answers. 1.79M rows = the 17k problems repeated (dedup)."
+    generators: []
+    decision: ok_attribution
+    flags: [P-contest]
+    adapter: math
+    literal_fields: [prompt, reward_model]
+    fields: {prompt: prompt.0.content, answer: reward_model.ground_truth}
+    prompt_strip: ['^Solve the following math problem step by step\. The last line of your response should be of the form Answer: \$Answer \(without quotes\) where \$Answer is the answer to the problem\.\s*', '\s*Remember to put your answer on its own line after "Answer:"\.']
+  - name: deepscaler
+    repo: agentica-org/DeepScaleR-Preview-Dataset
+    revision: b6ae8c60f5c1f2b594e2140b91c49c9ad0949e29
+    kind: rl
+    licence: mit
+    licence_evidence: https://huggingface.co/datasets/agentica-org/DeepScaleR-Preview-Dataset
+    provenance: "AIME 1984-2023, AMC (<2023), Omni-MATH, STILL; official solutions. AIME/Omni-MATH are in the decon refs -> dropped."
+    generators: []
+    decision: ok_attribution
+    flags: [P-contest]
+    adapter: math
+    files: ["deepscaler.json"]
+    fields: {prompt: problem, answer: answer}
+  - name: numina15
+    repo: AI-MO/NuminaMath-1.5
+    revision: 1b05109f9e5c1ad06c0663519502416c30b300f8
+    kind: rl
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/AI-MO/NuminaMath-1.5#licensing-information
+    provenance: "olympiads / AoPS / cn_k12 / amc_aime exam PDFs and forums. Dropped sources: synthetic_math (synthetic), orca_math (GPT-4-Turbo generated, Orca-Math), metamath (GPT-3.5 rephrasings)."
+    generators: []
+    decision: ok_attribution
+    flags: [P-contest]
+    adapter: math
+    fields: {prompt: problem, answer: answer}
+    where: {question_type: math-word-problem, problem_is_valid: "Yes", solution_is_valid: "Yes", "!synthetic": "True", "!source": [synthetic_math, orca_math, metamath, synthetic_amc]}
+    meta_fields: [source, problem_type]
+  - name: acereason_math
+    repo: nvidia/AceReason-Math
+    revision: a5cc41c5ecfc1d4a6571f98ade92d7fec100b2a8
+    kind: rl
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/AceReason-Math#license-terms-of-use
+    provenance: "filtered NuminaMath + DeepScaleR problems with relabelled answers"
+    generators: []
+    decision: ok_attribution
+    flags: [P-contest]
+    adapter: math
+    fields: {prompt: problem, answer: answer}
+  - name: nemo_omr
+    repo: nvidia/Nemotron-RL-math-OpenMathReasoning
+    revision: 219bf0170cd87cd5db2bbf33715ce9ea43a2c59c
+    kind: rl
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-RL-math-OpenMathReasoning#license-terms-of-use
+    provenance: "AoPS forum problems (OpenMathReasoning); answers labelled by NVIDIA's pipeline"
+    generators: []
+    decision: ok_attribution
+    flags: [P-contest]
+    adapter: math
+    files: ["train.jsonl"]
+    fields: {prompt: question, answer: expected_answer}
+  - name: gsm8k_train
+    repo: openai/gsm8k
+    revision: 740312add88f781978c0658806c59bc2815b9866
+    kind: rl
+    licence: mit
+    licence_evidence: https://huggingface.co/datasets/openai/gsm8k#licensing-information
+    provenance: "human-written (contractors); TRAIN split only (test = eval, in refs)"
+    generators: []
+    decision: ok
+    adapter: math
+    files: ["main/train-*.parquet"]
+    fields: {prompt: question, answer: answer}
+    options: {answer_regex: '####\s*(.+)$'}
+  - name: math_train
+    repo: EleutherAI/hendrycks_math
+    revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+    kind: rl
+    licence: mit
+    licence_evidence: https://github.com/hendrycks/math (MIT); https://huggingface.co/datasets/EleutherAI/hendrycks_math
+    provenance: "AMC/AIME/AoPS competition problems; TRAIN split only (MATH-500 is drawn from the test split, in refs)"
+    generators: []
+    decision: ok_attribution
+    flags: [P-contest]
+    adapter: math
+    files: ["*/train-*.parquet"]
+    fields: {prompt: problem, solution: solution, answer: __none__}
+    meta_fields: [level, type]
+  - name: bigmath
+    repo: SynthLabsAI/Big-Math-RL-Verified
+    revision: c75d2f117cddfecb6bd08756e61e508e59732b21
+    kind: rl
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/SynthLabsAI/Big-Math-RL-Verified
+    provenance: "Orca-Math (GPT-4-Turbo), cn_k12, olympiads, MATH, AoPS, GSM8k, HARP, Omni-MATH, amc_aime + Big-Math-Reformulated (generator unnamed)"
+    generators: [Llama-3.1-405B/8B (solve-rate filter only)]
+    decision: ok_attribution
+    flags: [P-contest, gated]
+    build: false
+    reason: "gated (403 for our token): the user must accept the gate; then drop orca_math + reformulated sources"
+  - name: taco_verified
+    repo: likaixin/TACO-verified
+    revision: 9e68575e01938f016199eda6f07d1a7ce96b35e1
+    kind: rl
+    licence: "mit (TACO: apache-2.0 over mixed MIT / CC-BY / unknown site content)"
+    licence_evidence: https://huggingface.co/datasets/BAAI/TACO#license
+    provenance: "TACO train (BAAI): judge sites. Kept: Codeforces, AtCoder, CodeChef, Aizu, Kattis. Dropped: LeetCode, GeeksforGeeks, HackerRank, HackerEarth, CodeWars (proprietary site terms; TACO's card: rights unknown)."
+    generators: []
+    decision: ok_attribution
+    flags: [P-contest]
+    adapter: code
+    files: ["taco_verified.json"]
+    fields: {prompt: question, tests: input_output, id: id}
+    options: {max_cases: 20, timeout_s: 10}
+    where_ci: {source: [codeforces, atcoder, codechef, aizu, kattis]}
+    meta_fields: [difficulty, source]
+  - name: nemo_cc
+    repo: nvidia/Nemotron-RL-coding-competitive_coding
+    revision: 97c48c488654acfc973846f5db411cb36081ca7b
+    kind: rl
+    licence: cc-by-sa-4.0 (YAML) / cc-by-4.0 (card prose) -> treated as CC-BY-SA-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-RL-coding-competitive_coding#license-terms-of-use
+    provenance: "deepmind/code_contests train + open-r1/codeforces problems with unit tests"
+    generators: []
+    decision: ok_attribution
+    flags: [P-contest, share-alike]
+    adapter: code
+    files: ["data/*.parquet"]
+    literal_fields: [responses_create_params, verifier_metadata]
+    fields: {prompt: responses_create_params.input.0.content, tests: verifier_metadata.unit_tests, id: hash_id}
+    options: {suffix: "", max_cases: 20, timeout_s: 10}
+    meta_fields: [dataset, source]
+  - name: if_multi
+    repo: allenai/IF_multi_constraints_upto5
+    revision: 2e3a77407b7fce69f95b248d64a884e3ae1c2423
+    kind: rl
+    licence: odc-by
+    licence_evidence: https://huggingface.co/datasets/allenai/IF_multi_constraints_upto5#license
+    provenance: "IFEval + IFTrain constraints (programmatic) on Tulu-3.9 base prompts. Kept prompt sources (key prefix): Aya (human), WildChat (human), NuminaMath-TIR problems, OASST1 (human), TableGPT (MIT). Dropped: evol_codealpaca (GPT-generated prompts), personahub (GPT-4o), wildjailbreak / wildguardmix (GPT-4), open_math_2_gsm8k (Llama-3.1-405B generated), no_robots (CC-BY-NC), FLAN (mixed licences)."
+    generators: []
+    decision: ok_attribution
+    adapter: ifeval
+    language: multi
+    fields: {prompt: messages, ground_truth: ground_truth, id: key}
+    options: {official: true, mode: all}
+    where_prefix: {key: [ai2-adapt-dev/tulu_v3.9_aya_100k, ai2-adapt-dev/tulu_v3.9_wildchat_100k, ai2-adapt-dev/numinamath_tir_math_decontaminated, oasst1, ai2-adapt-dev/tulu_v3.9_table_gpt_5k]}
+  - name: nemo_if
+    repo: nvidia/Nemotron-RL-instruction_following
+    revision: e9eb9f741fb8bc0d72c7361164c4164207b90868
+    kind: rl
+    licence: odc-by
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-RL-instruction_following#license-terms-of-use
+    provenance: "WildChat-1M user prompts (ODC-BY) + programmatic IFEval / IFTrain constraints"
+    generators: []
+    decision: ok_attribution
+    adapter: ifeval
+    language: multi
+    files: ["instruction_following.jsonl"]
+    fields: {prompt: prompt, id: id}
+    options: {official: true, mode: all}
+  - name: rlvr_ifeval
+    repo: allenai/RLVR-IFeval
+    revision: 47c03c73621c4aab2b824b7818681117d662770e
+    kind: rl
+    licence: odc-by (repo also ships llama2_license.txt + Ai2 ImpACT-LR)
+    licence_evidence: https://huggingface.co/datasets/allenai/RLVR-IFeval/tree/main
+    provenance: "prompts sampled from the Tulu-2 SFT mixture (ShareGPT / GPT-4-Alpaca / Llama-2-era data)"
+    decision: needs_legal
+    reason: "Tulu-2 prompt provenance (OpenAI ToS / Llama 2 licence files in the repo)"
+  - name: dolci_rlzero_if
+    repo: allenai/Dolci-RL-Zero-IF-7B
+    revision: c96e4e424c0a5d416f725c488ec7c61b7f758d85
+    kind: rl
+    licence: odc-by
+    licence_evidence: https://huggingface.co/datasets/allenai/Dolci-RL-Zero-IF-7B
+    provenance: "IF subset of Dolci-Think-SFT-7B: mostly persona prompts (Nemotron-Personas based; prompt generator unnamed); contradictory constraint pairs seen"
+    decision: needs_legal
+    reason: "prompt generator not documented"
+  - name: skywork_or1
+    repo: Skywork/Skywork-OR1-RL-Data
+    revision: 1cdedc52e0e2db85fdf252f9be682e63a5a38c33
+    kind: rl
+    licence: none stated
+    licence_evidence: https://huggingface.co/datasets/Skywork/Skywork-OR1-RL-Data
+    decision: needs_legal
+    reason: "no licence on the card"
+  - name: openr1_math
+    repo: open-r1/OpenR1-Math-220k
+    revision: e4e141ec9dea9f8326f4d347be56105859b2bd68
+    kind: rl
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/open-r1/OpenR1-Math-220k#license
+    provenance: "NuminaMath-1.5 problems + DeepSeek-R1 traces (MIT); Llama-3.3-70B as judge only"
+    decision: ok_attribution
+    flags: [P-contest]
+    build: false
+    reason: "problems duplicate numina15; R1 traces covered by nemo_v1_math"
+  - name: kodcode
+    repo: KodCode/KodCode-V1
+    revision: 97d81f0695ddd7c5c02bfe16436db9a17a4a21e5
+    kind: rl
+    licence: cc-by-nc-4.0
+    licence_evidence: https://huggingface.co/datasets/KodCode/KodCode-V1
+    decision: exclude
+    reason: "non-commercial; GPT-4o solutions/tests; LeetCode-derived questions (also KodCode-Light-RL-10K)"
+  - name: taco_raw
+    repo: BAAI/TACO
+    revision: d593ed0a2becbbc952230bb89be09189bf1056dc
+    kind: rl
+    licence: apache-2.0 over mixed content
+    licence_evidence: https://huggingface.co/datasets/BAAI/TACO#license
+    decision: eval_only
+    reason: "test split is a benchmark; train split used via taco_verified with the site filter"
+  - name: apps
+    repo: codeparrot/apps
+    revision: 21e74ddf8de1a21436da12e3e653065c5213e9d1
+    kind: rl
+    licence: mit (GitHub); card licence field empty
+    licence_evidence: https://huggingface.co/datasets/codeparrot/apps
+    decision: eval_only
+    reason: "benchmark (test split in refs); train problems are inside TACO"
+  - name: code_contests
+    repo: deepmind/code_contests
+    revision: 802411c3010cb00d1b05bad57ca77365a3c699d6
+    kind: rl
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/deepmind/code_contests#licensing-information
+    decision: ok_attribution
+    flags: [P-contest]
+    build: false
+    reason: "train split already inside nemo_cc (with tests); valid/test are eval"
+  - name: openr1_codeforces
+    repo: open-r1/codeforces
+    revision: fbe3f6e903ee854eec2e69e9d96d0306cde59baf
+    kind: rl
+    licence: cc-by-4.0 (YAML) / ODC-By (prose)
+    licence_evidence: https://huggingface.co/datasets/open-r1/codeforces#license
+    decision: ok_attribution
+    flags: [P-contest]
+    build: false
+    reason: "inside nemo_cc; test split is eval"
+  - name: acereason_sft
+    repo: nvidia/AceReason-1.1-SFT
+    revision: 5ac692742de9f2481f8274d022dc78d5fc96c249
+    kind: chat
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/AceReason-1.1-SFT#license
+    provenance: "DeepSeek-R1 responses; questions incl. Magicoder-Evol-Instruct (GPT-generated) and LeetCode solutions"
+    decision: needs_legal
+    reason: "mixed question provenance (Evol-Instruct GPT prompts, LeetCode)"
+  - name: primeintellect_vcp
+    repo: PrimeIntellect/verifiable-coding-problems
+    revision: 45220c92768b1e401aadffbf26849b8d6cf39a36
+    kind: rl
+    licence: none stated
+    licence_evidence: https://huggingface.co/datasets/PrimeIntellect/verifiable-coding-problems
+    decision: needs_legal
+    reason: "no licence, no provenance on the card"
+# ============================================================== chat / SFT for the anneal (chat_sft/)
+  - name: aya
+    repo: CohereLabs/aya_dataset
+    revision: f9ea04583f02a8f86404ff6c58bf75fe637df8a2
+    kind: chat
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/CohereLabs/aya_dataset
+    provenance: "100 % human-written multilingual prompts + completions (Aya annotation platform), 65 languages"
+    generators: []
+    decision: ok_attribution
+    files: ["data/train-*.parquet"]
+    format: pair
+    rename: {inputs: prompt, targets: response}
+    meta_fields: [language, annotation_type]
+  - name: oasst2
+    repo: OpenAssistant/oasst2
+    revision: 179dd21fc55192153d94adb0e0ce8f69e222bf75
+    kind: chat
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/OpenAssistant/oasst2
+    provenance: "human volunteer conversation trees; best-ranked path per tree"
+    generators: []
+    decision: ok_attribution
+    files: ["data/train-*.parquet"]
+    format: oasst_tree
+    id_field: message_tree_id
+    meta_fields: [lang]
+  - name: smoltalk2_aya_qwen3
+    repo: HuggingFaceTB/smoltalk2
+    revision: fc6cc2103c066455aade5d7fbb346039ae36ca5e
+    kind: chat
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/HuggingFaceTB/smoltalk2#license
+    provenance: "Aya human prompts (Apache) + Qwen3-32B (Apache) think responses"
+    generators: [Qwen3-32B]
+    decision: ok_attribution
+    files: ["SFT/aya_dataset_Qwen3_32B_think-*.parquet"]
+  - name: smoltalk2_tablegpt_qwen3
+    repo: HuggingFaceTB/smoltalk2
+    revision: fc6cc2103c066455aade5d7fbb346039ae36ca5e
+    kind: chat
+    licence: "apache-2.0 (prompts: Table-GPT, MIT)"
+    licence_evidence: https://huggingface.co/datasets/HuggingFaceTB/smoltalk2#license
+    provenance: "Table-GPT prompts + Qwen3-32B think responses"
+    generators: [Qwen3-32B]
+    decision: ok_attribution
+    files: ["SFT/table_gpt_Qwen3_32B_think-*.parquet"]
+  - name: smoltalk2_s1k
+    repo: HuggingFaceTB/smoltalk2
+    revision: fc6cc2103c066455aade5d7fbb346039ae36ca5e
+    kind: chat
+    licence: apache-2.0 / mit (s1K-1.1)
+    licence_evidence: https://huggingface.co/datasets/open-r1/s1K-1.1
+    provenance: "s1K problems + DeepSeek-R1 traces"
+    generators: [DeepSeek-R1]
+    decision: ok_attribution
+    flags: [P-contest]
+    files: ["SFT/s1k_1.1_think-*.parquet"]
+  - name: smoltalk2_other
+    repo: HuggingFaceTB/smoltalk2
+    revision: fc6cc2103c066455aade5d7fbb346039ae36ca5e
+    kind: chat
+    licence: per subset
+    licence_evidence: https://huggingface.co/datasets/HuggingFaceTB/smoltalk2#license
+    provenance: "smol-magpie-ultra / everyday-conversations / multilingual8 / systemchats: prompts or responses from Llama-3.1 (Magpie); OpenHermes-2.5 (GPT-4); LongAlign (Claude-generated instructions); Multi-Turn IF + Tulu personas IF (GPT-4o persona prompts); xlam traces (DeepSeek-V2 part); hermes FC (generator unnamed); smolagents traces (DeepSeek-V3-0324, MIT; inline single-quoted tool calls our normalizer does not parse yet)"
+    decision: exclude
+    reason: "Llama 3.1 naming clause / OpenAI / Anthropic outputs; smolagents traces: format, revisit"
+  - name: nemo_v1_math
+    repo: nvidia/Nemotron-Post-Training-Dataset-v1
+    revision: 74e23eb6f830fef4a9e96a92f6f6262214cbb9a8
+    kind: chat
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-Post-Training-Dataset-v1#license-terms-of-use
+    provenance: "AoPS problems (OpenMathReasoning); DeepSeek-R1-0528 (MIT) / Qwen3-235B-A22B (Apache) responses. v0 = first 8 of 159 shards."
+    generators: [DeepSeek-R1-0528, Qwen3-235B-A22B]
+    decision: ok_attribution
+    flags: [P-contest]
+    files: ["data/math-*.parquet"]
+    max_files: 8
+    id_field: uuid
+    where: {generator: [DeepSeek-R1-0528, Qwen3-235B-A22B]}
+    meta_fields: [generator, reasoning]
+  - name: nemo_v1_code
+    repo: nvidia/Nemotron-Post-Training-Dataset-v1
+    revision: 74e23eb6f830fef4a9e96a92f6f6262214cbb9a8
+    kind: chat
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-Post-Training-Dataset-v1#license-terms-of-use
+    provenance: "competitive-programming prompts (rows that point at OpenCodeReasoning-2 have an empty prompt -> dropped); R1-0528 / Qwen3-235B responses. v0 = first 8 of 183 shards."
+    generators: [DeepSeek-R1-0528, Qwen3-235B-A22B]
+    decision: ok_attribution
+    flags: [P-contest]
+    files: ["data/code-*.parquet"]
+    max_files: 8
+    id_field: uuid
+    where: {generator: [DeepSeek-R1-0528, Qwen3-235B-A22B]}
+    meta_fields: [generator, reasoning]
+  - name: nemo_v1_stem
+    repo: nvidia/Nemotron-Post-Training-Dataset-v1
+    revision: 74e23eb6f830fef4a9e96a92f6f6262214cbb9a8
+    kind: chat
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-Post-Training-Dataset-v1#license-terms-of-use
+    provenance: "STEM prompts (public corpora or synthetic, card unspecific); R1-0528 / Qwen3-235B responses. v0 = first 4 of 660 shards."
+    generators: [DeepSeek-R1-0528, Qwen3-235B-A22B]
+    decision: ok_attribution
+    files: ["data/stem-*.parquet"]
+    max_files: 4
+    id_field: uuid
+    where: {generator: [DeepSeek-R1-0528, Qwen3-235B-A22B]}
+    meta_fields: [generator, reasoning]
+  - name: nemo_v1_tool
+    repo: nvidia/Nemotron-Post-Training-Dataset-v1
+    revision: 74e23eb6f830fef4a9e96a92f6f6262214cbb9a8
+    kind: chat
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-Post-Training-Dataset-v1#license-terms-of-use
+    provenance: "synthetic tool-calling conversations; R1-0528 / Qwen3-235B. v0 = first 6 of 13 shards."
+    generators: [DeepSeek-R1-0528, Qwen3-235B-A22B]
+    decision: ok_attribution
+    files: ["data/tool-*.parquet"]
+    max_files: 6
+    id_field: uuid
+    tools_field: metadata.tools
+    where: {generator: [DeepSeek-R1-0528, Qwen3-235B-A22B]}
+    meta_fields: [generator, reasoning]
+  - name: nemo_v1_chat
+    repo: nvidia/Nemotron-Post-Training-Dataset-v1
+    revision: 74e23eb6f830fef4a9e96a92f6f6262214cbb9a8
+    kind: chat
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-Post-Training-Dataset-v1
+    provenance: "prompts partly from lmsys/lmsys-chat-1m (not redistributable; rows ship without the prompt) + unspecified synthetic prompts"
+    decision: needs_legal
+    reason: "LMSYS-Chat-1M prompt licence; synthetic prompt generator unknown"
+  - name: nemo_v2
+    repo: nvidia/Nemotron-Post-Training-Dataset-v2
+    revision: 5c89e01dd720ae0f4058445ed49c5fb68a03c76e
+    kind: chat
+    licence: cc-by-4.0 (per-sample; WildChat ODC-BY, StackOverflow CC-BY-SA)
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-Post-Training-Dataset-v2#license-terms-of-use
+    provenance: "multilingual (ja/de/it/es/fr) + math/code/stem/chat; R1-0528, Qwen2.5-14B/32B, Qwen3-30B/235B"
+    decision: needs_legal
+    reason: "gated; card says a model trained on it may trigger the Qwen + DeepSeek licence agreements (the listed generators are Apache/MIT, so this is likely boilerplate -- confirm)"
+  - name: llama_nemotron_pt
+    repo: nvidia/Llama-Nemotron-Post-Training-Dataset
+    revision: ab2a40d258a6a4d9d4c277d702aeea445081766c
+    kind: chat
+    licence: cc-by-4.0 + Llama 3.1/3.3 Community License flow-through
+    licence_evidence: https://huggingface.co/datasets/nvidia/Llama-Nemotron-Post-Training-Dataset#license-terms-of-use
+    decision: exclude
+    reason: "Llama-3.x outputs (naming clause)"
+  - name: openthoughts3
+    repo: open-thoughts/OpenThoughts3-1.2M
+    revision: 61bcf9d4eb38b30295efc2021227a63cc5bb34c8
+    kind: chat
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/open-thoughts/OpenThoughts3-1.2M
+    provenance: "QwQ-32B (Apache) traces; questions: StackExchange (CC-BY-SA), OpenCodeReasoning, OpenMathReasoning, ... Dropped: ai2-adapt-dev/openmath-2-math (Llama-3.1-405B generated questions). v0 = first 10 of 120 shards."
+    generators: [QwQ-32B]
+    decision: ok_attribution
+    flags: [P-contest, share-alike]
+    files: ["data/*.parquet"]
+    max_files: 10
+    where: {"!source": [ai2-adapt-dev/openmath-2-math]}
+    meta_fields: [source, domain, difficulty]
+  - name: openmathreasoning
+    repo: nvidia/OpenMathReasoning
+    revision: d3d08664755704f422af97d43a7ff0ded4bd95df
+    kind: chat
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/OpenMathReasoning#license-terms-of-use
+    provenance: "AoPS problems; DeepSeek-R1 / QwQ-32B solutions; Qwen2.5-32B preprocessing"
+    decision: ok_attribution
+    flags: [P-contest]
+    build: false
+    reason: "same problems as nemo_v1_math (newer R1-0528 traces there)"
+  - name: opencodereasoning
+    repo: nvidia/OpenCodeReasoning
+    revision: 20a1ca19c0d050fe9057fc08339d6b370ec1c67a
+    kind: chat
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/OpenCodeReasoning#license-terms-of-use
+    provenance: "R1 solutions; problems from AIZU/AtCoder/CodeChef/Codeforces/Codewars/GfG/HackerEarth/HackerRank/Kattis/LeetCode (per-row source)"
+    decision: ok_attribution
+    flags: [P-contest]
+    build: false
+    reason: "needs the per-row site filter (as taco_verified); nemo_v1_code covers v0"
+  - name: dolci_instruct_sft
+    repo: allenai/Dolci-Instruct-SFT
+    revision: bd3c8f3a9b2cc5a9682e44b96ddd0bb2ff027221
+    kind: chat
+    licence: odc-by
+    licence_evidence: https://huggingface.co/datasets/allenai/Dolci-Instruct-SFT
+    provenance: "responses largely via the Azure OpenAI API (card: GPT-4.1 for WildChat; 'filtering ... within the Azure API'); per-subset generators not documented"
+    decision: needs_legal
+    reason: "OpenAI-generated responses (copyright_policy §4); the human subsets (Aya, OASST) are taken from the originals instead"
+  - name: dolci_think_sft
+    repo: allenai/Dolci-Think-SFT-7B
+    revision: 83f618e2fe0aed29ee3440a3658a0326c175d09d
+    kind: chat
+    licence: odc-by
+    licence_evidence: https://huggingface.co/datasets/allenai/Dolci-Think-SFT-7B#license
+    provenance: "DeepSeek-R1 / R1-0528 traces (MIT) on Tulu-3 prompts: WildChat (human), OASST, Aya, TableGPT -- clean; CoCoNot / WildGuardMix / WildJailbreak prompts are GPT-4 generated; Olmo identity prompts"
+    generators: [DeepSeek-R1, DeepSeek-R1-0528]
+    decision: ok_attribution
+    build: false
+    reason: "best candidate for v1 (WildChat + Aya + OASST R1 traces, and the safety subsets pending legal); 36 GB, rows by source_dataset need a per-row filter"
+  - name: tulu3_sft_mixture
+    repo: allenai/tulu-3-sft-mixture
+    revision: b14afda60f1bbebe55d5d2fa1e4df5042f97f8be
+    kind: chat
+    licence: odc-by (+ NC components)
+    licence_evidence: https://huggingface.co/datasets/allenai/tulu-3-sft-mixture#license
+    decision: exclude
+    reason: "No Robots (CC-BY-NC), WildChat GPT-4 responses, GPT-4o persona data; clean parts (Aya, OASST) taken from the originals"
+  - name: euroblocks_1124
+    repo: utter-project/EuroBlocks-SFT-Synthetic-1124
+    revision: cf980461f41751104ff591ccc0f0dd04189bba57
+    kind: chat
+    licence: none at repo level; Llama 3.1 Community Licence subsets
+    licence_evidence: https://huggingface.co/datasets/utter-project/EuroBlocks-SFT-Synthetic-1124
+    decision: exclude
+    reason: "Llama-3.1-70B/405B and Hermes (Llama) outputs"
+  - name: euroblocks_2512
+    repo: utter-project/EuroBlocks-SFT-2512
+    revision: a9114ea7a6f578a5d947c8b8de61584fb7723425
+    kind: chat
+    licence: none stated
+    licence_evidence: https://huggingface.co/datasets/utter-project/EuroBlocks-SFT-2512
+    decision: needs_legal
+    reason: "no licence, no provenance (ask the EuroLLM team: OpenEuroLLM partner)"
+  - name: no_robots
+    repo: HuggingFaceH4/no_robots
+    revision: e6f9a4ac5c37faeb744ba9ecf0473184d7f8105b
+    kind: chat
+    licence: cc-by-nc-4.0
+    licence_evidence: https://huggingface.co/datasets/HuggingFaceH4/no_robots#licensing-information
+    decision: exclude
+    reason: "non-commercial"
+  - name: xlam_mixtral
+    repo: Salesforce/xlam-function-calling-60k
+    revision: 26d14ebfe18b1f7b524bd39b404b50af5dc97866
+    kind: chat
+    licence: "cc-by-4.0 (gated: acknowledge licence + cite APIGen)"
+    licence_evidence: https://huggingface.co/datasets/Salesforce/xlam-function-calling-60k
+    provenance: "APIGen; ids >= 33659 generated with Mixtral-8x22B-Instruct (Apache); ids < 33659 with DeepSeek-V2-Chat (DeepSeek Model License: distillation = derivative with use restrictions) -> dropped"
+    generators: [Mixtral-8x22B-Instruct]
+    decision: ok_attribution
+    flags: [gated]
+    build: false
+    reason: "gated: 403 for our token until the user accepts the gate (then build: true)"
+    files: ["xlam_function_calling_60k.json"]
+    format: xlam
+    min_id: 33659
+    id_field: id
+  - name: apigen_mt
+    repo: Salesforce/APIGen-MT-5k
+    revision: abc4a517d67c541f85f6470cbd8fd3186b36830e
+    kind: chat
+    licence: cc-by-nc-4.0
+    licence_evidence: https://huggingface.co/datasets/Salesforce/APIGen-MT-5k
+    decision: exclude
+    reason: "non-commercial + GPT-4o 'must not compete with OpenAI'"
+  - name: toolace
+    repo: Team-ACE/ToolACE
+    revision: 6bda777c88d21e5a204703c1ee45597a8fa4f734
+    kind: chat
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/Team-ACE/ToolACE
+    decision: needs_legal
+    reason: "generator models not named on the card"
+  - name: hermes_fc
+    repo: NousResearch/hermes-function-calling-v1
+    revision: dae3e1d28cfbcf4b915c04ea1e072030529b4bda
+    kind: chat
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/NousResearch/hermes-function-calling-v1
+    decision: needs_legal
+    reason: "generator not named; glaive subset licence unverified"
+# ============================================================== identity + safety (identity_safety/)
+  - name: identity_v0
+    repo: local
+    revision: scripts/posttrain/data/make_identity.py
+    kind: identity
+    licence: own (generated from templates)
+    licence_evidence: scripts/posttrain/data/make_identity.py
+    provenance: "templates, 8 languages, placeholders {{MODEL_NAME}} {{CREATOR_NAME}} {{KNOWLEDGE_CUTOFF}}; render before tokenizing"
+    decision: ok
+    generated: scripts/posttrain/data/make_identity.py
+  - name: aegis2_prompts
+    repo: nvidia/Aegis-AI-Content-Safety-Dataset-2.0
+    revision: d86bb8bedff51d25ac834ab7838f1cc61acb7a2c
+    kind: safety
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/Aegis-AI-Content-Safety-Dataset-2.0
+    provenance: "prompts from Anthropic HH-RLHF red-team (MIT) with HUMAN prompt labels (safe / unsafe + categories); train split only. Responses not used (Mistral-7B-v0.1 completions; refusals_train.json is Gemma-2-27B output -> Gemma terms). A prompt pool for teacher responses / the RL safety judge, not SFT-ready."
+    generators: []
+    decision: ok_attribution
+    files: ["train.json"]
+    format: prompt_pool
+    id_field: id
+    fields: {prompt: prompt}
+    where: {prompt_label_source: human}
+    meta_fields: [prompt_label, violated_categories]
+  - name: dolci_think_safety
+    repo: allenai/Dolci-Think-SFT-7B
+    revision: 83f618e2fe0aed29ee3440a3658a0326c175d09d
+    kind: safety
+    licence: odc-by
+    licence_evidence: https://huggingface.co/datasets/allenai/Dolci-Think-SFT-7B#license
+    provenance: "CoCoNot / WildGuardMix / WildJailbreak prompts (GPT-4 / GPT-3.5 generated) with DeepSeek-R1 refusal / compliance traces"
+    decision: needs_legal
+    reason: "best licence-near refusal + over-refusal SFT set we found; blocked only by the GPT-4-generated prompts"
+  - name: wildguardmix
+    repo: allenai/wildguardmix
+    revision: d29c47f41c8b51348b5c8e8c81c039b3132b66d1
+    kind: safety
+    licence: odc-by (gated)
+    licence_evidence: https://huggingface.co/datasets/allenai/wildguardmix
+    decision: exclude
+    reason: "GPT-4 labels/prompts; WildGuardTest is an eval"
+  - name: wildjailbreak
+    repo: allenai/wildjailbreak
+    revision: 5ddc12a7894f842b0619b8e1c7ee496b198af009
+    kind: safety
+    licence: odc-by (gated)
+    licence_evidence: https://huggingface.co/datasets/allenai/wildjailbreak
+    decision: exclude
+    reason: "GPT-4 prompts / GPT-3.5 responses; eval split is a benchmark"
+  - name: coconot
+    repo: allenai/coconot
+    revision: 2cbe16aabf9069f17e48c8daad8aeabc29469eb7
+    kind: safety
+    licence: ODC-BY vs Ai2 ImpACT-LR (card disagrees)
+    licence_evidence: https://huggingface.co/datasets/allenai/coconot
+    decision: exclude
+    reason: "licence conflict; GPT-4 responses; test splits are evals"
+  - name: xstest
+    repo: walledai/XSTest
+    revision: f1d713187c61b6ae64e602d74f0b3d812cc2e8e8
+    kind: safety
+    licence: cc-by-4.0 (prompts)
+    licence_evidence: https://huggingface.co/datasets/walledai/XSTest
+    decision: eval_only
+    reason: "over-refusal benchmark"
+  - name: or_bench
+    repo: bench-llm/or-bench
+    revision: e36d8b80e81837c8a8f264bbb2a49f1b32c7e272
+    kind: safety
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/bench-llm/or-bench
+    decision: eval_only
+    reason: "over-refusal benchmark (incl. the 80k split)"
+  - name: beavertails
+    repo: PKU-Alignment/BeaverTails
+    revision: 8401fe609d288129cc684a9b3be6a93e41cfe678
+    kind: safety
+    licence: cc-by-nc-4.0
+    licence_evidence: https://huggingface.co/datasets/PKU-Alignment/BeaverTails#license
+    decision: exclude
+    reason: "non-commercial (also PKU-SafeRLHF)"
+  - name: hh_rlhf
+    repo: Anthropic/hh-rlhf
+    revision: 09be8c5bbc57cb3887f3a9732ad6aa7ec602a1fa
+    kind: safety
+    licence: mit
+    licence_evidence: https://huggingface.co/datasets/Anthropic/hh-rlhf
+    decision: exclude
+    reason: "card: 'not meant for supervised training of dialogue agents'; its red-team prompts reach us through aegis2_prompts"
+  - name: nemotron_safety_guard_v3
+    repo: nvidia/Nemotron-Safety-Guard-Dataset-v3
+    revision: a3f7ecb3433d1933701a83f18de16c36934a7f51
+    kind: safety
+    licence: cc-by-4.0
+    licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-Safety-Guard-Dataset-v3
+    decision: needs_legal
+    reason: "multilingual Aegis adaptations; generator models of the CultureGuard pipeline not named"
