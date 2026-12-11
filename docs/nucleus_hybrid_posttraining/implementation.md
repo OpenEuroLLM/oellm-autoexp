@@ -263,3 +263,5 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 **Generated tool environments** (multi-hop web QA over the Simple English Wikipedia store, messy-data analysis, repo bug-fix with hidden tests; verifier registry, task sets on MN5, smoke runs): [`tool_environments.md`](tool_environments.md).
 
 **Decode baseline and drafters** (the user's tuned vLLM decode settings as server defaults + login-node 84B measurement, the unseeded-T=1 question; MTP in the anneal + export + vLLM, a post-hoc DFlash pipeline, tiny end-to-end tests): [`decode_baseline.md`](decode_baseline.md), [`drafter.md`](drafter.md).
+
+**Post-training datasets** (licence registry + decisions, streamed / deduped / decontaminated RL task sets and masked chat shards on MN5 with token counts, identity templates, the official IFEval / IFTrain / IFBench checkers and their coverage): [`datasets.md`](datasets.md).
