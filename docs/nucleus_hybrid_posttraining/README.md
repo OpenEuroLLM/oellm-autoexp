@@ -2,11 +2,17 @@
 
 **Status:** plan, 2026-12-09. Nothing in here has been launched.
 
+**Update 2026-12-11 (user decision): one training phase, no separate SFT.** "we ideally don't want _any_ separate
+sft phase, but additional potential masks in annealing mixing the SFT data with other annealing data. All we want
+to have is one single training phase, before we start RL." The SFT data of §5 goes into the anneal as **masked chat
+documents** (assistant-only loss, a per-token weight sidecar), as the anneal group CH. The pipeline is now
+anneal (with chat) → RL. How it works and what is ready: [`single_phase_anneal.md`](single_phase_anneal.md).
+
 **Scope.** The ambitious main run (`recall_surgery/v4b_learned_fork_bg_learned`, 84B-A3B-E80B, see
 [`../nucleus_hybrid_log.md`](../nucleus_hybrid_log.md) §1) has to be turned into released models: an
 annealed base model, then an instruction / reasoning model. This covers:
 - the end-of-pretraining anneal;
-- SFT;
+- SFT, since 2026-12-11 folded into the anneal as masked chat data (one training phase);
 - RL;
 - a method to make the data for each stage "optimal" in a defined, measurable sense.
 
@@ -49,15 +55,14 @@ cancels an existing job. Resuming or branching the main run needs the user's exp
    - Use only documents the run has not seen.
    - Merge the last anneal checkpoints.
    - Cost ~36k GPU-h at 256 nodes, ~1.5 days.
-4. **SFT on the existing Megatron SFT path**, after three code items:
-   - a ChatML assistant-only prompt format;
-   - a chat template;
-   - an ambitious smoke test.
-
-   The data is distilled and open, decontaminated, multilingual, with reasoning (`<think>`), tool use,
-   reading comprehension with calibrated abstention, and long context. It costs a few k GPU-h.
+4. **No separate SFT: the chat data is part of the anneal** (user, 2026-12-11).
+   - Conversations become masked documents: loss on assistant turns only, incl. `<think>` and tool calls.
+   - They are blended into the anneal mix as group CH (prior 10 %, optionally more late in the decay).
+   - The data is distilled and open, decontaminated, multilingual, with reasoning (`<think>`), tool use,
+     reading comprehension with calibrated abstention, and long context.
+   - No extra GPU-h beyond the anneal tokens it replaces ([`single_phase_anneal.md`](single_phase_anneal.md)).
 5. **RL in two steps.**
-   - First, rejection-sampling fine-tuning: needs nothing beyond SFT plus our vLLM port.
+   - First, rejection-sampling fine-tuning: needs nothing beyond the annealed chat model plus our vLLM port.
    - Then on-policy GRPO-family RLVR, with vLLM rollouts (our fast fork) and the Megatron trainer.
      - Megatron's own RL engine cannot serve Engram [V].
      - Engram tables stay frozen in RL, routes are replayed, and the logprob mismatch is
@@ -147,16 +152,17 @@ Phase 0 (now, no MN5 GPUs)      data + code + eval prep   ─┐
 Phase 1  A0 probes              merge eval, 2 decay probes ├─> anneal length
          D1/D2 micro-anneals    ~12 × 10B from 111,899     ├─> anneal mix
                                                            │
-Phase 2  A  anneal              ~500B, 1-sqrt to 0, 64k    ──> base model (+ merge) ── release "base"
-                                                           │
-Phase 3  S  SFT                 ablations on a micro-anneal ckpt, final on the annealed base
-Phase 4  R0 rejection-sampling FT  ─>  R1 on-policy RLVR  ──> chat / thinking model ── release
+Phase 2  A  anneal              ~500B, 1-sqrt to 0, 64k,   ──> annealed chat model (+ merge)
+            (ONE training phase) masked chat data inside     ── release "base" = an NC-mix anneal [open]
+Phase 3  R0 rejection-sampling FT  ─>  R1 on-policy RLVR  ──> chat / thinking model ── release
          (QAT in the last post-training stage [open])
 ```
 
-SFT and RL development need no final base. A 10B micro-anneal checkpoint from Phase 1 is an annealed
-stand-in, so the SFT code, chat template, eval harness and RL loop are built and debugged in parallel with
-the anneal. Only the final SFT and RL runs wait for the anneal.
+There is no Phase S any more (user, 2026-12-11): the chat data is a masked group of the anneal mix
+([`single_phase_anneal.md`](single_phase_anneal.md)). RL development needs no final model. A 10B micro-anneal
+checkpoint with chat (M0 / CH20) is the stand-in, so the chat template, eval harness and RL loop are built and
+debugged in parallel with the anneal. Only the final RL runs wait for the anneal. A separately released base
+model would need its own anneal without chat (the NC mix) [open].
 
 ### Phase 0: no MN5 GPUs needed (start now)
 
@@ -167,8 +173,8 @@ the anneal. Only the final SFT and RL runs wait for the anneal.
 | P0.3 | **Extend the decontamination reference list:** SQuAD v1.1, SWDE, FDA, squad_completion (already flagged in `extractive_qa_sft_sources.md`), plus every post-training eval of §7.2 (IFEval / IFBench, AIME 24/25, HMMT, GPQA, LiveCodeBench by date, Arena-Hard / MT-Bench prompts, BFCL, MGSM, …). Run `scripts/flag_decontam` on every anneal / SFT / RL candidate, then a sample-level question / context hash pass. | decontaminated candidate pool |
 | P0.4 | **Anneal candidate sources** (§3.3): collect, convert to ChatML where chat, tokenize with GigaToken, decontaminate, build views. | tokenized shards + inventory |
 | P0.5 | **New fixed validation sets** for the anneal targets (held out, decontaminated): `chat` (ChatML SFT-style), `rc_qa` (extractive QA with abstention), `math_en_solutions`, `if` (instruction following), one per top EU language. Same Megatron mechanism as the seven sets (`--fixed-valid-data-path`). | 7 + ~6 fixed sets |
-| P0.6 | **SFT code:** ChatML prompt format in `sft_tokenizer.py` (loss on assistant turns incl. `<think>` and tool calls, not on system / user / tool results); jinja chat template (think / no-think, tools) in the tokenizer dir, HF export and vLLM; unit tests; local smoke on a tiny hybrid (local GPU, CC=/usr/bin/gcc). | `--sft` works on a hybrid |
-| P0.7 | **SFT data pipeline** (§5.2): sources, licences, decontamination, dedup, embedding clustering (reuse the Qwen3-Embedding pipeline), quality and difficulty tags. | SFT pool v0 |
+| P0.6 | **SFT code** (done; reused by the masked chat data of the anneal): ChatML prompt format in `sft_tokenizer.py` (loss on assistant turns incl. `<think>` and tool calls, not on system / user / tool results); jinja chat template (think / no-think, tools) in the tokenizer dir, HF export and vLLM; unit tests; local smoke on a tiny hybrid (local GPU, CC=/usr/bin/gcc). | `--sft` works on a hybrid |
+| P0.7 | **Chat data pipeline** (§5.2) → masked chat documents (`build_chat_mask_data.py`, `mask_chatml_shards.py`): sources, licences, decontamination, dedup, embedding clustering (reuse the Qwen3-Embedding pipeline), quality and difficulty tags. | SFT pool v0 |
 | P0.8 | **Chat eval harness** (§7.2): offline judge model downloaded via JUPITER + hpctransfer; reference models (Qwen3.5-35B-A3B instruct / thinking, Qwen3-30B-A3B-2507, gpt-oss-20b, OLMo-3, EuroLLM, Apertus) exported and smoke-tested; the HumanEvalPlus fork fault fixed. | chat eval specs in `config/evals` |
 | P0.9 | **RL design spike** (§6.3): vLLM refit fix (`_gate_params` cache key, frozen UVA tables), logprob parity between vLLM and Megatron, orchestrator skeleton, sandboxed verifiers on an MN5 node image. | RL MVP design |
 | P0.10 | **Budget request to BSC** with §8's numbers; JUPITER as fallback for SFT / RL / evals [open]. | hours |
@@ -183,7 +189,7 @@ the anneal. Only the final SFT and RL runs wait for the anneal.
   as the 32B anneals [V].
   - 1-sqrt beats linear at equal length (Hägele et al. 2024, arXiv:2405.18392).
   - Decay to zero beats a 10 % floor (Bergsma et al. 2025, arXiv:2502.15938).
-  - SFT starts with its own warm-up, so nothing is lost by ending at 0.
+  - RL starts with its own warm-up, so nothing is lost by ending at 0 (the chat data is inside the decay).
 - **Length: prior 500B tokens** (7,450 steps; 6.2 % of 8.0T; 34.8 h and 35.6k GPU-h at 256 nodes).
   - References: DeepSeek-V4.1 decays over 12T of 45T (27 %) and then holds 5T at 0.1× (`dump/DeepSeek_V41_Tech_Report.pdf`
     §4.2.2); our 32B used 17 % (20k of 120k steps); Hägele et al. find ~20 % matches cosine, with most of
@@ -196,6 +202,10 @@ the anneal. Only the final SFT and RL runs wait for the anneal.
   - Engram clip and row-norm cap; router bias update and global aux 1e-4.
 - **Every parameter group decays,** including the Engram table group (group 7 keeps the arguments' bounds,
   §1.3). Verify each group's logged lr, the Engram table step and the mHC mixer group in the first steps.
+- **Chat data inside the anneal** (single phase, [`single_phase_anneal.md`](single_phase_anneal.md)): group CH of
+  the mix, masked chat documents (assistant-only loss via `--dataloader-loss-mask-sidecar`), prior 10 % of the
+  tokens; a two-phase option puts more chat into the last ~30 % of the decay. The share is bounded by the
+  ≤ 4-epoch cap of the chat pool. Per-group training losses (`lm loss [chat_*]` / `[text]`) are logged every step.
 - **Packing:**
   - web / code / math documents keep cross-document group packing. Embeddings exist for the opt81 sources;
     only new sources need embedding (~790 docs/s/GPU).
@@ -248,6 +258,7 @@ group weights.
 | G4 reasoning / SFT-shaped | the v8 agent / reasoning sets (Nemotron-Cascade, openthoughts-4, AceReason, …) and the mixture-vitae instruct subsets, ×1.5-3 | sets the think-first habit (32B anneals [V]); `instruction` regression |
 | G5 reading comprehension + abstention | NewsQA, TweetQA, QASPER, CUAD, TyDiQA-primary, DROP / Quoref / ROPES after dedup (`extractive_qa_sft_sources.md` Tier A/B), plus **synthetic span-QA generated from our own corpus**, ~20-25 % unanswerable | the recall / abstention gap; the public pool is only 0.2-0.5B tokens, so the synthetic part carries the volume |
 | G6 multilingual | flag-ml with higher-quality parts ↑ (finepdfs-edu-ml, finewiki, tower+ / opus parallel, eng-X pairs), hplt-ml ↓; keep 20 % total [open] | OpenEuroLLM coverage; Belebele is a strength to keep |
+| CH masked chat (single phase) | the §5.2 blocks B1-B8 as masked chat documents + masked views of the v8 ChatML SFT sets already in the mix | the SFT stage folded into the anneal; assistant-only loss; chat-share arms NC / CH05 / M0 (10 %) / CH20 |
 | G7 long documents | ≥ 32k-token documents from every source (as `long_64k`), plus synthetic long-context tasks (multi-document QA, retrieval) | keep 64k ability through the decay |
 
 Constraints for every arm:
@@ -337,7 +348,14 @@ sampler.
 
 ---
 
-## 5. Stage S: SFT
+## 5. Chat data inside the anneal (formerly Stage S: SFT)
+
+**2026-12-11: no separate SFT phase.** The blocks below are the content of the anneal group CH: masked chat
+documents, loss on assistant turns only, blended with the other anneal data in one training phase
+([`single_phase_anneal.md`](single_phase_anneal.md)). The format (§5.1) and the data blocks (§5.2) are unchanged.
+§5.3 (a separate SFT recipe) is superseded: the optimizer, lr schedule, MoE / Engram settings and layout are the
+anneal's. The SFT ablations of §5.2 become micro-anneal arms that vary the CH share or its block mix. The SFT
+configs are deprecated.
 
 ### 5.1 Format [open: hybrid vs two models]
 
@@ -382,7 +400,7 @@ non-commercial use only [open: legal review]. Pipeline, teacher survey, download
   - readout on per-block held-out losses + the chat panel.
 - Then the mixing-law fit as in §4.2 over the block shares.
 
-### 5.3 Recipe [est., settled by ablations]
+### 5.3 Recipe [SUPERSEDED 2026-12-11: there is no separate SFT run; kept for reference]
 
 - **Code path:** `pretrain_gpt.py --sft` with the new ChatML format.
   - Packed to 64k with `cu_seqlens` document boundaries, so attention, CKDA state, short conv, Engram
@@ -523,8 +541,7 @@ SFT model at Q4.
 | from → to | gate |
 |---|---|
 | probes → anneal | A0 fit gives the length; D1 / D2 give the mix; the verification micro-anneal beats M0 on the user-weighted target with no guard violated |
-| anneal → SFT | annealed base ≥ the 111,899 base on every fixed set and on the FLAG total; recall and think-rate moved in the right direction |
-| SFT → RL | chat panel ≥ the best open SFT baseline at our size on IFEval / MT-Bench-style; no base-knowledge regression beyond noise |
+| anneal (with chat) → RL | base rows: annealed model ≥ the 111,899 base on every fixed set and on the FLAG total (vs the NC arm: within noise), recall and think-rate moved in the right direction; chat rows: chat panel ≥ the best open SFT baseline at our size on IFEval / MT-Bench-style |
 | RL → release | release evals (§7.2); safety rows; Q4 gap measured |
 
 ---
@@ -541,12 +558,12 @@ recall arms ran ~2× worse per token, so measure the 64-node rate first.
 | micro-anneals (D1 / D2 / verify) + panel evals | 2.7k (D1 at 5B) | 11k | 16k (+ 60B confirmation) |
 | anneal (+10 % restarts / NaN retries) | 250B: 19.6k | 500B: 39k | 1T: 78k |
 | anneal evals (3 full FLAG rounds + panels) | 1.5k | 3k | 4k |
-| teacher generation for SFT | 1k | 3k | 6k |
-| SFT ablations + final + evals | 2k | 4k | 6k |
+| teacher generation for the chat data | 1k | 3k | 6k |
+| chat data inside the anneal (no own run; chat-share micro arms are in the micro-anneal row) + chat evals | 0.5k | 1k | 2k |
 | R0 rejection-sampling FT | 1k | 2k | 3k |
 | R1 RLVR (incl. B1 → B2 bring-up) | – | 6k | 15k |
 | release evals (ours + comparators) | 1k | 3k | 4k |
-| **total** | **~30k** | **~76k** | **~137k** |
+| **total** | **~28.5k** | **~73k** | **~133k** |
 
 The central plan is about one 264-node host for 3 days plus ~10-15 days of small allocations (64 nodes or
 fewer) for SFT / RL / evals. Under the user's "host never idle" rule, buffer nodes run evals. A held host
@@ -562,8 +579,8 @@ with nothing queued costs ~25k GPU-h per idle day.
 | T0 → T0+2 d | A0 probes; D1 micro-anneals (64 nodes, 7 arms in parallel on one host, or serially on smaller allocations) |
 | T0+2 → T0+4 d | D2 + verification; the mix fit; anneal plans and index bundle built on one node |
 | T0+4 → T0+6 d | **the anneal** (256 nodes, ~35 h at 500B), evaluations of its saves on the buffer nodes |
-| T0+1 → T0+8 d | SFT development on a D1 checkpoint (code, template, ablations, paired probe) |
-| T0+6 → T0+9 d | final SFT on the annealed (merged) base; R0 generation and RFT |
+| T0+1 → T0+4 d | chat-share micro arms (NC / CH05 / CH20) alongside D1 / D2; chat evals on their final saves |
+| T0+6 → T0+8 d | R0 generation and rejection-sampling FT from the annealed (merged) chat model |
 | T0+8 → T0+20 d | R1: B1 MVP on math, then code / IF / reading comprehension / tools; B2 refit when B1 works |
 | T0+20 d → | release evals, Q4 / QAT decision, HF + vLLM release artifacts, drafter (midtraining campaign M2) on the final model |
 
@@ -593,6 +610,10 @@ with nothing queued costs ~25k GPU-h per idle day.
 4. **Multilingual share of the anneal** (20 % as in pretraining, or more) and the **EU language list /
    minimum shares** for SFT.
 5. **One hybrid think / no-think model** (recommended first) or separate Instruct and Thinking models.
+   **Decided 12-11: no separate SFT phase**, the chat data is a masked group of the anneal. Open: the **chat share**
+   (prior 10 %), a **two-phase chat ramp** (more chat in the last ~30 % of the decay), whether G4's ChatML sets
+   move into the masked chat group, and whether a separate base model (an anneal without chat) is released
+   ([`single_phase_anneal.md`](single_phase_anneal.md) §8).
 6. **Teacher and licence policy** for distilled SFT data. Decided 12-10 (self-hosted DS / GLM / Kimi / MiniMax,
    English + post-translation); open: MiniMax M3.x licence review, Kimi-K3.1-Pro on Hopper ([`teacher_traces.md`](teacher_traces.md) §9).
 7. **RL route B** (vLLM rollouts + Megatron trainer; recommended) and whether a general-chat RM / judge

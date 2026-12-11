@@ -37,7 +37,11 @@ Order (commands in each config's header):
 
 The 110k HF export does not exist yet; the merge probe's step 1 makes it.
 
-## 2. SFT (plan §5)
+## 2. SFT (plan §5) -- no separate phase since 2026-12-11
+
+The user decided on one training phase: the chat data goes into the anneal as masked documents
+([`single_phase_anneal.md`](single_phase_anneal.md)). The pieces below are reused by that path (the renderer, the
+converter's normalization). The SFT configs are deprecated.
 
 | piece | file |
 |---|---|
@@ -253,3 +257,5 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 
 **DeepInfer on Hopper** (verdict: do not port; vLLM + DSpark for the DeepSeek teacher; slice benchmarks; DSpark refuses PP): [`deepinfer_hopper.md`](deepinfer_hopper.md).
 - Latent reasoning prototypes (RiM / Coconut / CoT / ATF-lite at 1B, and how RiM enters the anneal + RL): [`latent_reasoning.md`](latent_reasoning.md).
+
+**Single training phase: chat data inside the anneal** (masked chat documents: `.lossmask` sidecar + `--dataloader-loss-mask-sidecar`, per-group losses `--log-loss-groups`, `build_chat_mask_data.py` / `mask_chatml_shards.py`, the CH group and chat-share arms, two-phase chat ramp, launch readiness + enqueue commands): [`single_phase_anneal.md`](single_phase_anneal.md).
