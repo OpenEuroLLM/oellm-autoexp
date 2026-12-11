@@ -41,6 +41,9 @@ aux:
   anneal_tokens: 10e9
   eval_every: 50
   save_every: 500
+  # the main run's own stream has no masked datasets: skip the per-dataset sidecar stat (904 shards x every rank)
+  chat_sidecar: false
+  loss_groups: null
 
 job:
   est_step_time_s: 17.0

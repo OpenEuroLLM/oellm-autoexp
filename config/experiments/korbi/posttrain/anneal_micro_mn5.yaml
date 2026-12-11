@@ -6,7 +6,13 @@
 #   anneal_law_fit.py), the fast panel on the final save.
 #
 # Round D1 (default aux.only): M0 control = the opt81 stage-2 mix (on fresh documents once fresh_doc_views.py has
-# written them) + one group boosted per arm, G7 fixed (config/posttrain/anneal_groups_v1.yaml, arms M0 / G1..G6).
+# written them) + the masked chat group CH at its default 10 % (single training phase: chat data inside the anneal,
+# docs/nucleus_hybrid_posttraining/single_phase_anneal.md) + one group boosted per arm, G7 and CH fixed
+# (config/posttrain/anneal_groups_v1.yaml, arms M0 / G1..G6). Chat-share arms: NC (no chat = the pure stage mix),
+# CH05, CH20 -- what the chat share costs on the base targets (fixed valid, fast panel) and buys on the chat
+# targets (the P0.5 `chat` fixed set, chat evals of the final save). The chat data itself must exist first
+# (build_chat_mask_data.py / mask_chatml_shards.py; CH's extras are TODO-data until then: without any, every
+# arm with CH > 0 fails in build_anneal_mix.py -- build NC only, or set default_shares to {} meanwhile).
 # Round D2: Dirichlet arms D2_01..D2_08 around the D1 winners (mix_law_fit.py --propose-dirichlet -> a shares CSV ->
 # build_anneal_mix.py --shares-csv), then mix_law_fit.py over D1 + D2 and one verification arm (VERIFY).
 # Mix files: ${aux.mix_dir}/${aux.mix_name}_<arm>_mn5.txt, written by
@@ -96,6 +102,10 @@ sweep:
         - aux.arm: G4
         - aux.arm: G5
         - aux.arm: G6
+        # ---- chat share (single phase): no chat / 5 % / 20 % (M0 = 10 %) ----
+        - aux.arm: NC
+        - aux.arm: CH05
+        - aux.arm: CH20
         # ---- D2: Dirichlet arms around the D1 winners (mix files from mix_law_fit.py --propose-dirichlet) ----
         - aux.arm: D2_01
         - aux.arm: D2_02

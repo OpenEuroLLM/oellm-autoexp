@@ -1,4 +1,10 @@
 # @package _global_
+# DEPRECATED (2026-12-11): there is no separate SFT phase. User decision: "we ideally don't want _any_ separate
+# sft phase, but additional potential masks in annealing mixing the SFT data with other annealing data. All we
+# want to have is one single training phase, before we start RL." Chat / SFT data goes into the anneal as masked
+# documents (docs/nucleus_hybrid_posttraining/single_phase_anneal.md: build_chat_mask_data.py, the CH group of
+# config/posttrain/anneal_groups_v1.yaml, anneal_*_mn5.yaml). Kept only as a reference / fallback for the SFT smoke;
+# do not enqueue for the plan.
 # Smoke of the SFT config (sft_ambitious_mn5: --sft, ChatML, assistant-only loss, cu_seqlens per conversation)
 # on one node of the dev queue: the main run's stack cut to its first 18-layer block (as v4b_retry_slice_mn5:
 # attention, CKDA, MoE, Engram with per-stream gates, the inserted V layer with shared KV, mHC-4,

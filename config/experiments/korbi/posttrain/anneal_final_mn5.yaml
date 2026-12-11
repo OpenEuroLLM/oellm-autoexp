@@ -15,6 +15,16 @@
 # build_plan_global -> check_plan, plus an index bundle), then pass
 #   aux.packing_plans=[<plan dir>,...] aux.packing_boundaries=group aux.index_bundle=<bundle prefix>
 #
+# Single training phase: the mix carries the masked chat group CH (build_anneal_mix.py default_shares; the sidecar
+# flag + per-group losses come from anneal_base_mn5). More chat late in the decay = a TWO-PHASE anneal:
+#   aux.late_mix=<mix file, e.g. anneal_v1_CH20_mn5.txt> aux.late_frac=0.3
+# adds a phase transition at end - 0.3 x steps (another blend = another dataset; its data position starts at 0).
+# Enqueue phase 1 (aux.phase=1, default: trains to the transition, saves, exits -- exit_interval = the transition,
+# so the monitor does not resume it into phase 2 with phase 1's mix), then phase 2 from the same snapshot:
+#   ... --config-name experiments/korbi/posttrain/anneal_final_mn5 --yes aux.late_mix=... aux.phase=2
+# (same output dir and checkpoints; the lr schedule is continuous: it counts iterations). A plan / index bundle is
+# per phase (per blend).
+#
 # Saves: persistent every 500 steps (+ the last step), all kept, validation at every save; rolling every 100.
 # Keep the 500-step saves (the merge of the last 3-5 and the eval rounds read them) with hard links in
 # <run>/ckpt_eval, as the main runs do (scripts/korbi/eval_marks/link_marks.sh; add a marks.tsv line, or e.g.
@@ -41,20 +51,27 @@ aux:
   gbs: 1024
   anneal_tokens: 500e9
   anneal_mix: ${aux.mix_dir}/anneal_v1_VERIFY_mn5.txt
-  stage_datamix: ${aux.anneal_mix}
+  stage_datamix: "${oc.eval:'\"${aux.late_mix}\" if ${aux.two_phase} and int(${aux.phase}) == 2 else \"${aux.anneal_mix}\"'}"
   save_every: 500
   eval_every: 500
   packing_plans: null
   packing_boundaries: doc
   index_bundle: null
+  # two-phase option (header): null = one phase over the whole decay
+  late_mix: null
+  late_frac: 0.3
+  phase: 1
+  late_start: "${oc.eval:'${aux.end} - int(${aux.late_frac} * ${aux.steps})'}"
+  two_phase: "${oc.eval:'\"${aux.late_mix}\" not in (\"None\", \"null\", \"\")'}"
 
 backend:
   megatron:
     micro_batch_size: 1
     global_batch_size: ${aux.gbs}
     train_iters: ${aux.end}
-    phase_transition_iterations: "23691,${aux.branch_it}"
+    phase_transition_iterations: "${oc.eval:'\"23691,${aux.branch_it},${aux.late_start}\" if ${aux.two_phase} else \"23691,${aux.branch_it}\"'}"
     phase_transition_variable_batch: true
+    exit_interval: "${oc.eval:'${aux.late_start} if ${aux.two_phase} and int(${aux.phase}) == 1 else ${aux.end}'}"
     packing_plan_path: ${aux.packing_plans}
     packing_plan_boundaries: ${aux.packing_boundaries}
     dataloader_inter_document_masking: true
@@ -63,7 +80,7 @@ backend:
     data_sampler_reference_micro_batch_size: 1
 
 job:
-  name: anneal_final_${aux.arm}
+  name: "anneal_final_${aux.arm}${oc.eval:'\"_p\" + str(${aux.phase}) if ${aux.two_phase} else \"\"'}"
   est_step_time_s: 17.0
   est_startup_min: 40.0
 

@@ -25,6 +25,16 @@
 # 1 - sqrt((N-1)/N) of the peak). override_opt_param_scheduler (forced by the variable-batch flag anyway) and
 # use_checkpoint_opt_param_scheduler false: the checkpoint's scheduler is constant-style. Megatron 2c8a1a0f4 resets
 # the per-group lr bounds on load: check the logged lr of every group within 3 steps (README §10).
+#
+# Single training phase (user 2026-12-11: no separate SFT; docs/nucleus_hybrid_posttraining/single_phase_anneal.md):
+# masked chat documents (assistant-only loss) are blended into the anneal data. --dataloader-loss-mask-sidecar
+# applies the per-token weights of every dataset that has a <prefix>.lossmask sidecar (build_chat_mask_data.py /
+# mask_chatml_shards.py output; plain datasets unchanged, the dataset cache keys unchanged), --log-loss-groups logs
+# "lm loss [chat_new]" / "[chat_v8]" / "[text]" per step. Loss normalization stays the main run's (no
+# --calculate-per-token-loss): each micro-batch (one 64k sequence from ONE blend dataset) is averaged over its
+# loss tokens, so a dataset's blend weight is its share of the gradient -- masked tokens count in neither the
+# numerator nor the denominator. The P0.5 `chat` fixed validation set = the held-out valid shard of the tool
+# (assistant-only loss, the sidecar applies to fixed validation sets too): aux.extra_valid_paths.
 defaults:
   - ../recall_surgery/v4b_learned_fork_bg_learned_mn5
   - _self_
@@ -58,17 +68,22 @@ aux:
   valid_root: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid
   valid_names: [all, web_en, multilingual, code, math, reasoning, long_64k]
   valid_seqs: [4096, 4096, 4096, 4096, 4096, 4096, 65536]
+  # literal paths: oc.concat below returns a list detached from the root, so element interpolations would not resolve
   valid_paths:
-    - ${aux.valid_root}/all_text_document
-    - ${aux.valid_root}/web_en_text_document
-    - ${aux.valid_root}/multilingual_text_document
-    - ${aux.valid_root}/code_text_document
-    - ${aux.valid_root}/math_text_document
-    - ${aux.valid_root}/reasoning_text_document
-    - ${aux.valid_root}/long_64k_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/all_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/web_en_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/multilingual_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/code_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/math_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/reasoning_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/long_64k_text_document
   extra_valid_paths: []
   extra_valid_names: []
   extra_valid_seqs: []
+  # masked chat documents: sidecar flag + per-group training loss (first matching regex wins; plain regexes, no
+  # shell metacharacters -- they go onto the command line)
+  chat_sidecar: true
+  loss_groups: ["chat_new=/chat_sft/", "chat_v8=-masked/", "text=."]
 
 backend:
   megatron:
@@ -96,6 +111,8 @@ backend:
     non_persistent_save_interval: 100
     eval_interval: ${aux.eval_every}
     wandb_exp_name: ${job.name}
+    dataloader_loss_mask_sidecar: ${aux.chat_sidecar}
+    log_loss_groups: ${aux.loss_groups}
 
 job:
   name: anneal_${aux.suite}_${aux.arm}

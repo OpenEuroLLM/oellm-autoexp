@@ -1,4 +1,10 @@
 # @package _global_
+# DEPRECATED (2026-12-11): there is no separate SFT phase. User decision: "we ideally don't want _any_ separate
+# sft phase, but additional potential masks in annealing mixing the SFT data with other annealing data. All we
+# want to have is one single training phase, before we start RL." Chat / SFT data goes into the anneal as masked
+# documents (docs/nucleus_hybrid_posttraining/single_phase_anneal.md: build_chat_mask_data.py, the CH group of
+# config/posttrain/anneal_groups_v1.yaml, anneal_*_mn5.yaml). Kept only as a reference / fallback for the 84B SFT run;
+# do not enqueue for the plan.
 # Stage S of the post-training plan (docs/nucleus_hybrid_posttraining/README.md §5): SFT of the 84B ambitious
 # hybrid with `--sft` and the ChatML format of the pretraining chat / agent sets
 # (--sft-tokenizer-prompt-format chatml: Megatron sft_tokenizer.py render_oellm_chatml; the HF export's chat
