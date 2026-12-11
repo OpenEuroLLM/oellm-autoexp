@@ -70,6 +70,17 @@ judge that evaluates it. Otherwise the eval measures how well we exploited that 
    - consistency when the order is swapped;
    - correlation with response length;
    - throughput (tokens/s per node).
+   **Labelling page (built 2026-12-11):** [Judge Calibration Bench](https://claude.ai/artifact/M7Yo3Lpfau6HcYoZBxFdBg), private
+   until it is shared from its Share menu; labellers need Contributor access.
+   - **Blind display:** responses are shown blind and their left/right order is randomized per labeller.
+   - **What a label holds:** verdict (1 / 2 / equal / both bad), confidence, deciding factors and a note.
+   - **Storage:** labels live in the artifact database under `labels/<labeller>/items/<pair id>`, with the
+     verdict mapped back to canonical a/b. Only the labeller and editors can read them.
+   - **Loading pairs:** editors paste JSONL pairs `{id, prompt, a, b, lang, category}`, or Claude writes them
+     to the `items` collection.
+   - **Reading results:** Claude reads the results back with the artifact-data tool for the agreement
+     analysis.
+   - **Placeholders:** three example pairs (`example-*`) are in it; delete them before the real round.
 3. **Pick per use** (§1) and record the prompt templates, versions and sampling settings in `config/judges/`
    (to be created), so evals stay reproducible.
 
