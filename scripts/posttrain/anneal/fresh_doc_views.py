@@ -244,6 +244,10 @@ def write_view(prefix: str, out_prefix: str, consumed_seq: np.ndarray, n_train_s
             "min_doc_tokens": int(min_doc_tokens)}
     if not dry_run:
         link_bin(prefix + ".bin", out_prefix + ".bin")
+        # a masked chat shard: its per-token loss-weight sidecar follows the .bin (same byte offsets)
+        for ext in (".lossmask", ".lossmask.json"):
+            if os.path.exists(prefix + ext):
+                link_bin(prefix + ext, out_prefix + ext)
         write_index(out_prefix + ".idx", idx.dtype_code, *filter_index(idx, keep))
         with open(out_prefix + ".fresh.json.tmp", "w") as f:
             json.dump(meta, f, indent=1)

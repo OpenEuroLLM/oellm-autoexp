@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Chat / SFT conversations -> masked chat documents for the single-phase anneal
+(docs/nucleus_hybrid_posttraining/single_phase_anneal.md).
+
+    python scripts/posttrain/anneal/build_chat_mask_data.py \
+        --input '/path/traces/*.jsonl.gz' --input '/path/tulu3/*.parquet' \
+        --out-dir /gpfs/projects/ehpc533/users/korbip/data/anneal_sources/chat_sft/<block> \
+        --tokenizer /gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent \
+        --workers 32 [--valid-fraction 0.002 --valid-max 2000] [--think-weight 1.0]
+
+Output per shard (<out-dir>/<input stem>_<k>_text_document, k = --docs-per-shard input rows each; held-out
+conversations go to <out-dir>/valid/...):
+  .bin / .idx              int32 tokens, one document per conversation, exactly as the pretraining chat shards:
+                           ChatML rendering + <eos>, NO leading <bos> (--dataloader-add-bos adds it at load time)
+  .lossmask                one byte per token: the weight level (0 = no loss, 1 = loss, 2 = --think-weight)
+  .lossmask.json           metadata (megatron/core/datasets/loss_mask_sidecar.py), written LAST: a shard with it is
+                           complete; a rerun skips complete shards and rewrites partial ones (resumable)
+plus <out-dir>/datamix.txt ("<tokens> <prefix>" per shard: a Megatron --data-args-path blend of the block),
+<out-dir>/valid/datamix.txt and <out-dir>/manifest.json (counts, drops by reason, token histogram).
+
+Rendering = Megatron's SFT ChatML path (sft_tokenizer.SFTTokenizer(..., "chatml"): render_oellm_chatml + one
+tokenizer call + character-span masks, token-identical to oellm_autoexp/hf_export/chat_template_oellm.jinja):
+  loss 1: every assistant turn's content incl. its <think> block (empty "<think>\\n\\n</think>\\n\\n" without
+          reasoning = the no-think convention), its <tool_call> blocks and its closing <|im_end|>; and the final
+          <eos> (the conversation ends on an assistant turn: trailing non-assistant turns are cut)
+  loss 0: system (incl. the <tools> block), user and tool turns, the "<|im_start|>assistant\\n" headers, the "\\n"
+          between turns; the <bos> the dataloader adds
+Input rows (jsonl / jsonl.gz / json / parquet; --format auto detects per row, as scripts/posttrain/sft/
+build_sft_jsonl.py, whose normalization is reused): OpenAI `messages` (incl. reasoning_content, tool_calls, tool
+turns -- what oellm_autoexp/traces writes), ShareGPT `conversations`, prompt / response pairs, and `messages` as a
+LIST OF CONVERSATIONS (a packed SFT line): each conversation is its own document.
+Dropped (counted in the manifest): unparsable rows, no / empty assistant turn, a token straddling a loss span,
+conversations longer than --max-tokens (incl. the <bos> added at load time; default 65536: a conversation that
+fits one 64k sequence), fewer than --min-loss-tokens loss tokens.
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import hashlib
+import importlib.util
+import json
+import os
+import struct
+import sys
+import time
+from multiprocessing import Pool
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[3]
+SIDECAR_PY = ROOT / "submodules/Megatron-LM/megatron/core/datasets/loss_mask_sidecar.py"
+sys.path.insert(0, str(ROOT / "scripts/posttrain/sft"))
+import build_sft_jsonl as sft_build  # noqa: E402
+
+_HEADER = b"MMIDIDX\x00\x00"
+DEFAULT_TOKENIZER = "/gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent"
+
+
+def _load(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+sidecar = _load(SIDECAR_PY, "oellm_loss_mask_sidecar")
+
+
+# ------------------------------------------------------------------------------------------------ rows
+
+def conversations(row: dict, fmt: str, system: str | None) -> list[list[dict]]:
+    """A row -> normalized conversations (a packed line = several). Raises ValueError when unusable."""
+    msgs = sft_build._json(row.get("messages"))
+    if isinstance(msgs, list) and msgs and isinstance(msgs[0], list):
+        return [sft_build.to_conversation({"messages": c}, "messages", system) for c in msgs]
+    return [sft_build.to_conversation(row, fmt, system)]
+
+
+def conv_key(row: dict, conv: list[dict], k: int) -> str:
+    rid = row.get("id")
+    if rid is not None:
+        return f"{rid}#{k}"
+    return hashlib.sha1(json.dumps(conv, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def is_valid(key: str, fraction: float) -> bool:
+    if fraction <= 0:
+        return False
+    h = int(hashlib.sha1(key.encode()).hexdigest()[:12], 16)
+    return h < fraction * 16 ** 12
+
+
+# ------------------------------------------------------------------------------------------------ workers
+_W: dict = {}
+
+
+def _init(tokenizer: str, a: dict) -> None:
+    mod = sft_build.load_sft_module()
+    tok = mod.SFTTokenizer(tokenizer, "chatml")
+    hf = tok._tokenizer
+    _W.update(mod=mod, tok=tok, eos=hf.eos_token_id, bos=hf.bos_token_id, a=a,
+              think=hf.convert_tokens_to_ids("<think>"), end_think=hf.convert_tokens_to_ids("</think>"))
+
+
+def encode(conv: list[dict]):
+    """(int32 tokens without <bos>, uint8 levels) of one conversation, or (None, reason)."""
+    a, tok = _W["a"], _W["tok"]
+    try:
+        tokens, target = tok.tokenize_conversation(conv, return_target=True, add_generation_prompt=False)
+    except ValueError as e:
+        return None, "straddle" if "straddles" in str(e) else "render"
+    if len(tokens) and tokens[0] == _W["bos"]:      # the dataloader's --dataloader-add-bos puts it back
+        tokens, target = tokens[1:], target[1:]
+    levels = (target != _W["mod"].IGNORE_INDEX).astype(np.uint8)
+    tokens = np.append(tokens, _W["eos"]).astype(np.int32)
+    levels = np.append(levels, np.uint8(1 if conv[-1]["role"] == "assistant" else 0))
+    if a["think_weight"] != 1.0:                    # level 2 = the reasoning between <think> and </think>
+        inside = np.cumsum((tokens == _W["think"]).astype(np.int32) - (tokens == _W["end_think"]).astype(np.int32))
+        levels[(inside > 0) & (levels == 1) & (tokens != _W["think"])] = 2
+    if len(tokens) + 1 > a["max_tokens"]:
+        return None, "too_long"
+    if int((levels > 0).sum()) < a["min_loss_tokens"]:
+        return None, "few_loss_tokens"
+    return (tokens, levels), None
+
+
+def work(batch: list):
+    """[(row, fmt-args)] -> [(key, tokens, levels) | (key, None, reason)]."""
+    a = _W["a"]
+    out = []
+    for row in batch:
+        try:
+            convs = conversations(row, a["format"], a["system"])
+        except (ValueError, TypeError, KeyError, AttributeError) as e:
+            out.append((None, None, "unusable:" + str(e)[:40].split(":")[0]))
+            continue
+        for k, conv in enumerate(convs):
+            enc, why = encode(conv)
+            key = conv_key(row, conv, k)
+            out.append((key, enc, why) if enc is None else (key, enc[0], enc[1]))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ writing
+
+class ShardWriter:
+    """Streaming .bin/.idx (int32, one sequence per document, as tokenize_gt.py) + the loss-mask sidecar."""
+
+    def __init__(self, prefix: str, weights: list[float]):
+        self.prefix = prefix
+        os.makedirs(os.path.dirname(prefix), exist_ok=True)
+        for ext in (".bin", ".idx", sidecar.SUFFIX, sidecar.META_SUFFIX):
+            if os.path.exists(prefix + ext):
+                os.remove(prefix + ext)
+        self.fb = open(prefix + ".bin", "wb")
+        self.mask = sidecar.LossMaskWriter(prefix, weights, bos_stored=False, drop_continued=True)
+        self.lengths: list[int] = []
+        self.loss_tokens = 0
+
+    def add(self, tokens: np.ndarray, levels: np.ndarray) -> None:
+        assert len(tokens) == len(levels)
+        self.fb.write(tokens.astype(np.int32).tobytes())
+        self.mask.add_document(levels)
+        self.lengths.append(len(tokens))
+        self.loss_tokens += int((levels > 0).sum())
+
+    def finalize(self, provenance: dict) -> dict:
+        self.fb.close()
+        lengths = np.asarray(self.lengths, np.int32)
+        pointers = np.zeros(len(lengths), np.int64)
+        if len(lengths) > 1:
+            np.cumsum(lengths[:-1].astype(np.int64) * 4, out=pointers[1:])
+        with open(self.prefix + ".idx", "wb") as f:
+            f.write(_HEADER)
+            f.write(struct.pack("<Q", 1))
+            f.write(struct.pack("<B", 4))                       # int32
+            f.write(struct.pack("<Q", len(lengths)))
+            f.write(struct.pack("<Q", len(lengths) + 1))
+            f.write(lengths.tobytes())
+            f.write(pointers.tobytes())
+            f.write(np.arange(len(lengths) + 1, dtype=np.int64).tobytes())
+        stats = {"docs": len(lengths), "tokens": int(lengths.sum()), "loss_tokens": self.loss_tokens}
+        self.mask.finalize(**provenance, **stats)                # last: marks the shard complete
+        return stats
+
+
+def shard_done(prefix: str) -> dict | None:
+    meta = prefix + sidecar.META_SUFFIX
+    if os.path.exists(meta) and os.path.exists(prefix + ".idx") and os.path.exists(prefix + ".bin"):
+        with open(meta) as f:
+            return json.load(f)
+    return None
+
+
+def iter_shards(path: str, docs_per_shard: int):
+    """(k, rows of shard k) of one input file, streamed."""
+    batch, k = [], 0
+    for row in sft_build.iter_rows(path):
+        batch.append(row)
+        if len(batch) == docs_per_shard:
+            yield k, batch
+            batch, k = [], k + 1
+    if batch:
+        yield k, batch
+
+
+def stem(path: str) -> str:
+    base = os.path.basename(path)
+    for ext in (".gz", ".jsonl", ".json", ".parquet"):
+        if base.endswith(ext):
+            base = base[: -len(ext)]
+    return base.replace(".", "_")
+
+
+def git_rev() -> str:
+    try:
+        import subprocess
+
+        return subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip()
+    except Exception:
+        return "unknown"
+
+
+def main(argv=None) -> dict:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--input", action="append", required=True, help="file or glob (repeatable)")
+    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--tokenizer", default=DEFAULT_TOKENIZER)
+    ap.add_argument("--format", default="auto", choices=["auto", "messages", "sharegpt", "pair"])
+    ap.add_argument("--system", default=None, help="system prompt for conversations without one")
+    ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
+    ap.add_argument("--batch-rows", type=int, default=256, help="rows per worker task")
+    ap.add_argument("--docs-per-shard", type=int, default=200_000, help="input rows per output shard")
+    ap.add_argument("--max-tokens", type=int, default=65536, help="drop longer conversations (incl. <bos>)")
+    ap.add_argument("--min-loss-tokens", type=int, default=1)
+    ap.add_argument("--think-weight", type=float, default=1.0,
+                    help="loss weight of the reasoning inside <think>..</think> (level 2; 1.0 = plain 0/1 mask)")
+    ap.add_argument("--valid-fraction", type=float, default=0.0, help="held out by a hash of the conversation id")
+    ap.add_argument("--valid-max", type=int, default=0, help="stop holding out after this many (0 = no cap)")
+    ap.add_argument("--limit", type=int, default=None, help="stop after this many rows per input file (tests)")
+    a = ap.parse_args(argv)
+
+    files = sorted({f for p in a.input for f in glob.glob(os.path.expanduser(p))})
+    if not files:
+        raise SystemExit(f"no input files for {a.input}")
+    out = Path(a.out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    weights = [0.0, 1.0] + ([a.think_weight] if a.think_weight != 1.0 else [])
+    wargs = {"format": a.format, "system": a.system, "max_tokens": a.max_tokens,
+             "min_loss_tokens": a.min_loss_tokens, "think_weight": a.think_weight}
+    renderer_sha = hashlib.sha1(open(sft_build.SFT_TOKENIZER_PY, "rb").read()).hexdigest()
+    prov = {"tokenizer": a.tokenizer, "renderer": "megatron sft_tokenizer chatml", "renderer_sha1": renderer_sha,
+            "git": git_rev(), "think_weight": a.think_weight, "max_tokens": a.max_tokens}
+    t0 = time.time()
+    drops: dict[str, int] = {}
+    hist = np.zeros(8, np.int64)            # < 1k, 2k, 4k, 8k, 16k, 32k, 64k, more
+    shards, valid_shards = [], []
+    n_valid = 0
+    pool = Pool(a.workers, initializer=_init, initargs=(a.tokenizer, wargs)) if a.workers > 1 else None
+    if pool is None:
+        _init(a.tokenizer, wargs)
+    try:
+        for path in files:
+            for k, rows in iter_shards(path, a.docs_per_shard):
+                if a.limit is not None and k * a.docs_per_shard >= a.limit:
+                    break
+                if a.limit is not None:
+                    rows = rows[: a.limit - k * a.docs_per_shard]
+                name = f"{stem(path)}_{k:04d}_text_document"
+                prefix, vprefix = str(out / name), str(out / "valid" / name)
+                done = shard_done(prefix)
+                if done is not None and (a.valid_fraction <= 0 or shard_done(vprefix) is not None):
+                    shards.append((prefix, done))
+                    vd = shard_done(vprefix)
+                    if vd is not None:
+                        valid_shards.append((vprefix, vd))
+                        n_valid += vd["docs"]
+                    print(f"[skip] {name}: complete ({done['docs']} docs)", flush=True)
+                    continue
+                w = ShardWriter(prefix, weights)
+                wv = ShardWriter(vprefix, weights) if a.valid_fraction > 0 else None
+                batches = [rows[i:i + a.batch_rows] for i in range(0, len(rows), a.batch_rows)]
+                results = pool.imap(work, batches) if pool else map(work, batches)
+                for res in results:
+                    for key, tokens, levels in res:
+                        if tokens is None:
+                            drops[levels] = drops.get(levels, 0) + 1
+                            continue
+                        hist[min(7, max(0, int(np.ceil(np.log2(max(len(tokens), 1) / 1024.0)))))] += 1
+                        if wv is not None and is_valid(key, a.valid_fraction) and \
+                                (a.valid_max <= 0 or n_valid < a.valid_max):
+                            wv.add(tokens, levels)
+                            n_valid += 1
+                        else:
+                            w.add(tokens, levels)
+                src = {"input": path, "shard": k, "rows": len(rows)}
+                if wv is not None:
+                    valid_shards.append((vprefix, wv.finalize({**prov, **src, "split": "valid"})))
+                shards.append((prefix, w.finalize({**prov, **src, "split": "train"})))
+                print(f"[done] {name}: {shards[-1][1]['docs']} docs, {shards[-1][1]['tokens']} tokens, "
+                      f"{time.time() - t0:.0f}s", flush=True)
+    finally:
+        if pool is not None:
+            pool.close()
+            pool.join()
+
+    def datamix(path: Path, items):
+        with open(path, "w") as f:
+            for prefix, st in items:
+                if st["tokens"] > 0:
+                    f.write(f"{st['tokens']} {prefix}\n")
+
+    datamix(out / "datamix.txt", shards)
+    if valid_shards:
+        datamix(out / "valid" / "datamix.txt", valid_shards)
+    tot = lambda items, k: int(sum(st.get(k, 0) for _, st in items))  # noqa: E731
+    manifest = {
+        "inputs": files, "args": vars(a), "provenance": prov, "seconds": round(time.time() - t0, 1),
+        "train": {"shards": len(shards), "docs": tot(shards, "docs"), "tokens": tot(shards, "tokens"),
+                  "loss_tokens": tot(shards, "loss_tokens")},
+        "valid": {"shards": len(valid_shards), "docs": tot(valid_shards, "docs"),
+                  "tokens": tot(valid_shards, "tokens"), "loss_tokens": tot(valid_shards, "loss_tokens")},
+        "dropped (this run; skipped shards not recounted)": drops,
+        "doc_tokens_histogram (this run) <=1k,2k,4k,8k,16k,32k,64k,more": hist.tolist(),
+    }
+    tr = manifest["train"]
+    manifest["train"]["loss_fraction"] = round(tr["loss_tokens"] / max(1, tr["tokens"]), 4)
+    with open(out / "manifest.json", "w") as f:
+        json.dump(manifest, f, indent=1)
+    print(json.dumps({k: manifest[k] for k in ("train", "valid")}, indent=1))
+    return manifest
+
+
+if __name__ == "__main__":
+    main()

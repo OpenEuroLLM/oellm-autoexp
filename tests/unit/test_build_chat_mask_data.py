@@ -1,0 +1,220 @@
+"""scripts/posttrain/anneal/build_chat_mask_data.py: conversations -> int32 .bin/.idx (ChatML + <eos>, no <bos>) +
+.lossmask sidecar. Tokens == the HF chat template (minus <bos>) + <eos>; loss on assistant turns (incl. think /
+tool calls / <|im_end|>) and the final <eos>; packed lines; resumable shards; the Megatron GPTDataset applies the
+mask (when torch + Megatron import).
+
+Skipped when tokenizer-256k-agent is not present ($OELLM_AGENT_TOKENIZER or ~/.cache/oellm/tokenizers/...).
+"""
+
+from __future__ import annotations
+
+import gzip
+import importlib.util
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+transformers = pytest.importorskip("transformers")
+
+ROOT = Path(__file__).resolve().parents[2]
+_CANDIDATES = [
+    os.environ.get("OELLM_AGENT_TOKENIZER", ""),
+    os.path.expanduser("~/.cache/oellm/tokenizers/tokenizer-256k-agent"),
+    "/gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent",
+]
+TOKENIZER = next((p for p in _CANDIDATES if p and os.path.exists(os.path.join(p, "tokenizer.json"))), None)
+pytestmark = pytest.mark.skipif(TOKENIZER is None, reason="tokenizer-256k-agent not available")
+
+
+def _load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+TOOL = _load("build_chat_mask_data", ROOT / "scripts/posttrain/anneal/build_chat_mask_data.py")
+TEMPLATE = (ROOT / "oellm_autoexp/hf_export/chat_template_oellm.jinja").read_text()
+
+TOOLS = [{"type": "function", "function": {"name": "get_weather", "parameters": {
+    "type": "object", "properties": {"city": {"type": "string"}}, "required": ["city"]}}}]
+CONV_THINK = [
+    {"role": "system", "content": "You are careful."},
+    {"role": "user", "content": "Prove that sqrt 2 is irrational."},
+    {"role": "assistant", "content": "Assume p/q in lowest terms ...", "reasoning_content": "Classic proof."},
+]
+CONV_TOOL = [
+    {"role": "user", "content": "Weather in Paris?"},
+    {"role": "assistant", "content": "", "tool_calls": [
+        {"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]},
+    {"role": "tool", "content": "{\"temp\": 21}"},
+    {"role": "assistant", "content": "21 degrees."},
+]
+CONV_MULTI = [
+    {"role": "user", "content": "Hi"}, {"role": "assistant", "content": "Hello!"},
+    {"role": "user", "content": "Bye"}, {"role": "assistant", "content": "See you."},
+]
+
+
+@pytest.fixture(scope="module")
+def hf():
+    return transformers.AutoTokenizer.from_pretrained(TOKENIZER)
+
+
+def _rows():
+    return [
+        {"id": "a", "messages": CONV_THINK},
+        {"id": "b", "messages": CONV_TOOL, "tools": json.dumps(TOOLS)},
+        {"id": "c", "messages": [CONV_MULTI, CONV_THINK]},                   # packed line: 2 documents
+        {"id": "d", "conversations": [{"from": "human", "value": "2+2?"}, {"from": "gpt", "value": "4"}]},
+        {"id": "e", "messages": [{"role": "user", "content": "no answer"}]},  # dropped: no assistant turn
+        {"id": "f", "prompt": "Capital of France?", "response": "Paris."},
+    ]
+
+
+def _write_input(d: Path, rows) -> str:
+    p = d / "in.jsonl.gz"
+    with gzip.open(p, "wt") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    return str(p)
+
+
+def _read(prefix):
+    idx = open(prefix + ".idx", "rb").read()
+    n = int(np.frombuffer(idx[18:26], np.uint64)[0])
+    lengths = np.frombuffer(idx[34:34 + 4 * n], np.int32)
+    toks = np.fromfile(prefix + ".bin", np.int32)
+    mask = np.fromfile(prefix + ".lossmask", np.uint8)
+    assert len(toks) == len(mask) == lengths.sum()
+    cuts = np.cumsum(np.r_[0, lengths])
+    return [(toks[a:b], mask[a:b]) for a, b in zip(cuts[:-1], cuts[1:])]
+
+
+def _run(tmp_path, *extra, rows=None):
+    inp = _write_input(tmp_path, rows or _rows())
+    out = tmp_path / "out"
+    m = TOOL.main(["--input", inp, "--out-dir", str(out), "--tokenizer", TOKENIZER, "--workers", "1",
+                   "--docs-per-shard", "4", *extra])
+    return out, m
+
+
+def test_tokens_and_mask(tmp_path, hf):
+    out, m = _run(tmp_path)
+    assert m["train"]["docs"] == 6 and m["train"]["shards"] == 2
+    assert sum(m["dropped (this run; skipped shards not recounted)"].values()) == 1
+    docs = _read(str(out / "in_0000_text_document")) + _read(str(out / "in_0001_text_document"))
+    eos, bos = hf.eos_token_id, hf.bos_token_id
+    im_end = hf.convert_tokens_to_ids("<|im_end|>")
+    refs = [(CONV_THINK, None), (CONV_TOOL, TOOLS), (CONV_MULTI, None), (CONV_THINK, None)]
+    for (toks, mask), (conv, tools) in zip(docs, refs):
+        ref = hf.apply_chat_template(conv, tools=tools, chat_template=TEMPLATE, tokenize=True)
+        ref = list(ref["input_ids"] if hasattr(ref, "keys") else ref)
+        assert ref[0] == bos and toks[0] != bos                   # <bos> comes from --dataloader-add-bos
+        assert toks.tolist() == ref[1:] + [eos]
+        assert mask[-1] == 1 and toks[-1] == eos and toks[-2] == im_end and mask[-2] == 1
+        # the trained text = exactly the assistant turns (+ <|im_end|>) of the conversation
+        trained = hf.decode(toks[mask == 1][:-1])
+        n_asst = sum(m["role"] == "assistant" for m in conv)
+        assert trained.count("<|im_end|>") == n_asst
+        assert "<|im_start|>" not in trained and "user" not in hf.decode(toks[mask == 1][:3])
+        untrained = hf.decode(toks[mask == 0])
+        for msg in conv:
+            if msg["role"] in ("user", "system") and msg["content"]:
+                assert msg["content"] in untrained and msg["content"] not in trained
+            if msg["role"] == "assistant" and msg["content"]:
+                assert msg["content"] in trained
+    toks, mask = docs[1]
+    tr = hf.decode(toks[mask == 1])
+    assert "<tool_call>" in tr and "get_weather" in tr and "\"temp\"" not in tr   # the call trained, not its result
+    assert "<tools>" in hf.decode(toks[mask == 0])
+    assert "<think>" in hf.decode(docs[0][0][docs[0][1] == 1])
+
+
+def test_think_weight_and_valid_split(tmp_path, hf):
+    out, m = _run(tmp_path, "--think-weight", "0.25", "--valid-fraction", "0.5")
+    meta = json.load(open(str(out / "in_0000_text_document") + ".lossmask.json"))
+    assert meta["weights"] == [0.0, 1.0, 0.25] and meta["bos_stored"] is False
+    assert m["train"]["docs"] + m["valid"]["docs"] == 6 and m["valid"]["docs"] > 0
+    lines = (out / "datamix.txt").read_text().split()
+    assert len(lines) % 2 == 0 and (out / "valid" / "datamix.txt").exists()
+    think, end = hf.convert_tokens_to_ids("<think>"), hf.convert_tokens_to_ids("</think>")
+    for d in ("", "valid/"):
+        for k in (0, 1):
+            pre = str(out / f"{d}in_{k:04d}_text_document")
+            for toks, mask in _read(pre):
+                inside = np.cumsum((toks == think).astype(int) - (toks == end).astype(int)) > 0
+                assert set(mask[inside & (toks != think)].tolist()) <= {2}       # reasoning (incl. the empty one)
+                assert (mask[toks == think] == 1).all() and (mask[toks == end] == 1).all()
+
+
+def test_resume_skips_complete_and_rewrites_partial(tmp_path):
+    out, m1 = _run(tmp_path)
+    pre = str(out / "in_0001_text_document")
+    before = open(pre + ".bin", "rb").read()
+    os.remove(pre + ".lossmask.json")                      # a crash before the shard's final write
+    t0 = os.path.getmtime(str(out / "in_0000_text_document") + ".bin")
+    out, m2 = _run(tmp_path)
+    assert os.path.getmtime(str(out / "in_0000_text_document") + ".bin") == t0      # skipped
+    assert open(pre + ".bin", "rb").read() == before                                   # rewritten identically
+    assert m2["train"] == m1["train"]
+
+
+def test_max_tokens_drops(tmp_path):
+    out, m = _run(tmp_path, "--max-tokens", "40")
+    assert m["dropped (this run; skipped shards not recounted)"].get("too_long", 0) >= 1
+    for k in (0, 1):
+        for toks, _ in _read(str(out / f"in_{k:04d}_text_document")):
+            assert len(toks) + 1 <= 40
+
+
+_MEGATRON_CHECK = r"""
+import json, sys
+import numpy as np
+from megatron.core.datasets.gpt_dataset import GPTDataset, GPTDatasetConfig
+from megatron.core.datasets.indexed_dataset import IndexedDataset
+from megatron.core.datasets.utils import Split, compile_helpers
+pre, cache, bos, eos, total = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), int(sys.argv[5])
+compile_helpers()
+class _Tok:
+    pad, vocab_size = 0, 262144
+    unique_identifiers = {"class": "stub"}
+_Tok.bos, _Tok.eod = bos, eos
+cfg = GPTDatasetConfig(random_seed=1, sequence_length=total - 1, split="100,0,0", tokenizer=_Tok(),
+                       reset_position_ids=False, reset_attention_mask=False, eod_mask_loss=False,
+                       create_attention_mask=False, inter_document_masking=True, add_bos=True,
+                       loss_mask_sidecar=True, path_to_cache=cache)
+idx = IndexedDataset(pre)
+ds = GPTDataset(idx, pre, np.arange(len(idx.sequence_lengths)), 1, Split.train, cfg)
+s = ds[0]
+print(json.dumps({"labels": s["labels"].tolist(), "loss_mask": s["loss_mask"].tolist()}))
+"""
+
+
+def test_megatron_dataset_applies_the_mask(tmp_path, hf):
+    """One sample = the whole epoch (sequence + the extra label token = every token once, every document from its
+    start, BOS added by the loader): its loss mask holds exactly the shards' loss tokens, BOS labels weigh 0."""
+    pytest.importorskip("torch")
+    import subprocess
+    import sys
+
+    out, _ = _run(tmp_path)
+    pre = str(out / "in_0000_text_document")
+    docs = _read(pre)
+    total = sum(len(t) + 1 for t, _ in docs)
+    env = dict(os.environ, PYTHONPATH=str(ROOT / "submodules/Megatron-LM"))
+    r = subprocess.run([sys.executable, "-c", _MEGATRON_CHECK, pre, str(tmp_path / "cache"), str(hf.bos_token_id),
+                        str(hf.eos_token_id), str(total)], env=env, capture_output=True, text=True, timeout=600)
+    if r.returncode != 0 and "No module named" in r.stderr:
+        pytest.skip(r.stderr.strip().splitlines()[-1])
+    assert r.returncode == 0, r.stderr[-3000:]
+    res = json.loads(r.stdout.strip().splitlines()[-1])
+    labels, lm = np.asarray(res["labels"]), np.asarray(res["loss_mask"])
+    n_trained = sum(int(m.sum()) for _, m in docs)
+    assert int(lm.sum()) == n_trained
+    assert (lm[labels == hf.bos_token_id] == 0).all()
+    trained = sorted(t for toks, m in docs for t in toks[m == 1].tolist())
+    assert sorted(labels[lm == 1].tolist()) == trained
