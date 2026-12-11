@@ -1,3 +1,7 @@
+import os
+
+os.environ["CUDA_VISIBLE_DEVICES"] = ""  # CPU tests: never touch a (shared, busy) local GPU
+
 import json
 
 import pytest
