@@ -62,6 +62,11 @@ def wrap_modules() -> None:
     wrap(smp.Sampler, "forward", "sampler")
 
 
+def seed_of(mode: str, i: int) -> int | None:
+    """--seed none: unseeded (RL); req: seed i per request (per-request generators); an int: one seed for all."""
+    return None if mode == "none" else i if mode == "req" else int(mode)
+
+
 def make_prompts(b: int, n: int, vocab: int, seed: int) -> list[dict]:
     rng = random.Random(seed)
     return [{"prompt_token_ids": [1] + [rng.randint(1000, vocab - 1) for _ in range(n - 1)]} for _ in range(b)]
@@ -120,37 +125,44 @@ def timing(a) -> dict:
     llm.generate(make_prompts(4, 64, vocab, 9), SamplingParams(max_tokens=8, ignore_eos=True, detokenize=False),
                  use_tqdm=False)  # warm-up
     for b in [int(x) for x in a.batches.split(",")]:
-        ps = make_prompts(b, a.prompt_len, vocab, b)
         row = {}
-        t0 = time.time()
-        llm.generate(ps, SamplingParams(max_tokens=1, detokenize=False), use_tqdm=False)
-        tp = time.time() - t0
-        row["prefill_s"] = tp
-        row["prefill_tok_s"] = b * a.prompt_len / tp
-        # pure decode: the difference of two runs that both cover the prefill and the mixed (decode + prefill
-        # chunk) steps, so only steady-state decode steps remain
-        g0 = -(-b * a.prompt_len // a.max_batched) + 4
-        for lp in ((None, 0) if a.logprob_ab else (0,)):
-            c0 = spec_counters(llm)
-            tt = {}
-            for g in (g0, g0 + a.gen):
-                sp = SamplingParams(max_tokens=g, ignore_eos=True, detokenize=False, temperature=1.0, seed=7,
-                                    logprobs=lp)
-                best = 1e9
-                for _ in range(2):  # the first pass also warms new graph sizes / caches
-                    t0 = time.time()
-                    llm.generate(ps, sp, use_tqdm=False)
-                    best = min(best, time.time() - t0)
-                tt[g] = best
-            dec = max(1e-6, tt[g0 + a.gen] - tt[g0])
-            key = "logprobs" if lp == 0 else "no_logprobs"
-            row[key] = {"step_ms": dec / a.gen * 1e3, "decode_tok_s": b * a.gen / dec,
-                        "per_request_tok_s": a.gen / dec, "e2e_short_s": tt[g0], "e2e_s": tt[g0 + a.gen]}
-            c1 = spec_counters(llm)
-            drafts = c1.get("drafts", 0) - c0.get("drafts", 0)
-            if drafts:  # tokens per verify step (incl. the bonus token) and the real step time
-                acc = 1 + (c1["accepted"] - c0["accepted"]) / drafts
-                row[key].update(mean_accepted_len=acc, verify_step_ms=row[key]["step_ms"] * acc)
+        for dup in [int(x) for x in str(a.dup).split(",")]:
+            # --dup n: every prompt n times (GRPO groups); with one shared --seed the copies sample the same tokens
+            ps = [p for p in make_prompts(-(-b // dup), a.prompt_len, vocab, b) for _ in range(dup)][:b]
+            if "prefill_s" not in row:
+                t0 = time.time()
+                llm.generate(ps, SamplingParams(max_tokens=1, detokenize=False), use_tqdm=False)
+                tp = time.time() - t0
+                row["prefill_s"] = tp
+                row["prefill_tok_s"] = b * a.prompt_len / tp
+            # pure decode: the difference of two runs that both cover the prefill and the mixed (decode + prefill
+            # chunk) steps, so only steady-state decode steps remain
+            g0 = -(-b * a.prompt_len // a.max_batched) + 4
+            for seed in a.seed.split(","):
+                for lp in ((None, 0) if a.logprob_ab else (0,)):
+                    c0 = spec_counters(llm)
+                    tt = {}
+                    for g in (g0, g0 + a.gen):
+                        sp = [SamplingParams(max_tokens=g, ignore_eos=True, detokenize=False,
+                                             temperature=a.temperature, seed=seed_of(seed, i), logprobs=lp)
+                              for i in range(len(ps))]
+                        best = 1e9
+                        for _ in range(2):  # the first pass also warms new graph sizes / caches
+                            t0 = time.time()
+                            llm.generate(ps, sp, use_tqdm=False)
+                            best = min(best, time.time() - t0)
+                        tt[g] = best
+                    dec = max(1e-6, tt[g0 + a.gen] - tt[g0])
+                    key = "logprobs" if lp == 0 else "no_logprobs"
+                    if a.seed != "7" or a.dup != "1":  # the arms of a sampling comparison
+                        key += f"_seed-{seed}_dup{dup}"
+                    row[key] = {"step_ms": dec / a.gen * 1e3, "decode_tok_s": b * a.gen / dec,
+                                "per_request_tok_s": a.gen / dec, "e2e_short_s": tt[g0], "e2e_s": tt[g0 + a.gen]}
+                    c1 = spec_counters(llm)
+                    drafts = c1.get("drafts", 0) - c0.get("drafts", 0)
+                    if drafts:  # tokens per verify step (incl. the bonus token) and the real step time
+                        acc = 1 + (c1["accepted"] - c0["accepted"]) / drafts
+                        row[key].update(mean_accepted_len=acc, verify_step_ms=row[key]["step_ms"] * acc)
         out[b] = row
         print(f"B={b:4d}: prefill {row['prefill_tok_s']:8.0f} tok/s ({tp:.2f} s); decode "
               + ", ".join(f"{k}: {v['step_ms']:.2f} ms/step {v['decode_tok_s']:.0f} tok/s, "
@@ -245,6 +257,10 @@ def main() -> int:
     ap.add_argument("--logprob-ab", action="store_true", help="timing: decode with and without logprobs")
     ap.add_argument("--spec", default="", help="a speculative_config json, or repeat:K / ngram:K / ngram_gpu:K")
     ap.add_argument("--eager", action="store_true", help="timing without CUDA graphs")
+    ap.add_argument("--seed", default="7",
+                    help="timing: comma list of none (unseeded), req (seed i per request), an int (one seed for all)")
+    ap.add_argument("--temperature", type=float, default=1.0)
+    ap.add_argument("--dup", default="1", help="timing: comma list; each prompt this many times (GRPO groups)")
     ap.add_argument("--capture-max", type=int, default=0, help="largest CUDA graph batch (0: vLLM default)")
     ap.add_argument("--out", default="")
     a = ap.parse_args()
