@@ -118,7 +118,7 @@ EOF
     PC0=$(pc)
     # kill the sandbox service once collection 2 is running, restart it 10 s later (rl_node.sh restarts it too)
     ( for _ in $(seq 1 600); do grep -q "Collecting rollouts, Iteration 2" "$VLW/train_allon.log" 2> /dev/null && break; sleep 1; done
-      sleep 2; kill -9 $SBX_PID 2> /dev/null; echo "sandbox killed $(date +%T)" >> "$VLW/sandbox.log"; sleep 10
+      sleep 1; kill -9 $SBX_PID 2> /dev/null; echo "sandbox killed $(date +%T)" >> "$VLW/sandbox.log"; sleep 40
       OELLM_RL_SANDBOX_TOKEN=$SBX_TOKEN python3 -m oellm_autoexp.rl.sandbox_service serve --host 127.0.0.1 \
         --port "$SBXPORT" --max-concurrency 16 --root "/tmp/rlval_ws_$$" --sandbox-config "$SBX_CONFIG" \
         >> "$VLW/sandbox.log" 2>&1 & echo $! > "$VLW/sandbox2.pid"; echo "sandbox restarted $(date +%T)" >> "$VLW/sandbox.log"
@@ -126,8 +126,8 @@ EOF
     KILLER=$!
     ( export OELLM_RL_SANDBOX_ENDPOINTS="@$VLW/sandbox_endpoints" OELLM_RL_TOKENIZER="$RLW/export"
       rlval_train allon "http://127.0.0.1:8331 $RL_SERVER_DP" 4 "$VLW/envs_allon.yaml" --load "$RLW/ckpt" \
-        --no-load-optim --finetune "${NGU_ARGS[@]}" "${DEADLINE_ARGS[@]}" --rl-routing-replay on \
-        --rl-routing-replay-tau 0.02 )
+        --no-load-optim --finetune "${NGU_ARGS[@]}" --rl-generation-segment-tokens 64 --rl-collection-deadline-frac 0.875 \
+        --rl-deadline-carry --rl-routing-replay on --rl-routing-replay-tau 0.02 )
     RC=$?
     rlval_check_train allon 4 $RC
     PC1=$(pc)
@@ -140,13 +140,14 @@ EOF
 import re, sys
 text, pc0, pc1 = open(sys.argv[1]).read(), sys.argv[2], sys.argv[3]
 def tot(s, key):
-    m = re.search(key + r"_total=(\d+)", s)
-    return int(m.group(1)) if m else 0
+    m = re.search(key + r"_total(\{[^}]*\})?=(\d+)", s)
+    return int(m.group(2)) if m else 0
 hits = tot(pc1, "hits") - tot(pc0, "hits")
+queries = tot(pc1, "queries") - tot(pc0, "queries")
 envs = set(re.findall(r"WeightedMultiTask distribution: .*?per_agent=(.*)", text)[:1])
 infra = sum(float(x) for x in re.findall(r" infra_error_samples=([0-9.]+)", text))
 checks = {
-    "three envs": all(e in text for e in ("hash_math", "tool_fs", "tool_web")),
+    "three envs emitted groups": all(f"{e}_ngu_give_up_rate" in text for e in ("hash_math", "tool_fs", "tool_web")),
     "ngu": "ngu_samples_generated" in text,
     "deadline": "deadline_cut_samples" in text,
     "replay": "replay_forced_fraction" in text,
@@ -154,7 +155,7 @@ checks = {
     "sandbox kill -> infra_error rollouts dropped": infra > 0,
 }
 print(f"RL_ALLON {'PASS' if all(checks.values()) else 'FAIL'}: " + ", ".join(f"{k}={v}" for k, v in checks.items())
-      + f" (prefix-cache hit tokens {hits}, infra_error samples {infra:.0f})")
+      + f" (prefix cache: {hits} of {queries} queried tokens hit, infra_error samples {infra:.0f})")
 PY
     kill $KILLER 2> /dev/null
   else
@@ -167,7 +168,9 @@ PY
 # ------------------------------------------------------------------ failover / failing push / restart
 robust)
   note "== rlval robust"
-  # one server per GPU (start_server fixes RL_VLLM_GPU_MEM 0.5: two on one GPU do not fit), started one after the other
+  # one server per GPU (start_server fixes RL_VLLM_GPU_MEM 0.5: two on one GPU do not fit), started one after the other;
+  # the NCCL push group needs distinct GPUs for trainer rank 0 and every server worker (NCCL refuses duplicate GPUs),
+  # so with RL_TRAIN_GPUS=2,3 use RLVAL_FAILOVER_GPUS="1 3" (and hold gpu1's lock)
   read -r GA GB <<< "${RLVAL_FAILOVER_GPUS:-${RL_TRAIN_GPUS%%,*} ${RL_SERVER_GPUS##*,}}"
   start_b() { start_server "$RLW/export" "$GB" 8342 1 "$VLW/vllm_robust_b.log" RL_VLLM_TRANSFER=oellm_nccl; }
   PA=$(start_server "$RLW/export" "$GA" 8341 1 "$VLW/vllm_robust_a.log" RL_VLLM_TRANSFER=oellm_nccl)
@@ -220,8 +223,11 @@ resume)
     ( export OELLM_RL_STATE_DIGEST=1; rlval_train resume_a "$EPS" 4 "$RLW/envs_ngu.yaml" --load "$RLW/ckpt" \
       --no-load-optim --finetune "${RARGS[@]}" )
     rlval_check_train resume_a 4 $?
+    # B: A's iteration-2 checkpoint (A also saved 4), own save dir
+    RARGS_B=("${NGU_ARGS[@]}" "${DEADLINE_ARGS[@]}" --save "$VLW/resume_ckpt_b" --save-interval 2 --ckpt-step 2)
+    rm -rf "$VLW/resume_ckpt_b"
     ( export OELLM_RL_STATE_DIGEST=1; rlval_train resume_b "$EPS" 4 "$RLW/envs_ngu.yaml" --load "$VLW/resume_ckpt" \
-      "${RARGS[@]}" )
+      "${RARGS_B[@]}" )
     rlval_check_train resume_b 2 $?
     grep -hoE "RL state (saved|restored|digest) .*" "$VLW/train_resume_a.log" "$VLW/train_resume_b.log" | cut -c1-260 | tee -a "$RESULTS"
     python3 - "$VLW/train_resume_a.log" "$VLW/train_resume_b.log" <<'PY' | tee -a "$RESULTS"
