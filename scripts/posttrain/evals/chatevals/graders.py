@@ -68,11 +68,47 @@ def extract_math_answer(text: str) -> str | None:
     return mv.extract_answer(text)
 
 
+_BOX_SEP = re.compile(r"^(?:[\s,;$]|\\quad|\\qquad|\\text\{\s*(?:and|or)\s*\}|\band\b|\bor\b|\\,)*$")
+
+
+def boxed_group(text: str) -> str | None:
+    """Several answers boxed one after another ("\\boxed{3}, \\boxed{5}, \\boxed{7}" or "\\boxed{-2} \\quad
+    \\text{and} \\quad \\boxed{1}"): their contents joined with ", "; None for a single last box."""
+    spans = []
+    for m in re.finditer(r"\\boxed\s*\{", text):
+        got = mv._balanced(text, m.end() - 1)
+        if got is not None:
+            spans.append((m.start(), got[1], got[0].strip()))
+    if len(spans) < 2:
+        return None
+    group = [spans[-1]]
+    for prev in reversed(spans[:-1]):
+        gap = text[prev[1]:group[0][0]]
+        if len(gap) > 40 or not _BOX_SEP.match(gap):
+            break
+        group.insert(0, prev)
+    return ", ".join(c for _, _, c in group) if len(group) > 1 else None
+
+
+def _gold_variants(gold: str) -> list[str]:
+    """``a \\pm b`` also as the pair ``a + b, a - b``."""
+    out = [gold]
+    if gold.count("\\pm") == 1:
+        out.append(gold.replace("\\pm", "+") + ", " + gold.replace("\\pm", "-"))
+    return out
+
+
 def grade_math(answer: str, gold: str) -> tuple[bool, str | None]:
     pred = extract_math_answer(answer)
     if pred is None:
         return False, None
-    return bool(mv.answers_equivalent(pred, str(gold))), pred
+    golds = _gold_variants(str(gold))
+    if any(mv.answers_equivalent(pred, g) for g in golds):
+        return True, pred
+    group = boxed_group(answer)  # several boxed answers in a row: compare them as one tuple
+    if group is not None and any(mv.answers_equivalent(group, g) for g in golds):
+        return True, group
+    return False, pred
 
 
 _NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")

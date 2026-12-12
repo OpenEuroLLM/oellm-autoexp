@@ -489,3 +489,14 @@ def test_extract_choice_option_text_fallback():
     assert G.extract_choice("Answer: $\\text{C2}$", options=opts) == "D"
     assert G.extract_choice("Answer: None of the above", options=opts) is None
     assert G.extract_choice("Answer: C2v") is None  # without options: no guess from "C2v"
+
+
+@pytest.mark.parametrize("answer,gold,ok", [
+    ("The roots are\n$$\n\\boxed{3}, \\boxed{5}, \\boxed{7}\n$$", "3, 5, 7", True),
+    ("$$\n\\boxed{-2} \\quad \\text{and} \\quad \\boxed{1}\n$$", "-2,1", True),
+    ("\\boxed{3 + 2\\sqrt{2}}, \\boxed{3 - 2\\sqrt{2}}", "3 \\pm 2 \\sqrt{2}", True),
+    ("First \\boxed{2}. Long derivation follows here, much more than forty characters. Final \\boxed{5}", "2, 5", False),
+    ("\\boxed{7}", "3, 5, 7", False),
+])
+def test_grade_math_boxed_groups(answer, gold, ok):
+    assert G.grade_math(answer, gold)[0] is ok
