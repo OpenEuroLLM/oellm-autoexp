@@ -27,7 +27,7 @@ rlval_train() {
     "${COMMON[@]}" --perform-rl-step --langrl-env-config "$envs" --grpo-prompts-per-step 8 --grpo-group-size 4 \
     --grpo-iterations 1 --global-batch-size 32 --train-iters "$iters" --inference-max-seq-length 256 \
     --rl-default-temperature 1.0 --rl-inference-logprobs-is-correction --rl-inference-backend vllm \
-    --rl-vllm-endpoints "$eps" --rl-vllm-weight-sync nccl --rl-vllm-sync-dir "$VLW/push_$tag" \
+    --rl-vllm-endpoints "$eps" --rl-vllm-weight-sync "${PUSHMODE:-nccl}" --rl-vllm-sync-dir "$VLW/push_$tag" \
     --rl-vllm-tokenizer "$RLW/export" --rl-vllm-packed-buffer-mb 64 --moe-router-bias-update-rate 0.0 \
     --engram-lr-mult 0.0 --liger-fused-linear-cross-entropy --rl-fused-logprobs --output-z-loss-coeff 0 \
     --grpo-kl-beta 0.0 --rl-use-sequence-packing "$@" > "$VLW/train_$tag.log" 2>&1
@@ -168,12 +168,13 @@ PY
 # ------------------------------------------------------------------ failover / failing push / restart
 robust)
   note "== rlval robust"
-  # one server per GPU (start_server fixes RL_VLLM_GPU_MEM 0.5: two on one GPU do not fit), started one after the other;
-  # the NCCL push group needs distinct GPUs for trainer rank 0 and every server worker (NCCL refuses duplicate GPUs),
-  # so with RL_TRAIN_GPUS=2,3 use RLVAL_FAILOVER_GPUS="1 3" (and hold gpu1's lock)
-  read -r GA GB <<< "${RLVAL_FAILOVER_GPUS:-${RL_TRAIN_GPUS%%,*} ${RL_SERVER_GPUS##*,}}"
-  start_b() { start_server "$RLW/export" "$GB" 8342 1 "$VLW/vllm_robust_b.log" RL_VLLM_TRANSFER=oellm_nccl; }
-  PA=$(start_server "$RLW/export" "$GA" 8341 1 "$VLW/vllm_robust_a.log" RL_VLLM_TRANSFER=oellm_nccl)
+  # the NCCL push group needs distinct GPUs for trainer rank 0 and every server worker (NCCL refuses duplicate GPUs):
+  # RLVAL_ROBUST_PUSH=nccl needs a third GPU (e.g. RL_TRAIN_GPUS=2,3 RLVAL_FAILOVER_GPUS="1 3"); the default disk push
+  # runs both servers on the rl suite's server GPU (gpu-mem 0.25 each), started one after the other
+  RPUSH=${RLVAL_ROBUST_PUSH:-disk}
+  read -r GA GB <<< "${RLVAL_FAILOVER_GPUS:-${RL_SERVER_GPUS##*,} ${RL_SERVER_GPUS##*,}}"
+  start_b() { start_server "$RLW/export" "$GB" 8342 1 "$VLW/vllm_robust_b.log" RL_VLLM_TRANSFER=oellm_$RPUSH RL_VLLM_GPU_MEM=0.25; }
+  PA=$(start_server "$RLW/export" "$GA" 8341 1 "$VLW/vllm_robust_a.log" RL_VLLM_TRANSFER=oellm_$RPUSH RL_VLLM_GPU_MEM=0.25)
   wait_health http://127.0.0.1:8341 "$PA" "$VLW/vllm_robust_a.log" > /dev/null
   PB=$(start_b)
   if wait_health http://127.0.0.1:8341 "$PA" "$VLW/vllm_robust_a.log" && wait_health http://127.0.0.1:8342 "$PB" "$VLW/vllm_robust_b.log"; then
@@ -186,7 +187,7 @@ robust)
     # collection 1 loses server 1 mid-flight (requests move to server 0); v2 skips it; push v3 fails once on server 0
     # (injected) and is retried;
     # it is back for v5 (restarted after collection 3 starts; a fresh server needs ~1 min)
-    ( export OELLM_RL_TEST_FAIL_PUSH=3:0 OELLM_RL_VLLM_PROBE_TIMEOUT=5
+    ( export OELLM_RL_TEST_FAIL_PUSH=3:0 OELLM_RL_VLLM_PROBE_TIMEOUT=5 PUSHMODE=$RPUSH
       rlval_train robust "http://127.0.0.1:8341 1,http://127.0.0.1:8342 1" 7 "$RLW/envs_ngu.yaml" --load "$RLW/ckpt" \
         --no-load-optim --finetune "${NGU_ARGS[@]}" )
     RC=$?

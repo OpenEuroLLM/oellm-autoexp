@@ -59,7 +59,7 @@ start_server() {  # model gpus port dp log [env...]
   if curl -s -m 3 "http://127.0.0.1:$port/health" > /dev/null; then  # a leftover server would answer instead
     echo "port $port is busy (a leftover server?)" > "$log"; echo 0; return
   fi
-  env "$@" CUDA_VISIBLE_DEVICES=$gpus RL_VLLM_DP=$dp RL_VLLM_MAX_MODEL_LEN=4096 RL_VLLM_GPU_MEM=0.5 \
+  env CUDA_VISIBLE_DEVICES=$gpus RL_VLLM_DP=$dp RL_VLLM_MAX_MODEL_LEN=4096 RL_VLLM_GPU_MEM=0.5 "$@" \
     bash scripts/posttrain/rl/vllm_server.sh "$model" "$port" > "$log" 2>&1 &
   echo $!
 }
