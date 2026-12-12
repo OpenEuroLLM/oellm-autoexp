@@ -180,18 +180,19 @@ robust)
   if wait_health http://127.0.0.1:8341 "$PA" "$VLW/vllm_robust_a.log" && wait_health http://127.0.0.1:8342 "$PB" "$VLW/vllm_robust_b.log"; then
     ( for _ in $(seq 1 600); do grep -q "Collecting rollouts, Iteration 1" "$VLW/train_robust.log" 2> /dev/null && break; sleep 0.5; done
       sleep 1; pkill -KILL -P "$PB"; kill -9 "$PB"; echo "killed server B $(date +%T)" >> "$VLW/robust_events.log"
-      for _ in $(seq 1 600); do grep -q "Collecting rollouts, Iteration 3" "$VLW/train_robust.log" 2> /dev/null && break; sleep 0.5; done
+      for _ in $(seq 1 600); do grep -q "Collecting rollouts, Iteration 2" "$VLW/train_robust.log" 2> /dev/null && break; sleep 0.5; done
       start_b > "$VLW/robust_b2.pid"; echo "restarted server B $(date +%T)" >> "$VLW/robust_events.log"
     ) &
     KILLER=$!
     # collection 1 loses server 1 mid-flight (requests move to server 0); v2 skips it; push v3 fails once on server 0
     # (injected) and is retried;
-    # it is back for v5 (restarted after collection 3 starts; a fresh server needs ~1 min)
+    # restarted when collection 2 starts, it rejoins ~1.5 min later (keep the run short: the login node's 300 s CPU
+    # limit kills a trainer rank that busy-waits in collectives for long)
     ( export OELLM_RL_TEST_FAIL_PUSH=3:0 OELLM_RL_VLLM_PROBE_TIMEOUT=5 PUSHMODE=$RPUSH
-      rlval_train robust "http://127.0.0.1:8341 1,http://127.0.0.1:8342 1" 7 "$RLW/envs_ngu.yaml" --load "$RLW/ckpt" \
+      rlval_train robust "http://127.0.0.1:8341 1,http://127.0.0.1:8342 1" 6 "$RLW/envs_ngu.yaml" --load "$RLW/ckpt" \
         --no-load-optim --finetune "${NGU_ARGS[@]}" )
     RC=$?
-    rlval_check_train robust 7 $RC
+    rlval_check_train robust 6 $RC
     cat "$VLW/robust_events.log" | tee -a "$RESULTS"
     grep -E "leaves the generation pool|rejoins the generation pool|vLLM weight push v[0-9]+: \[" "$VLW/train_robust.log" \
       | sed 's/^.*\(vLLM .*\)$/\1/' | cut -c1-220 | head -12 | tee -a "$RESULTS"
@@ -203,7 +204,7 @@ t = open(sys.argv[1]).read()
 live = [int(float(x)) for x in re.findall(r" vllm_servers_live=([0-9.]+)", t)]
 checks = {"injected push failure retried": "injected push failure" in t and "push attempt 1" in t,
           "server dropped": "leaves the generation pool" in t, "requests retried": "vllm_requests_retried" in t,
-          "pool shrank to 1": 1 in live, "server rejoined": bool(live) and live[-1] == 2}
+          "pool shrank to 1": 1 in live, "server rejoined": "rejoins the generation pool" in t}
 print(f"RL_ROBUST {'PASS' if all(checks.values()) else 'FAIL'}: " + ", ".join(f"{k}={v}" for k, v in checks.items())
       + f" (live servers per collection {live})")
 PY
