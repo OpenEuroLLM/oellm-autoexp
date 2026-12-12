@@ -139,13 +139,14 @@ hit its time limit resumes with the same `sbatch` line).
   `chat_launch.py ... --set model.label=amb_105000 --set 'profiles=[base]'` once a pool host is up.
 - no SFT model exists yet (only the tiny random GPU-test models).
 
-## 5. Judged evals (Arena-Hard-v2, AlpacaEval-LC style): hooks only
+## 5. Judged evals (Arena-Hard-v2, AlpacaEval-LC style)
 
-Not run. The judge choice is part of `judges.md`. Planned hook: a `judge` task kind whose grader sends
-(question, answer[, reference / baseline answer]) to a second OpenAI-compatible server (the self-hosted judge
-served with `serve_vllm.sh` on its own node, `--judge-url`), with the judge prompt and the
-pairwise / single-score parsing per benchmark. Teachers / judge candidates live under `$J/models/` (JUPITER)
-and `/gpfs/projects/ehpc533/users/korbip/models` (MN5).
+Implemented on 2026-12-11; details are in `judge_harness.md`.
+- **Tasks:** `arenahard_v2` (750 prompts; baselines o3-mini, and gemini-2.0-flash for creative writing) and `alpacaeval` (805 prompts; baseline gpt4_1106_preview).
+- **Profiles:** `judged_nothink` / `judged_thinking`. Data: `prepare_chat_data.py --only judged`.
+- **Judge:** `--judge-url` (+ `--judge-model`, `--judge-template` [pairwise_arenahard_v2], `--judge-no-think`, `--judge-mode average|consistent`). Every sample is judged against the baseline in both orders.
+- **Reported:** win rate (+ CI), Arena-Hard battle win rate, AlpacaEval-LC-style and style-controlled win rates, swap consistency.
+- **Without a judge:** the items stay pending. `--grade-only --judge-url ...` judges them later.
 
 ## 6. Serving-side parsers (for the vLLM owner)
 
@@ -153,3 +154,44 @@ Our tokenizer has `<think>`, `</think>`, `<tool_call>`, `</tool_call>` as single
 the layout Qwen3 uses. The stock parsers should therefore work without code:
 `--reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser hermes` (to be verified on the 84B
 server; the harness does not need them).
+
+## 7. Grader validation against published numbers (D1, 2026-12-11/12)
+
+**Setup:**
+- Qwen3-1.7B on one alogin2 H100 (vLLM fork, `scripts/posttrain/evals/mn5_login_loop.sh`).
+- Profiles `qwen3report_nothink` / `qwen3report_thinking`: the Qwen3 tech report's sampling (arXiv 2505.09388 §4.6; non-thinking with presence penalty 1.5; AIME budget 38,912), with fewer samples:
+  - AIME n 8 (report: 64);
+  - GPQA n 4 (no think) / 2 (think) (report: 10).
+
+**Restartable runs on the login GPUs** (the 300 s CPU limit kills the server every few minutes):
+- `--chunk-tokens 4096`: each sample is generated in resumable segments, continued from the returned token ids;
+- `partial.jsonl` holds the segments; on a lost server `chat_eval.py` exits 75;
+- per-task `COMPLETE` markers;
+- the loop holds the GPU lock for the whole profile.
+
+Results (after the grader fixes below, re-graded). The 95 % CIs are binomial over items, and cover only the item-sampling error:
+
+| Qwen3-1.7B | ours | 95 % CI | report | gap explained? |
+|---|---|---|---|---|
+| no-think MATH-500 | 76.0 | ±3.7 | 73.0 | within CI |
+| no-think AIME24 (n 8) | 13.3 (maj@8 23.3) | ±~10 | 13.4 | yes |
+| no-think AIME25 (n 8) | 12.9 | ±~10 | 9.8 | within CI |
+| no-think GPQA-D (n 4) | 30.7 | ±~5 | 28.6 | within CI |
+| no-think IFEval strict-prompt | 67.1 (loose 71.5) | ±4.0 | 68.2 | yes |
+| no-think LiveCodeBench | 14.3 | ±5.2 | 11.6 (v5) | different window (our v6 2025-01..04 vs v5 2024-10..2025-02) |
+| thinking MATH-500 | 92.0 (91.4 before the fix) | ±2.4 | 93.4 | within CI |
+| thinking AIME24 (n 8) | 50.4 (pass@8 80.0) | ±~13 | 48.3 | yes |
+| thinking GPQA-D (n 2) | 39.1 | ±~6 | 40.1 | yes |
+| thinking IFEval | 71.2 (loose 74.1) | ±3.8 | 72.5 | yes |
+
+Thinking AIME25 and LiveCodeBench were still generating when this was written (`$W/Qwen3-1.7B/qwen3report_thinking`, with `W=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/chat_evals/d1`). The Qwen3-4B runs were not started. To rerun or extend, use `bin2/d1_chain.sh` under `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/judges/` (needs a free login GPU for many hours).
+
+**Grader bugs found and fixed** (`audit_grades.py RUN TASK --data-dir DATA` lists the failures and flags suspicious ones):
+1. **GPQA letter extraction** used case-insensitive letters, so "the answer is a bit ..." extracted `A`. Option letters are now upper case only; a lower-case letter is accepted only alone on an `Answer:` line.
+2. **GPQA "Answer: <option text>"** (e.g. `Answer: C2v`, with no letter) scored 0. It now maps to the letter of the one option with that text.
+3. **MATH answers in several boxes:** `\boxed{3}, \boxed{5}, \boxed{7}` and `\boxed{-2} \quad\text{and}\quad \boxed{1}` were graded on the last box only. They are now compared as one tuple. A gold `a \pm b` also matches `a+b, a-b`. This affected 3 of 500 Qwen3-1.7B thinking answers (+0.6 points).
+
+**Checked, no bug:**
+- the remaining MATH failures are wrong values; `math_verify` 0.9 is used on MN5 (`pylibs_flag`);
+- IFEval strict vs loose behaves as in lm-eval: the gap is 3–4 points, and the most failed instructions are no_comma, forbidden_words and number_words;
+- LiveCodeBench failures are wrong answers (119), runtime errors and time limits, with no sandbox or harness errors.

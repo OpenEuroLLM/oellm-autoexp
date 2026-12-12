@@ -269,3 +269,4 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 **Q4 / INT4 and QAT** (measured Q4_K_M gap of the full-depth 84B per tensor group, the release recipe experts Q4_K_M + rest Q8_0, exact-llama.cpp Q4_K fake quantization in the Megatron-FSDP gathers, tiny QAT test, recommendation for anneal / RL): [`int4_qat.md`](int4_qat.md).
 
 **RL validation** (s3 learning-signal probe / run, everything-on test, vLLM server / sandbox / push failures, RL checkpoint state and exact resume, full async RL, MTP head in the push): [`rl_validation.md`](rl_validation.md).
+- Judge harness (judge client, pairwise / LC / rubric judging, `rubric_judge` reward, meta-eval tooling) and the grader validation against the Qwen3 report: `judge_harness.md`, `chat_evals.md` §5 and §7.
