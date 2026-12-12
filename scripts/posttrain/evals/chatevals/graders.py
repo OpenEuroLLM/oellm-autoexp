@@ -110,8 +110,17 @@ _MC_PATTERNS = (
 )
 
 
-def extract_choice(text: str, letters: str = "ABCD") -> str | None:
-    """The chosen option letter: last "Answer: X", else \\boxed{X}, else "answer is X"."""
+_ANSWER_LINE = re.compile(r"(?i)answer[ \t]*(?:is)?[ \t]*[:：][ \t]*(.+)")
+
+
+def _norm_option(t: str) -> str:
+    t = re.sub(r"\\text\{([^{}]*)\}|\$", lambda m: m.group(1) or "", t)
+    return re.sub(r"[\s*`.]+", "", t).lower()
+
+
+def extract_choice(text: str, letters: str = "ABCD", options: Sequence[str] | None = None) -> str | None:
+    """The chosen option letter: last "Answer: X", else \\boxed{X}, else "answer is X". With ``options``,
+    an "Answer: <option text>" line (no letter) is mapped to the letter of the one option it equals."""
     for pat in _MC_PATTERNS:
         hits = [h for h in pat.findall(text) if h.upper() in letters]
         if hits:
@@ -119,6 +128,13 @@ def extract_choice(text: str, letters: str = "ABCD") -> str | None:
     stripped = text.strip().rstrip(".").strip("*() ")
     if len(stripped) == 1 and stripped.upper() in letters:
         return stripped.upper()
+    if options:
+        lines = _ANSWER_LINE.findall(text)
+        if lines:
+            ans = _norm_option(lines[-1])
+            hit = [letters[i] for i, o in enumerate(options[: len(letters)]) if ans and _norm_option(str(o)) == ans]
+            if len(hit) == 1:
+                return hit[0]
     return None
 
 

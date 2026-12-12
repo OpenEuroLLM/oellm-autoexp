@@ -481,3 +481,11 @@ def test_runner_chunked_generation_resumes_after_server_loss(tmp_path):
     ("Final Answer: $\\boxed{B}$", "B"), ("Answer: c.", "C")])
 def test_extract_choice_letter_case(text, want):
     assert G.extract_choice(text) == want
+
+
+def test_extract_choice_option_text_fallback():
+    opts = ["D4h", "D∞h", "C2v", "C2"]
+    assert G.extract_choice("so it is C2v.\n\nAnswer: C2v\n\nAnswer: C2v", options=opts) == "C"
+    assert G.extract_choice("Answer: $\\text{C2}$", options=opts) == "D"
+    assert G.extract_choice("Answer: None of the above", options=opts) is None
+    assert G.extract_choice("Answer: C2v") is None  # without options: no guess from "C2v"

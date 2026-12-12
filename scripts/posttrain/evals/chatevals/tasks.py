@@ -153,7 +153,7 @@ class GPQATask(Task):
             question=rec["question"], A=a, B=b, C=c, D=d)}])
 
     def grade(self, rec, parsed, style):
-        pred = G.extract_choice(parsed.answer) if parsed.scorable else None
+        pred = G.extract_choice(parsed.answer, options=rec["choices"]) if parsed.scorable else None
         return {"correct": pred == rec["answer_letter"], "pred": pred}
 
 
