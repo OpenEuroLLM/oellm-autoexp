@@ -25,7 +25,7 @@ from typing import Mapping, Sequence
 
 from oellm_autoexp.rl.rewards.math_verifier import answers_equivalent, extract_answer
 
-from .schema import PoolItem, stable_hash
+from ..schema import PoolItem, stable_hash
 
 PROPOSE = (
     "Write one new, self-contained {domain} problem about: {topic}. Difficulty: {difficulty} "
@@ -39,7 +39,7 @@ _JSON = re.compile(r"\{.*\}", re.S)
 
 
 def parse_proposal(text: str) -> dict | None:
-    from .convert import split_inline_reasoning
+    from ..convert import split_inline_reasoning
 
     _r, visible, _c = split_inline_reasoning(text)
     m = _JSON.search(visible or text)
@@ -126,7 +126,8 @@ CONSTRAINT_MAKERS = {
     "json": lambda r: ({"type": "json_format"}, "Wrap your entire output in JSON format."),
 }
 _CONFLICTS = [{"num_words_max", "num_words_min"}, {"json", "bullets"}, {"json", "title"}, {"json", "end_phrase"},
-              {"json", "postscript"}, {"lowercase", "title"}, {"json", "highlights"}, {"json", "lowercase"}]
+              {"json", "postscript"}, {"lowercase", "title"}, {"json", "highlights"}, {"json", "lowercase"},
+              {"lowercase", "end_phrase"}]  # infeasible: the fixed end phrases have capitals
 
 
 def augment_if(base: Sequence[PoolItem], n_constraints: tuple[int, int] = (1, 3), seed: int = 0) -> list[PoolItem]:

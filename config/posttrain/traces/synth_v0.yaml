@@ -1,0 +1,54 @@
+# Synthetic chat data that compensates the deficiencies of the chat pool (docs/nucleus_hybrid_posttraining/
+# synthetic_data.md). Generators: oellm_autoexp/traces/synth/; CLI: scripts/posttrain/traces/synth_data.py.
+#
+# teachers: same keys as teachers.yaml (generate.TeacherConfig), so tool_traces.py can use them too
+# (--teachers config/posttrain/traces/synth_v0.yaml --teacher ds41flash_api).
+# ds41flash_api* = the DeepSeek-V4.1-Flash test endpoint (TESTING ONLY: a few hundred samples per generator,
+# concurrency <= 16). That server returns ONE choice per request (n must be 1) and is deterministic for a fixed
+# request: without "seed" every repeat is identical, so the generators send a per-sample seed.
+# Mass generation: the MN5 teacher deployment (teachers.yaml ds41flash, teacher_serving.md) with the same names.
+teachers:
+  - name: ds41flash_api
+    model: DeepSeek-V4.1-Flash-TF
+    base_urls: [http://10.6.0.30:8000/v1]
+    repo: deepseek-ai/DeepSeek-V4.1-Flash (test endpoint)
+    engine: openai-compatible test endpoint (vllm backend)
+    sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 16384}
+    send_reasoning: false
+    max_concurrency: 8
+  - name: ds41flash_api_nothink       # thinking off: no-think answers, user / tool simulators, judges
+    model: DeepSeek-V4.1-Flash-TF
+    base_urls: [http://10.6.0.30:8000/v1]
+    repo: deepseek-ai/DeepSeek-V4.1-Flash (test endpoint)
+    engine: openai-compatible test endpoint (vllm backend)
+    sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 4096}
+    extra_body: {chat_template_kwargs: {thinking: false}}
+    send_reasoning: false
+    max_concurrency: 8
+
+# how the server switches thinking off / takes an effort level (the MN5 vLLM deployment may need other keys)
+generation:
+  think_off: {chat_template_kwargs: {thinking: false}}
+  effort_key: reasoning_effort
+
+# per-generator defaults (synth_data.py run --gen NAME; --kwargs '{...}' overrides)
+generators:
+  levels: {low_ratio: 0.4, high_ratio: 1.5, no_think: true}
+  nothink: {augment_frac: 0.3}
+  bridge: {write_prompts: 0, bridge_note: false}
+  mtif: {turns: [2, 4], think_frac: 0.5, retries: 2}
+  safety: {think_frac: 0.5, edgy: 0}
+  identity: {per_row: 1, think_frac: 0.3, max_len_ratio: 2.0}
+  longctx: {n_questions: 3, think_frac: 0.5, min_answer_words: 60, max_answer_chars: 8000}
+  chat: {min_user_turns: 2, max_user_turns: 4, en_frac: 0.7, think_frac: 0.5}
+
+# proposed shares WITHIN the chat group CH (synthetic_data.md §4; pending the user's decision)
+shares_proposed:
+  levels: 0.04          # low / high / no_think rows of the same prompts (medium rows count as reasoning)
+  nothink: 0.06         # >= 6 % no-think at all times (with nothink rows of chat / safety / mtif ~ 10 %)
+  bridge: 0.05          # >= 1/3 of the multilingual block; EU total <= 25-30 %
+  mtif: 0.015           # hub: 1-2 % (loop risk above)
+  safety: 0.02
+  identity: 0.002
+  longctx: 0.04         # by loss tokens, not documents (B7)
+  chat: 0.05
