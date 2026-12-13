@@ -347,7 +347,7 @@ reward ≥ threshold and it has no invalid calls.
 |---|---|---|
 | user prompt(s) | translated | the model must understand the target language |
 | final answer (assistant `content`) | translated | the model must answer in the target language |
-| reasoning | kept English for 75 %; translated for a seeded 25 % (`reasoning: fraction`) | The reasoning is 80-90 % of the tokens, so this is the main cost lever. English reasoning keeps accuracy. A share of in-language reasoning teaches the model to think in the language when asked. Ablate 0 / 25 / 100 %. |
+| reasoning | kept English for 95 %; translated for a seeded 5 % (`reasoning: fraction`, `reasoning_fraction: 0.05`; was 25 % before the hub review) | The reasoning is 80-90 % of the tokens, so this is the main cost lever. English reasoning keeps accuracy, and English `<think>` → native answer (a **bridge** row, `meta.translation.format`) is what fixed the hub's `/think` language drift; translated `<think>` was its worst source ([`posttraining_hub_review.md`](posttraining_hub_review.md) §4.6). Ablate 0 / 25 %. `bridge_note: true` appends "The user wrote in X, so I will answer in X." to the English reasoning (off by default). |
 | tool calls, tool results, system prompts with tool schemas | never | real tool output; JSON must stay exact |
 | IF items | not translated | constraints (keywords, word counts) are language-specific |
 
@@ -366,6 +366,13 @@ Long texts are translated in paragraph chunks.
 3. Language ID of the prose matches the target. fastText `lid.176` is used when present; it is not on MN5, and
    the 0.9 MB `lid.176.ftz` needs approval. Otherwise a stop-word/script heuristic is used.
 4. The length ratio lies in [0.5, 2.2].
+4b. Per-language Unicode script whitelist (`script_check`, prose outside protected spans): letters only in the
+   language's script (Latin; Greek for el; Cyrillic for bg / uk) or in a script the source already has; no word
+   mixing two scripts unless the source has it (the mid-word slips document-level LID misses); at most
+   `max_foreign_letters` (2) Latin letters outside the language's alphabet that the source lacks.
+4c. Manual spot check: in ga / mt / is / et (`spot_check_languages`) a seeded 2 % of the rows, and at least one per
+   language and run, get `meta.translation.spot_check = true`; a native speaker reads them before the set enters a
+   mix (the hub's Irish synthetic data was gibberish).
 5. Optional back-translation chrF, run on a 2-5 % audit sample.
 
 Failures are counted per reason.
