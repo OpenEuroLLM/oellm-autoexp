@@ -137,9 +137,28 @@ class UserSimulator:
         if ch.reasoning is None:
             _r, content, _c = split_inline_reasoning(content)
         text = clean_user_text(content)
-        if not text or DONE in text or len(text) > 3 * len(request) + 200 or any(k not in text for k in must_keep):
+        keep = list(must_keep) + key_strings(request)
+        if not text or DONE in text or len(text) > 1.3 * len(request) + 150 or any(k not in text for k in keep) \
+                or assistant_like(text):
             return request, False
         return text, True
+
+
+_KEY = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)*[\w-]+\.[A-Za-z]{1,5}(?![\w/])|(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
+_ASSISTANT_LIKE = re.compile(
+    r"\blet me (?!know\b)(?:\w+)|\bi'll (?:check|calculate|compute|look|start|tackle|use|run|read|write|make sure)\b|"
+    r"^(?:sure|okay|ok|got it|alright)[,!.]? (?:let me|i'll|i will|so,? i)\b|\b(?:the user|the assistant) (?:wants|asked|needs)\b",
+    re.I)
+
+
+def key_strings(request: str) -> list[str]:
+    """File names / paths and numbers of a templated request (must survive a rephrase verbatim)."""
+    return sorted({m.group(0).rstrip(".") for m in _KEY.finditer(request)})
+
+
+def assistant_like(text: str) -> bool:
+    """The simulator slipped into the assistant's role (plans the work: "Sure! Let me compute ...")."""
+    return bool(_ASSISTANT_LIKE.search(text))
 
 
 def user_message_problems(text: str, previous: Sequence[str]) -> list[str]:
@@ -150,7 +169,7 @@ def user_message_problems(text: str, previous: Sequence[str]) -> list[str]:
     low = text.lower()
     if "<tool_call>" in low or "<tool_response>" in low or low.startswith("{"):
         p.append("user_tool_syntax")
-    if re.search(r"\b(as an ai|i am an ai|i'm an ai|how can i (?:help|assist) you)\b", low):
+    if re.search(r"\b(as an ai|i am an ai|i'm an ai|how can i (?:help|assist) you)\b", low) or assistant_like(text):
         p.append("user_role_flip")
     if previous and text.strip() == previous[-1].strip():
         p.append("user_repeated")

@@ -18,6 +18,7 @@
 * ``repetition``          a line or sentence repeated more than ``max_line_repeats`` times inside one turn
 * ``tool_errors``         more tool errors than ``max_tool_errors`` (error-recovery traces keep a few)
 * ``too_long``            more than ``max_chars`` characters in total
+* ``user_role_flip``      a (simulated) user turn that reads like the assistant ("Sure! Let me compute ...")
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ from typing import Any, Mapping, Sequence
 
 from oellm_autoexp.rl.episode import parse_tool_calls
 from oellm_autoexp.rl.tools import validate_arguments
+
+from .user_sim import assistant_like as _assistant_like
 
 _TOOLS_BLOCK = re.compile(r"<tools>\n(.*?)\n</tools>", re.S)
 _CALL_BLOCK = re.compile(r"<tool_call>.*?</tool_call>", re.S)
@@ -118,6 +121,8 @@ def check_conversation(conv: Sequence[Mapping[str, Any]], schemas: Sequence[Mapp
         total_chars += len(content)
         if role == "user":
             stats["user_turns"] += 1
+            if stats["user_turns"] > 1 and _assistant_like(content):   # the first turn is the task template
+                reasons.append("user_role_flip")
         elif role == "tool":
             stats["tool_results"] += 1
             c = content.strip()

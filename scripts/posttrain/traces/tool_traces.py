@@ -12,6 +12,7 @@
     $T run --gen pi  --items sessions.jsonl --out pi_records.jsonl ...  [--pi-node /path/node --pi-root /path/pi]
     # stats, SFT rows (kept records only) -> scripts/posttrain/anneal/build_chat_mask_data.py
     $T stats  --records fc_records.jsonl env_records.jsonl pi_records.jsonl [--out stats.json]
+    $T refilter --records ...      # re-apply the current filters (after a filter change) without regenerating
     $T export --records fc_records.jsonl ... --out tool_sft.jsonl [--split-by-teacher]
 
 The user simulator / tool simulator / judge default to the assistant teacher's endpoint; ``--user-teacher`` /
@@ -219,6 +220,41 @@ def cmd_stats(a):
         Path(a.out).write_text(text)
 
 
+FILTER_REASONS = {"invalid_call_json", "hallucinated_tool", "hallucinated_arg", "schema_violation", "unclosed_think",
+                  "unfinished", "empty_answer", "assistant_turns", "user_turns", "repeated_call", "call_loop",
+                  "repeated_text", "repetition", "tool_errors", "too_long", "user_role_flip"}
+
+
+def cmd_refilter(a):
+    """Re-run the current filters on existing records (generation-time reasons such as verify_failed are kept)."""
+    from oellm_autoexp.traces.env_followups import EnvConfig
+    from oellm_autoexp.traces.pi_harness import PiConfig
+    from oellm_autoexp.traces.tool_conversations import FCConfig
+    from oellm_autoexp.traces.tool_filters import check_conversation
+
+    cfg = _load_yaml(a.config)
+    fcfg = {"fc": FCConfig.from_dict(cfg.get("fc")).filters, "env": EnvConfig.from_dict(cfg.get("env")).filters,
+            "pi": PiConfig.from_dict(cfg.get("pi")).filters}
+    for p in a.records:
+        rows, changed = [], 0
+        for r in read_jsonl(p):
+            if r.get("conversation"):
+                gen = r.get("generator", "")
+                f = fcfg["fc" if gen.startswith("fc") else gen]
+                reasons, stats = check_conversation(r["conversation"], r.get("tools"), f)
+                if gen == "env" and any(s.get("invalid_calls") for s in (r.get("verify") or {}).get("segments", [])):
+                    reasons.append("invalid_calls")
+                old = [x for x in (r.get("drop_reasons") or []) if x not in FILTER_REASONS and x != "invalid_calls"]
+                new = old + reasons
+                changed += sorted(new) != sorted(r.get("drop_reasons") or [])
+                r["drop_reasons"], r["keep"] = new, not new
+                r["filter"] = {"ok": not reasons, "reasons": reasons}
+                r["stats"] = {**(r.get("stats") or {}), **stats}
+            rows.append(r)
+        write_jsonl(p, rows)
+        print(p, len(rows), "records,", changed, "changed")
+
+
 def cmd_export(a):
     from oellm_autoexp.traces.tool_common import export_row
 
@@ -285,6 +321,9 @@ def main(argv=None):
     p.add_argument("--records", nargs="+", required=True)
     p.add_argument("--tokenizer", default=None)
     p.add_argument("--out", default=None)
+    p = sub.add_parser("refilter")
+    p.add_argument("--records", nargs="+", required=True)
+    p.add_argument("--config", default=str(ROOT / "config/posttrain/traces/tool_traces_v0.yaml"))
     p = sub.add_parser("export")
     p.add_argument("--records", nargs="+", required=True)
     p.add_argument("--out", required=True)
@@ -299,6 +338,8 @@ def main(argv=None):
         asyncio.run(_run(a))
     elif a.cmd == "stats":
         cmd_stats(a)
+    elif a.cmd == "refilter":
+        cmd_refilter(a)
     elif a.cmd == "export":
         cmd_export(a)
 
