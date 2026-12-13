@@ -4236,6 +4236,14 @@ class MegatronConfig(ConfigInterface):
     # loss) blended with plain documents. Other datasets unchanged.
     dataloader_loss_mask_sidecar: bool = False
 
+    # OELLM: divide a micro-batch's summed loss by max(its loss tokens, ceil(F x its label
+    # positions)) instead of its loss tokens. 0 (default): the per-micro-batch mean. 1: a
+    # token mean with a constant denominator, so a sparsely masked sample (assistant-only loss
+    # on a short answer after a long prompt) is not up-weighted per token; MoE aux / z-loss
+    # scaling unchanged (megatron/training/loss_groups.py floored_token_count). Not with
+    # --calculate-per-token-loss.
+    loss_token_floor: float = 0.0
+
     # OELLM: also log the training loss per group of blend datasets as "lm loss [NAME]"; a
     # dataset belongs to the first group whose regex matches its path
     # (megatron/training/loss_groups.py; tensor-parallel size 1).

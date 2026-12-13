@@ -4951,6 +4951,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=None,
         element_type=None,
     ),
+    "loss_token_floor": MegatronArgMetadata(
+        arg_type=float,
+        default=0.0,
+        help="OELLM: divide a micro-batch's summed loss by max(its loss tokens, ceil(F x its label positions)) instead of its loss tokens. 0 (default): the per-micro-batch mean. 1: a token mean with a constant denominator, so a sparsely masked sample (assistant-only loss on a short answer after a long prompt) is not up-weighted per token; MoE aux / z-loss scaling unchanged (megatron/training/loss_groups.py floored_token_count). Not with --calculate-per-token-loss.",
+        choices=None,
+        nargs=None,
+        element_type=None,
+    ),
     "lr": MegatronArgMetadata(
         arg_type=float,
         default=None,
@@ -14161,6 +14169,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
         nargs=None,
         const=None,
         default=1000,
+    ),
+    "loss_token_floor": MegatronActionSpec(
+        option_strings=("--loss-token-floor",),
+        action_type="store",
+        nargs=None,
+        const=None,
+        default=0.0,
     ),
     "lr": MegatronActionSpec(
         option_strings=("--lr",), action_type="store", nargs=None, const=None, default=None
