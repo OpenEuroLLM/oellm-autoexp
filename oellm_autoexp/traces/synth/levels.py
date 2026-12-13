@@ -174,7 +174,9 @@ async def generate(teacher: Teacher, items: Sequence[Mapping], arms: Sequence[Le
             for lvl in LEVELS:
                 c = sel[lvl]
                 if c is not None:
-                    rows.append(conv_row(f"{it['id']}#{lvl}", source, group_id=f"levels:{it['id']}",
+                    # NO shared group_id: with attention across a group the level variants could copy the
+                    # answer from each other (packing track, anneal_packing.md)
+                    rows.append(conv_row(f"{it['id']}#{lvl}", source,
                                          messages=
                                          [message("user", it["prompt"]), c["msg"]],
                                          thinking_level=lvl, arm=c["arm"], reasoning_chars=c["len"],
@@ -187,7 +189,6 @@ async def generate(teacher: Teacher, items: Sequence[Mapping], arms: Sequence[Le
             nt = bool(nt_ok)
             if nt_ok:
                 rows.append(conv_row(f"{it['id']}#no_think", source, [message("user", it["prompt"]), m],
-                                     group_id=f"levels:{it['id']}",
                                      thinking_level="no_think", verify={"correct": True}, teacher=teacher.name,
                                      item_id=it["id"]))
         why = dict(sel["why"])

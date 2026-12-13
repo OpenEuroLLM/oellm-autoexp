@@ -203,9 +203,10 @@ def record(gen: str, rid: str, rows: Sequence[dict] | dict | None, drop: Sequenc
 
 
 def conv_row(rid: str, source: str, messages: list[dict], group_id: str | None = None, **meta) -> dict:
-    """A conversation row. ``group_id`` (top level): related conversations (the level variants of one prompt, the
-    sessions of one persona / document) -- for packing with attention across documents of a group (the packing
-    track's anneal_packing.md defines the field; rename here if it differs)."""
+    """A conversation row. ``group_id`` (top level, read by build_chat_mask_data.py -> .docgroup.npz): genuinely
+    related conversations only (follow-up sessions, one workspace / persona, several chats on one document) --
+    never variants of the same prompt or answer (level variants, regenerations): with attention across a group
+    the model could copy the answer from a neighbour (anneal_packing.md)."""
     row = {"id": rid, "source": source, "messages": messages, "meta": meta}
     if group_id is not None:
         row["group_id"] = group_id
