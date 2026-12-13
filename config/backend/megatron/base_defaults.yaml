@@ -585,6 +585,7 @@ log_energy: false  # If set, log energy consumption (in Joules).
 log_interval: 100  # Report loss and timing interval.
 log_loss_groups: null  # OELLM: also log the training loss per group of blend datasets as "lm loss [NAME]"; a dataset belongs to the first group whose regex matches its path (megatron/training/loss_groups.py; tensor-parallel size 1).
 log_loss_scale_to_tensorboard: true  # Disable loss-scale logging to tensorboard.
+log_lr_groups: false  # OELLM: append every optimizer param group's learning rate (and its min_lr / max_lr bounds) to the iteration log line.
 log_max_attention_logit: false  # Enable max attention logit logging to tensorboard.
 log_memory_interval: null  # Report memory interval.
 log_memory_to_tensorboard: false  # Enable memory logging to tensorboard.
@@ -1239,6 +1240,13 @@ wandb_exp_name: null  # The wandb experiment name.
 wandb_project: null  # The wandb project name. Ignore wandb by default.
 wandb_save_dir: null  # Path to save the wandb results locally.
 warmup: null  # Old lr warmup argument, do not use. Use one of the--lr-warmup-* arguments above
+weight_avg_dtype: fp32  # choices: ['fp32', 'fp64'] | OELLM: dtype of the host accumulator (fp64: bit-identical to an offline merge_megatron.py merge of the same saves).
+weight_avg_ema_beta: 0.9  # OELLM: --weight-avg-shape ema: acc = beta acc + (1 - beta) theta per snapshot.
+weight_avg_end: null  # OELLM: last iteration a snapshot may fall on (default --train-iters).
+weight_avg_floor: 0.0  # OELLM: the emulated decay ends at this fraction of the peak (1-sqrt / linear-decay / cosine shapes).
+weight_avg_interval: 50  # OELLM: iterations between weight-averaging snapshots.
+weight_avg_shape: null  # choices: ['uniform', 'linear', '1-sqrt', 'linear-decay', 'cosine', 'ema'] | OELLM: keep a host-memory average of the model weights over snapshots every --weight-avg-interval iterations from --weight-avg-start to --weight-avg-end, weighted to emulate a decay (1-sqrt / linear-decay / cosine, optionally to --weight-avg-floor x peak), uniform, linear (1:2:..:n) or an EMA; saved with the fsdp_dtensor checkpoint as weight_avg.* (megatron/training/weight_averaging.py).
+weight_avg_start: null  # OELLM: iteration of the first weight-averaging snapshot.
 weight_decay: 0.01  # Weight decay coefficient for L2 regularization.
 weight_decay_incr_style: constant  # choices: ['constant', 'linear', 'cosine'] | Weight decay increment function.
 weight_normalizer: false  # Renormalize weight matrices after every optimizer step (nGPT). This is what keeps weights, and hence hidden states, on the unit hypersphere when the trunk has no LayerNorm/RMSNorm.

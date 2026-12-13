@@ -3790,6 +3790,39 @@ class MegatronConfig(ConfigInterface):
     # Deprecated: see --no-ckpt-fully-parallel-save.
     ckpt_fully_parallel_save_deprecated: bool = False
 
+    # OELLM: keep a host-memory average of the model weights over snapshots every --weight-
+    # avg-interval iterations from --weight-avg-start to --weight-avg-end, weighted to emulate
+    # a decay (1-sqrt / linear-decay / cosine, optionally to --weight-avg-floor x peak),
+    # uniform, linear (1:2:..:n) or an EMA; saved with the fsdp_dtensor checkpoint as
+    # weight_avg.* (megatron/training/weight_averaging.py).
+    weight_avg_shape: (
+        Literal["uniform", "linear", "1-sqrt", "linear-decay", "cosine", "ema"] | None
+    ) = None
+
+    # OELLM: iteration of the first weight-averaging snapshot.
+    weight_avg_start: int | None = None
+
+    # OELLM: iterations between weight-averaging snapshots.
+    weight_avg_interval: int = 50
+
+    # OELLM: last iteration a snapshot may fall on (default --train-iters).
+    weight_avg_end: int | None = None
+
+    # OELLM: the emulated decay ends at this fraction of the peak (1-sqrt / linear-decay /
+    # cosine shapes).
+    weight_avg_floor: float = 0.0
+
+    # OELLM: --weight-avg-shape ema: acc = beta acc + (1 - beta) theta per snapshot.
+    weight_avg_ema_beta: float = 0.9
+
+    # OELLM: dtype of the host accumulator (fp64: bit-identical to an offline
+    # merge_megatron.py merge of the same saves).
+    weight_avg_dtype: Literal["fp32", "fp64"] = "fp32"
+
+    # OELLM: append every optimizer param group's learning rate (and its min_lr / max_lr
+    # bounds) to the iteration log line.
+    log_lr_groups: bool = False
+
     # Reduce gradients in bfloat16.
     grad_reduce_in_bf16: bool = False
 
