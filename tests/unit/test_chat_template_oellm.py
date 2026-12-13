@@ -195,3 +195,32 @@ def test_finish_export_writes_template(tmp_path, monkeypatch):
     export_ambitious.finish_export(out, {}, Path(TOKENIZER), tmp_path / "ckpt", tmp_path / "cfg.yaml")
     assert (out / "chat_template.jinja").read_text() == TEMPLATE
     assert json.loads((out / "tokenizer_config.json").read_text())["chat_template"] == TEMPLATE
+
+
+@pytest.mark.parametrize("name", sorted(CONVS))
+@pytest.mark.parametrize("think", [True, False])
+def test_mode_flag_equals_megatron_on_flagged_messages(hf, sft, name, think):
+    """mode_flag=True renders what Megatron renders for apply_mode_flag(messages) (the training data)."""
+    from oellm_autoexp.hf_export.chat_template import MODE_FLAGS, apply_mode_flag, requested_mode
+
+    conv = CONVS[name]
+    tools = TOOLS if name in WITH_TOOLS else None
+    flagged = apply_mode_flag(conv, think)
+    assert requested_mode(flagged) is think and requested_mode(conv) is None
+    ref = sft.tokenize_conversation(_megatron_conv(name, flagged), return_target=False, add_generation_prompt=False)
+    ids = _hf_ids(hf, conv, tools, mode_flag=True, enable_thinking=think)
+    assert ids == ref.tolist()
+    assert MODE_FLAGS[think] in hf.decode(ids)
+    prompt = conv[: max(i for i, m in enumerate(conv) if m["role"] != "assistant") + 1]
+    ref = sft.tokenize_conversation(_megatron_conv(name, apply_mode_flag(prompt, think)), return_target=False,
+                                    add_generation_prompt=True, enable_thinking=think)
+    assert _hf_ids(hf, prompt, tools, add_generation_prompt=True, mode_flag=True, enable_thinking=think) == ref.tolist()
+
+
+def test_conversation_mode():
+    from oellm_autoexp.hf_export.chat_template import conversation_mode
+
+    assert conversation_mode(CONVS["plain"]) is False
+    assert conversation_mode(CONVS["system_think"]) is True
+    assert conversation_mode(CONVS["inline_think"]) is True
+    assert conversation_mode(CONVS["multiturn_mixed"]) is None

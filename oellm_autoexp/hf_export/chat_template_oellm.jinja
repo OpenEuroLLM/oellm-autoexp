@@ -11,7 +11,11 @@
       (arguments: a dict, or a JSON string emitted verbatim).
     - Tool results: role "tool", content wrapped in <tool_response>\n...\n</tool_response>.
     - add_generation_prompt: "\n<|im_start|>assistant\n"; enable_thinking=false also prefills the
-      empty think block. History keeps its reasoning (it is not stripped as in Qwen3). -#}
+      empty think block. History keeps its reasoning (it is not stripped as in Qwen3).
+    - mode_flag=true (opt-in; without it nothing changes): "/think" (enable_thinking true or unset) or
+      "/no_think" (enable_thinking false) as the last line of the system turn, after "\n\n" (a system turn
+      with only the flag when there is none; a <tools> block follows it). The same as
+      chat_template.apply_mode_flag(messages) rendered without mode_flag (the training data's form). -#}
 {%- macro render_text(c) -%}
     {%- if c is none or c is undefined -%}
     {%- elif c is string -%}
@@ -26,7 +30,10 @@
         {%- endfor -%}
     {%- endif -%}
 {%- endmacro -%}
-{%- set ns = namespace(tools=tools if tools is defined and tools else none, block='', first=true) -%}
+{%- set ns = namespace(tools=tools if tools is defined and tools else none, block='', first=true, flag='') -%}
+{%- if mode_flag is defined and mode_flag -%}
+    {%- set ns.flag = '/no_think' if (enable_thinking is defined and enable_thinking is false) else '/think' -%}
+{%- endif -%}
 {%- if not ns.tools -%}
     {%- for m in messages -%}
         {%- if not ns.tools and m.tools is defined and m.tools -%}
@@ -37,14 +44,18 @@
 {{- bos_token -}}
 {%- if ns.tools -%}
     {%- set ns.block = '<tools>\n' + (ns.tools | map('tojson') | join('\n')) + '\n</tools>' -%}
-    {%- if not (messages and messages[0].role == 'system') -%}
-        {{- '<|im_start|>system\n' + ns.block + '<|im_end|>' -}}
-        {%- set ns.first = false -%}
-    {%- endif -%}
+{%- endif -%}
+{%- if (ns.tools or ns.flag) and not (messages and messages[0].role == 'system') -%}
+    {%- set head = ns.flag + ('\n\n' if ns.flag and ns.block else '') + ns.block -%}
+    {{- '<|im_start|>system\n' + head + '<|im_end|>' -}}
+    {%- set ns.first = false -%}
 {%- endif -%}
 {%- for m in messages -%}
     {%- set role = m.role or 'user' -%}
     {%- set c = namespace(v=render_text(m.content)) -%}
+    {%- if loop.first and role == 'system' and ns.flag -%}
+        {%- set c.v = (c.v.rstrip() + '\n\n' + ns.flag) if c.v.strip() else ns.flag -%}
+    {%- endif -%}
     {%- if loop.first and role == 'system' and ns.tools -%}
         {%- set c.v = c.v + '\n\n' + ns.block -%}
     {%- endif -%}
