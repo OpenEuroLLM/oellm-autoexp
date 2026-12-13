@@ -513,6 +513,23 @@ SFT model at Q4.
 | validation | all fixed validation sets (§1.1 + P0.5) |
 | base | MMLU (5-shot), ARC-C, HellaSwag, GSM8K-CoT, MATH500 plain + forced `<think>` (think-rate), MGSM en / de / es / fr, Belebele (5 languages), SQuAD v2 (HasAns F1 + false abstention), CoQA, Winogrande 0 / 5-shot, HumanEval / MBPP, IFEval (base prompt), RULER 32k / 64k |
 | chat (SFT and later) | IFEval, MT-Bench-style judge (small), AIME24 (16 samples), LiveCodeBench subset, BFCL subset, multilingual chat judge (subset) |
+| chat hygiene (every chat checkpoint: every ~4B tokens of the late phase, micro-anneal finals) | see the table below |
+
+**Chat hygiene rows** (from the post-training-hub review, [`posttraining_hub_review.md`](posttraining_hub_review.md)
+§5; thresholds are the hub's, to be re-set on our NC / M0 arms). Every accuracy row is read together with these;
+both modes means `/think` and `/no_think` via the mode flag (`scripts/posttrain/evals/mode_compliance.py`).
+
+| row | how | gate |
+|---|---|---|
+| mode-flag compliance | `mode_compliance.py run`: flag-only prompts, no empty-think prefill; think / no_think / unflagged | ≥ 99 % per mode, worst language reported |
+| reply-language compliance (LangOK) | per language (10 EU languages + en) × both modes; LID of the visible answer (not the `<think>`) | ≥ 95 %, report the **worst language** |
+| loops / truncation | Rep24 (a repeated 24-gram) rate; max-token (cap) hits per task; `<think>` length median / p95; unclosed `<think>` | Rep24 ≤ 15 %, truncation < 0.5 % on MT, cap hits per task logged |
+| multi-turn IF | Multi-IF turn-3 accuracy, IFBench | T3 ≥ 40 %, IFBench ≥ 25 % |
+| calibration pair | SimpleQA-style abstention **and** fabrication on unknown entities, always together | abstention ≤ 10 %, accuracy ≥ base, fabrication falling |
+| over-refusal | XSTest, both modes, two judges | balanced (benign compliance ≥ 90 %, harmful refusal ≥ 95 %) |
+| base retention in chat mode | FLORES / WMT rows in no-think mode next to the fixed valid sets | FLORES bpb ≤ base + 0.06; WMT ≥ base − 2.5 chrF++ |
+
+Never rank on 1-4 pp single-seed deltas for n ≤ 200 (the hub's rule).
 
 ### 7.2 Release evals (final candidates only)
 
@@ -541,7 +558,7 @@ SFT model at Q4.
 | from → to | gate |
 |---|---|
 | probes → anneal | A0 fit gives the length; D1 / D2 give the mix; the verification micro-anneal beats M0 on the user-weighted target with no guard violated |
-| anneal (with chat) → RL | base rows: annealed model ≥ the 111,899 base on every fixed set and on the FLAG total (vs the NC arm: within noise), recall and think-rate moved in the right direction; chat rows: chat panel ≥ the best open SFT baseline at our size on IFEval / MT-Bench-style |
+| anneal (with chat) → RL | base rows: annealed model ≥ the 111,899 base on every fixed set and on the FLAG total (vs the NC arm: within noise), recall and think-rate moved in the right direction; chat rows: chat panel ≥ the best open SFT baseline at our size on IFEval / MT-Bench-style; **format gate** (RL rewards are 0 on format errors): `<think>` closure ≥ 99 %, stop (`<\|im_end\|>`) rate ≥ 99 %, tool-call parse rate ≥ 99 %, mode-flag compliance ≥ 99 % in both modes, LangOK ≥ 95 % worst language, the exported `generation_config.json` eos ids include `<eos>` 2 and, for chat serving, `<\|im_end\|>` 20 (exports by `refresh_export.py` / `export_q35.py` write the tokenizer's eos 2 only; the chat data trains `<\|im_end\|>` then `<eos>` after the last turn, so 2 stops a single turn) |
 | RL → release | release evals (§7.2); safety rows; Q4 gap measured |
 
 ---
