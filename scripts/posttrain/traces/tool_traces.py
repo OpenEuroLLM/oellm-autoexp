@@ -133,19 +133,22 @@ async def _run(a):
 
         async def one(it):
             if it["kind"] == "design":
+                from oellm_autoexp.traces.tool_common import Seeds
+
                 sc, usage, probs = await design_scenario(tool_client, it["domain"], it["scenario_kind"],
-                                                         design_sampling, tt.extra_body)
+                                                         design_sampling, tt.extra_body,
+                                                         seeds=Seeds(it["id"], "design", a.seed))
                 if sc is None:
                     return {"id": f"{it['id']}:{teacher.name}", "item_id": it["id"], "generator": "fc_sim",
                             "teacher": teacher.name, "keep": False, "drop_reasons": ["design_invalid"],
                             "meta": {"kind": it["scenario_kind"], "design_problems": probs[:5]},
                             "usage": {"design": usage}}
                 rec = await run_fc_item({**it, "kind": "sim", "scenario": sc}, teacher, client, user, fcfg,
-                                        tool_client, tool_sampling, judge)
+                                        tool_client, tool_sampling, judge, seed=a.seed)
                 rec.setdefault("usage", {})["design"] = usage
                 rec["generator"] = "fc_sim"
                 return rec
-            return await run_fc_item(it, teacher, client, user, fcfg, tool_client, tool_sampling, judge)
+            return await run_fc_item(it, teacher, client, user, fcfg, tool_client, tool_sampling, judge, seed=a.seed)
     elif a.gen == "env":
         from oellm_autoexp.traces.env_followups import EnvConfig, run_env_session
 
@@ -165,7 +168,10 @@ async def _run(a):
         from oellm_autoexp.traces import pi_harness as ph
 
         pcfg_d = dict(cfg.get("pi") or {})
-        per = (pcfg_d.pop("per_teacher", None) or {}).get(teacher.name) or {}
+        pt = pcfg_d.pop("per_teacher", None) or {}
+        # exact name, else the longest per_teacher key the name starts with (ds41flash_api -> ds41flash)
+        per = pt.get(teacher.name) or next((pt[k] for k in sorted(pt, key=len, reverse=True)
+                                            if teacher.name.startswith(k)), {})
         pcfg_d["compat"] = {**(pcfg_d.get("compat") or {}), **(per.get("compat") or {})}
         # the teacher's sampling (temperature / top_p ...) goes into every pi request body; pi sets max_tokens itself
         smp = {k: v for k, v in (teacher.sampling or {}).items() if k != "max_tokens"}
@@ -182,7 +188,7 @@ async def _run(a):
         if not pcfg.node or not pcfg.pi_root:
             raise SystemExit("pi: node / pi package not found (--pi-node, --pi-root, $OELLM_PI_NODE/_ROOT)")
         if pcfg.proxy:  # pi talks to a local retrying proxy (the sandbox may connect to its port only)
-            proxy = ph.TeacherProxy(tc.make_client(teacher, a.max_retries))
+            proxy = ph.TeacherProxy(tc.make_client(teacher, a.max_retries), seed=a.seed)
             pcfg.base_url = await proxy.start()
         sandbox = ph.make_sandbox(pcfg)
         print(f"[tool_traces] pi {ph.pi_version(pcfg.pi_root)} node={pcfg.node} sandbox={sandbox.backend}",

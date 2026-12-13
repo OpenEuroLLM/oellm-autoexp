@@ -37,7 +37,8 @@ from .agentic import TeacherInterface
 from .client import OpenAIClient
 from .convert import split_inline_reasoning
 from .generate import TeacherConfig
-from .tool_common import add_usage, assistant_segment, teacher_meta, visible_texts
+from .tool_common import (Seeds, SeededInterface, add_usage, assistant_segment, finalize, teacher_meta,
+                          visible_texts, with_seed)
 from .tool_domains import make_scenario
 from .tool_filters import FilterConfig, check_conversation
 from .user_sim import UserSimulator, user_message_problems
@@ -202,12 +203,14 @@ def validate_designed(sc: Mapping[str, Any]) -> list[str]:
 
 
 async def design_scenario(client: OpenAIClient, domain: str, kind: str, sampling: Mapping | None = None,
-                          extra_body: Mapping | None = None, attempts: int = 2) -> tuple[dict | None, dict, list]:
+                          extra_body: Mapping | None = None, attempts: int = 2, seeds: Seeds | None = None
+                          ) -> tuple[dict | None, dict, list]:
     usage: dict = {}
     problems: list = []
     for _ in range(attempts):
         res = await client.chat([{"role": "user", "content": DESIGN_PROMPT.format(
-            domain=domain, kind=kind, kind_desc=KIND_DESC[kind])}], n=1, sampling=sampling, extra_body=extra_body)
+            domain=domain, kind=kind, kind_desc=KIND_DESC[kind])}], n=1,
+            sampling=with_seed(sampling, seeds("design") if seeds else None), extra_body=extra_body)
         add_usage(usage, res.usage)
         try:
             sc = parse_json_block(_strip_reasoning(res.choices[0]))
@@ -230,8 +233,10 @@ class ToolSimulator:
     """Teacher-simulated tool results for designed scenarios (separate role / prompt from the assistant)."""
 
     def __init__(self, client: OpenAIClient, scenario: Mapping[str, Any], sampling: Mapping | None = None,
-                 extra_body: Mapping | None = None, max_history_chars: int = 12000, retries: int = 2):
+                 extra_body: Mapping | None = None, max_history_chars: int = 12000, retries: int = 2,
+                 seeds: Seeds | None = None):
         self.client = client
+        self.seeds = seeds
         self.sc = scenario
         self.sampling = dict(sampling or {"temperature": 0.3, "top_p": 0.95, "max_tokens": 4096})
         self.extra_body = dict(extra_body or {})
@@ -269,7 +274,8 @@ class ToolSimulator:
                     arguments=json.dumps(args, ensure_ascii=False))}]
         result = None
         for _ in range(self.retries + 1):
-            res = await self.client.chat(msgs, n=1, sampling=self.sampling, extra_body=self.extra_body)
+            res = await self.client.chat(msgs, n=1, sampling=with_seed(
+                self.sampling, self.seeds("tool") if self.seeds else None), extra_body=self.extra_body)
             add_usage(self.usage, res.usage)
             try:
                 result = parse_json_block(_strip_reasoning(res.choices[0]))
@@ -335,11 +341,12 @@ class GoalJudge:
         # room for a thinking judge's reasoning before the verdict (an empty verdict = unverified = dropped)
         self.sampling = dict(sampling or {"temperature": 0.0, "max_tokens": 8192, "seed": 0})
 
-    async def __call__(self, criteria: Sequence[str], conv: Sequence[Mapping[str, Any]]) -> tuple[bool | None, str]:
+    async def __call__(self, criteria: Sequence[str], conv: Sequence[Mapping[str, Any]], seed: int | None = None
+                       ) -> tuple[bool | None, str]:
         msgs = [{"role": "system", "content": JUDGE_SYSTEM},
                 {"role": "user", "content": "Success criteria:\n" + "\n".join(f"- {c}" for c in criteria) +
                  "\n\nTranscript:\n" + transcript_text(conv)}]
-        out = await asyncio.to_thread(self.jc.judge, msgs, self.sampling)
+        out = await asyncio.to_thread(self.jc.judge, msgs, with_seed(self.sampling, seed))
         m = re.findall(r"VERDICT:\s*(YES|NO)", out["text"], re.I)
         return (None if not m else m[-1].upper() == "YES"), out["text"][-600:]
 
@@ -347,14 +354,14 @@ class GoalJudge:
 # ============================================================================== the conversation loop
 
 async def converse(iface: TeacherInterface, user: UserSimulator, user_system: str, conv: list, toolset, ctx,
-                   cfg: FCConfig, usage: dict) -> tuple[list[dict], dict]:
+                   cfg: FCConfig, usage: dict, seeds: Seeds | None = None) -> tuple[list[dict], dict]:
     """User simulator <-> assistant tool loop. Returns (conversation, info)."""
     ep = EpisodeConfig(max_turns=cfg.max_tool_rounds, max_context_tokens=cfg.max_context_tokens,
                        max_tokens_per_turn=cfg.max_tokens_per_turn, max_calls_per_turn=cfg.max_calls_per_turn)
     info: dict = {"segments": [], "end": None, "user_problems": []}
     users: list[str] = []
     for _ in range(cfg.max_user_turns):
-        ut = await user.next_message(user_system, conv)
+        ut = await user.next_message(user_system, conv, seed=seeds("user") if seeds else None)
         add_usage(usage.setdefault("user_sim", {}), ut.usage)
         if ut.done:
             info["end"] = "user_done"
@@ -387,10 +394,11 @@ def _date_line(seed: int) -> str:
 
 async def run_fc_item(item: Mapping[str, Any], teacher: TeacherConfig, client: OpenAIClient, user: UserSimulator,
                       cfg: FCConfig, tool_client: OpenAIClient | None = None, tool_sampling: Mapping | None = None,
-                      judge: GoalJudge | None = None) -> dict:
+                      judge: GoalJudge | None = None, seed: int = 0) -> dict:
     """One conversation for a pool item ({"kind": mock | sim | mockapi, ...}) -> record (tool_common layout)."""
     usage: dict = {}
     kind = item["kind"]
+    seeds = Seeds(item["id"], teacher.name, seed)
     rec: dict = {"id": f"{item['id']}:{teacher.name}", "item_id": item["id"], "generator": f"fc_{kind}",
                  **teacher_meta(teacher), "domain": "tool", "licence": None, "meta": {}, "error": None}
     seed = int(item.get("seed", 0))
@@ -403,7 +411,7 @@ async def run_fc_item(item: Mapping[str, Any], teacher: TeacherConfig, client: O
         ctx = ToolContext()
     elif kind == "sim":
         sc = item["scenario"]
-        sim = ToolSimulator(tool_client or client, sc, tool_sampling)
+        sim = ToolSimulator(tool_client or client, sc, tool_sampling, seeds=seeds)
         toolset, schemas = sim.toolset(), sim.schemas()
         system, persona, goal = sc["system_prompt"], sc["persona"], sc["user_goal"]
         follow, known = list(sc.get("follow_ups") or []), dict(sc.get("user_facts") or {})
@@ -425,10 +433,11 @@ async def run_fc_item(item: Mapping[str, Any], teacher: TeacherConfig, client: O
     if cfg.date_line:
         system = system + _date_line(seed)
     conv = [{"role": "system", "content": system_with_tools(system, schemas)}]
-    iface = TeacherInterface(client, schemas, teacher.sampling, teacher.extra_body, teacher.send_reasoning)
+    iface = SeededInterface(client, schemas, teacher.sampling, teacher.extra_body, teacher.send_reasoning,
+                            seeds=seeds)
     user_system = user.system(persona, goal, follow, known)
     try:
-        conv, info = await converse(iface, user, user_system, conv, toolset, ctx, cfg, usage)
+        conv, info = await converse(iface, user, user_system, conv, toolset, ctx, cfg, usage, seeds)
     except Exception as exc:  # server gone, ...: recorded, the item can be retried
         rec.update(error=repr(exc)[:500], keep=False, usage=usage)
         return rec
@@ -449,7 +458,7 @@ async def run_fc_item(item: Mapping[str, Any], teacher: TeacherConfig, client: O
             verify["ok"] = False
         elif judge is not None:
             try:
-                ok, why = await judge(sc["success_criteria"], conv)
+                ok, why = await judge(sc["success_criteria"], conv, seed=seeds("judge"))
             except Exception as exc:
                 ok, why = None, f"judge error {exc!r}"[:300]
             verify["ok"], verify["info"]["judge"] = ok, why
@@ -460,7 +469,11 @@ async def run_fc_item(item: Mapping[str, Any], teacher: TeacherConfig, client: O
         r, vinfo = await compute_reward(item["task"]["verifier"], visible=text, finish_reason="stop",
                                         think_closed=True, call_log=ctx.call_log, mock_state=ctx.mock_api.state)
         verify = {"ok": r >= 1.0 - 1e-9, "reward": r, "info": vinfo}
+    conv, leaks = finalize(conv)
     reasons, stats = check_conversation(conv, schemas, cfg.filters)
+    if leaks:
+        reasons.append("host_leak")
+        stats["host_leaks"] = leaks[:10]
     if info["end"] not in ("user_done", "max_user_turns"):
         reasons.append(f"end_{info['end']}")
     if verify["ok"] is False:

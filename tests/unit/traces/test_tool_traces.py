@@ -444,3 +444,83 @@ def test_pi_through_retrying_proxy_survives_teacher_failures(tmp_path):
     assert n["k"] == 4 and proxy.requests == 2 and proxy.failures == 0      # 2 pi requests, 2 upstream failures
     assert proxy.log[0]["request"]["tools"][0]["function"]["name"] in {"read", "bash", "edit", "write"}
     assert "Listed the files." in rec["conversation"][-1]["content"]
+
+
+# ------------------------------------------------------------------------------------------------ host leaks / seeds
+
+def test_scrubber_rewrites_and_rejects_planted_host_details(tmp_path):
+    import getpass
+    import socket
+
+    from oellm_autoexp.traces.tool_scrub import Scrubber, scrub
+
+    user, host, home = getpass.getuser(), socket.gethostname(), os.path.expanduser("~")
+    ws = str(tmp_path / "ep_x")
+    planted = (f"drwxr-xr-x 2 {user} {user} 4096 Dec 1 a\n{ws}/notes/a.txt\n{sys.prefix}/lib/python3.11/os.py\n"
+               f"{home}/.ssh\nuid=1000({user})\n{host}\n")
+    conv = [{"role": "user", "content": "list"}, {"role": "tool", "content": planted},
+            {"role": "assistant", "content": f"Found it in {ws}/notes/a.txt (owner {user})."}]
+    out, leaks = scrub(conv, {ws: "/workspace"})
+    text = "\n".join(m["content"] for m in out)
+    assert not leaks, leaks
+    assert "drwxr-xr-x 2 user user" in text and "/workspace/notes/a.txt" in text and "/opt/conda/lib" in text
+    assert "/home/user/.ssh" in text and "uid=1000(user)" in text
+    assert user not in text.split() and home not in text and ws not in text
+    # what scrubbing cannot map is a hard reject
+    s = Scrubber.for_host()
+    for bad in ["/gpfs/projects/ehpc533/users/x/a.py", "eit847786", "alogin2.bsc.es", "/e/scratch/x",
+                "/tmp/claude-1000/abc"]:
+        assert s.leaks(s.text(f"see {bad}")), bad
+    assert s.leaks("/home/korbip/.miniconda3/bin/python")                     # raw (unscrubbed) host path
+    # export refuses a record that still leaks
+    stats = {}
+    rec = {"id": "r", "generator": "env", "teacher": "t", "tools": [], "keep": True,
+           "conversation": [{"role": "user", "content": "x"}, {"role": "assistant", "content": "at /gpfs/x"}]}
+    assert export_row(rec, stats=stats) is None and stats["host_leak"] == 1
+
+
+def test_seeds_distinct_per_call_record_and_attempt(mock_client_cls):
+    from oellm_autoexp.traces.tool_common import Seeds
+    from oellm_autoexp.traces.tool_conversations import FCConfig, run_fc_item
+    from oellm_autoexp.traces.user_sim import UserSimulator
+
+    it = next(i for i in td.pool_items(200, seed=5) if i["domain"] == "smart_home")
+    seen = []
+
+    def pol(messages, n, sampling, tools):
+        seen.append((sampling or {}).get("seed"))
+        return _fc_policy({"answer": ["ok", "done"]})(messages, n, sampling, tools)
+    client = mock_client_cls(pol)
+    asyncio.run(run_fc_item(it, T, client, UserSimulator(client), FCConfig(), seed=0))
+    first = list(seen)
+    assert first and None not in first and len(set(first)) == len(first)    # every request its own seed
+    seen.clear()
+    asyncio.run(run_fc_item(it, T, client, UserSimulator(client), FCConfig(), seed=1))
+    assert not set(seen) & set(first)                                          # another attempt, other seeds
+    a, b = Seeds("x", 0), Seeds("x", 0)
+    assert [a("u"), a("u")] == [b("u"), b("u")] and Seeds("y", 0)("u") != Seeds("x", 0)("u")
+
+
+def test_proxy_injects_distinct_seeds():
+    import fake_teacher
+    from oellm_autoexp.traces import pi_harness as ph
+    from oellm_autoexp.traces.client import OpenAIClient
+
+    srv, url = fake_teacher.serve(lambda body: {"content": "hi"})
+
+    async def go():
+        proxy = ph.TeacherProxy(OpenAIClient(url, "teacher"), seed=7)
+        purl = await proxy.start()
+        c = OpenAIClient(purl, "teacher")
+        body = [{"role": "user", "content": "same"}]
+        for _ in range(2):
+            await c.chat(body)
+        await c.chat([{"role": "user", "content": "other"}])
+        await c.aclose()
+        await proxy.close()
+    try:
+        asyncio.run(go())
+    finally:
+        srv.shutdown()
+    seeds = [b["seed"] for b in srv.requests_log]
+    assert len(seeds) == 3 and len(set(seeds)) == 3                            # a repeated request gets a new seed

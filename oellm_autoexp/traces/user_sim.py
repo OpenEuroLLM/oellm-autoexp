@@ -109,13 +109,14 @@ class UserSimulator:
                 + "\n"
         return SYSTEM.format(persona=persona, goal=goal, follow_ups=fu, known=kn, done=DONE)
 
-    async def next_message(self, system: str, conversation: Sequence[Mapping[str, Any]]) -> UserTurn:
+    async def next_message(self, system: str, conversation: Sequence[Mapping[str, Any]],
+                           seed: int | None = None) -> UserTurn:
         # the simulator's view always opens with a user-side cue (chat templates want a user turn first)
         msgs = [{"role": "system", "content": system}, {"role": "user", "content": FIRST_TURN}] + \
             user_view(conversation)
         if msgs[-1]["role"] == "assistant":  # the assistant said nothing visible
             msgs.append({"role": "user", "content": "(no reply)"})
-        res = await self.client.chat(msgs, n=1, sampling=self.sampling, extra_body=self.extra_body)
+        res = await self.client.chat(msgs, n=1, sampling=self._smp(seed), extra_body=self.extra_body)
         ch = res.choices[0]
         content = ch.content or ""
         if ch.reasoning is None:
@@ -133,11 +134,14 @@ class UserSimulator:
         text, ok, _usage = await self.rephrase_u(persona, request, must_keep)
         return text, ok
 
-    async def rephrase_u(self, persona: str, request: str, must_keep: Sequence[str] = ()
+    def _smp(self, seed: int | None) -> dict:
+        return {**self.sampling, "seed": int(seed)} if seed is not None else dict(self.sampling)
+
+    async def rephrase_u(self, persona: str, request: str, must_keep: Sequence[str] = (), seed: int | None = None
                          ) -> tuple[str, bool, dict]:
         """rephrase() + the request's token usage."""
         res = await self.client.chat([{"role": "user", "content": REPHRASE.format(persona=persona, request=request)}],
-                                     n=1, sampling=self.sampling, extra_body=self.extra_body)
+                                     n=1, sampling=self._smp(seed), extra_body=self.extra_body)
         ch = res.choices[0]
         content = ch.content or ""
         if ch.reasoning is None:

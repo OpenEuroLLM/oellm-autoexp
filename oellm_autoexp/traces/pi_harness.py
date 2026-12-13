@@ -43,7 +43,8 @@ from oellm_autoexp.rl.sandbox import Sandbox, Workspace
 
 from .agentic import render_assistant
 from .generate import TeacherConfig
-from .tool_common import add_usage, teacher_meta
+from .schema import stable_hash
+from .tool_common import add_usage, finalize, teacher_meta
 from .tool_domains import PERSONAS
 from .tool_filters import FilterConfig, check_conversation
 from .user_sim import UserSimulator
@@ -141,7 +142,7 @@ def make_sandbox(cfg: PiConfig) -> Sandbox:
 
 def pi_argv(cfg: PiConfig, root_in_sb: str, prompt: str, cont: bool) -> list[str]:
     env = [f"PI_CODING_AGENT_DIR={root_in_sb}/agent", "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1", "PI_TELEMETRY=0",
-           f"HOME={root_in_sb}", "NO_COLOR=1", "TERM=dumb"]
+           f"HOME={root_in_sb}", "NO_COLOR=1", "TERM=dumb", "USER=user", "LOGNAME=user", "HOSTNAME=sandbox"]
     argv = ["/usr/bin/env", "-C", f"{root_in_sb}/project", *env, cfg.node, cfg.cli, "-p", *PI_FLAGS,
             "--session-dir", f"{root_in_sb}/sessions", "--model", f"{cfg.provider}/{cfg.model}",
             "--thinking", cfg.thinking, "--tools", cfg.tools]
@@ -271,8 +272,10 @@ class TeacherProxy:
     for (role, reasoning, content, tool-call and finish chunks, usage). Also a single place that sees every exact
     request: ``log`` keeps (request, response) pairs when ``keep_log``."""
 
-    def __init__(self, client, keep_log: bool = False):
+    def __init__(self, client, keep_log: bool = False, seed: int = 0):
         self.client = client
+        self.seed = seed
+        self._seen: dict = {}
         self.keep_log = keep_log
         self.log: list = []
         self.server = None
@@ -335,6 +338,10 @@ class TeacherProxy:
             stream = bool(req.pop("stream", False))
             include_usage = bool((req.pop("stream_options", None) or {}).get("include_usage"))
             self.requests += 1
+            if "seed" not in req:  # per-request seed: hash(conversation so far, repeat count, run seed)
+                key = stable_hash(json.dumps(req.get("messages"), sort_keys=True, ensure_ascii=False))
+                self._seen[key] = self._seen.get(key, 0) + 1
+                req["seed"] = stable_hash(key, self._seen[key], self.seed) % (1 << 31)
             if stream:  # headers now + SSE comments while the teacher works: pi's idle timer never fires
                 writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
                              b"Connection: close\r\n\r\n")
@@ -431,7 +438,8 @@ async def run_pi_session(session: Mapping[str, Any], teacher: TeacherConfig, cfg
         for i, seg in enumerate(session["segments"]):
             prompt, rephrased = seg["prompt"], False
             if i > 0 and user is not None and cfg.rephrase:
-                prompt, rephrased, u = await user.rephrase_u(persona, prompt, seg.get("must_keep") or [])
+                prompt, rephrased, u = await user.rephrase_u(persona, prompt, seg.get("must_keep") or [],
+                                                             seed=stable_hash(rec["id"], "user", i) % (1 << 31))
                 add_usage(usage.setdefault("user_sim", {}), u)
             res = await sandbox.run(pi_argv(cfg, in_sb, prompt, cont=i > 0), ws, timeout=cfg.invoke_timeout_s)
             entries = read_session(root / "sessions")
@@ -489,10 +497,15 @@ async def run_pi_session(session: Mapping[str, Any], teacher: TeacherConfig, cfg
         return rec
     ws.cleanup()
     reasons += cinfo["problems"]
+    conv, leaks = finalize(conv, {str(root / "project"): CANON_PROJECT, str(root): CANON_HOME})
+    if leaks:
+        reasons.append("host_leak")
     filt, stats = check_conversation(conv, schemas, cfg.filters, tool_error_flags=cinfo["tool_error_flags"])
     stats["tool_errors"] = sum(cinfo["tool_error_flags"])   # pi's isError (failed commands, bad edits)
     reasons += filt
     stats["recovered"] = bool(ok and stats.get("tool_errors", 0) > 0)
+    if leaks:
+        stats["host_leaks"] = leaks[:10]
     stats["segments"] = len(segs)
     rec["meta"]["pi_models"] = cinfo["models"]
     rec["meta"]["pi_system_updates"] = cinfo["system_updates"]

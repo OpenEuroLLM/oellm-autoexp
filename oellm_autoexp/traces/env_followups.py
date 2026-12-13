@@ -30,7 +30,7 @@ from oellm_autoexp.rl.tools import ToolContext, build_toolset, expand_tool_names
 from .agentic import DEFAULT_TOOL_SYSTEM, TeacherInterface
 from .client import OpenAIClient
 from .generate import TeacherConfig
-from .tool_common import add_usage, assistant_segment, teacher_meta
+from .tool_common import Seeds, SeededInterface, add_usage, assistant_segment, finalize, teacher_meta
 from .tool_conversations import GoalJudge
 from .tool_domains import PERSONAS
 from .tool_filters import FilterConfig, check_conversation
@@ -88,6 +88,9 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
     toolset = build_toolset(names)
     schemas = toolset.schemas()
     sb_cfg = dict(sandbox_config or {})
+    # neutral identity inside the sandbox (whoami / $USER / $HOSTNAME); ls -l names are scrubbed afterwards
+    sb_cfg["env"] = {"USER": "user", "LOGNAME": "user", "HOSTNAME": "sandbox", **(sb_cfg.get("env") or {})}
+    seeds = Seeds(session["id"], teacher.name, seed)
     needs_exec = any(n in toolset for n in ("bash", "python")) or any(
         (s.get("verifier") or {}).get("type") in ("command", "code") for s in session["segments"])
     sandbox = shared_sandbox(sb_cfg) if needs_exec else None
@@ -98,7 +101,8 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
     ctx = ToolContext(workspace=ws, sandbox=sandbox, web=web)
     system = cfg.system or DEFAULT_TOOL_SYSTEM
     conv: list = [{"role": "system", "content": system_with_tools(system, schemas)}]
-    iface = TeacherInterface(client, schemas, teacher.sampling, teacher.extra_body, teacher.send_reasoning)
+    iface = SeededInterface(client, schemas, teacher.sampling, teacher.extra_body, teacher.send_reasoning,
+                            seeds=seeds)
     ep = EpisodeConfig(max_turns=cfg.max_tool_rounds, max_context_tokens=cfg.max_context_tokens,
                        max_tokens_per_turn=cfg.max_tokens_per_turn, max_calls_per_turn=cfg.max_calls_per_turn)
     persona = rng.choice(PERSONAS)
@@ -110,7 +114,8 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
             prompt = seg["prompt"]
             rephrased = False
             if i > 0 and user is not None and cfg.rephrase:
-                prompt, rephrased, u = await user.rephrase_u(persona, prompt, seg.get("must_keep") or [])
+                prompt, rephrased, u = await user.rephrase_u(persona, prompt, seg.get("must_keep") or [],
+                                                             seed=seeds("user"))
                 add_usage(usage.setdefault("user_sim", {}), u)
             conv = conv + [{"role": "user", "content": prompt}]
             n0 = len(iface.calls)
@@ -139,7 +144,7 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
             _cleanup(ws, seg.get("cleanup"))
         free_ok = None
         if ok and user is not None and rng.random() < cfg.free_followup:
-            ut = await user.next_message(user.system(persona, FREE_GOAL), conv)
+            ut = await user.next_message(user.system(persona, FREE_GOAL), conv, seed=seeds("user"))
             add_usage(usage.setdefault("user_sim", {}), ut.usage)
             prev = [m["content"] for m in conv if m["role"] == "user"]
             if not ut.done and not user_message_problems(ut.text, prev):
@@ -147,7 +152,7 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
                                                    ctx, ep)
                 if s.stop_reason == "answer":
                     if judge is not None:
-                        free_ok, why = await judge(FREE_CRITERIA, conv2)
+                        free_ok, why = await judge(FREE_CRITERIA, conv2, seed=seeds("judge"))
                     if free_ok or (free_ok is None and cfg.keep_unverified_free):
                         conv = conv2
                         segs.append({**dataclasses.asdict(s), "free": True, "judge": free_ok})
@@ -155,8 +160,13 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
         rec.update(error=repr(exc)[:500], keep=False, usage=usage)
         ws.cleanup()
         return rec
+    ws_root = str(ws.root)
     ws.cleanup()
+    conv, leaks = finalize(conv, {ws_root: "/workspace"})
     filt, stats = check_conversation(conv, schemas, cfg.filters)
+    if leaks:
+        filt.append("host_leak")
+        stats["host_leaks"] = leaks[:10]
     n_invalid = sum(s.get("invalid_calls", 0) for s in segs)
     if n_invalid:
         filt.append("invalid_calls")

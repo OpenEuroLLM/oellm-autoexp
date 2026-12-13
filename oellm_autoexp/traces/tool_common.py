@@ -27,7 +27,50 @@ from .agentic import TeacherInterface, _as_dict
 from .client import OpenAIClient
 from .convert import Rejected, to_sft_row
 from .generate import TeacherConfig
+from .schema import stable_hash
 from .tool_filters import _split
+from .tool_scrub import default_scrubber, scrub
+
+
+class Seeds:
+    """Per-request seeds: hash(record key..., role, call counter). A deterministic server returns the same sample
+    for an identical request; every teacher call of a record (assistant turns, user / tool simulator, designer,
+    judge, re-asks) gets its own seed, and the run's ``--seed`` (the attempt) is part of the key."""
+
+    def __init__(self, *key):
+        self.key = key
+        self.n = 0
+
+    def __call__(self, role: str) -> int:
+        self.n += 1
+        return stable_hash(*self.key, role, self.n) % (1 << 31)
+
+
+def with_seed(sampling: Mapping | None, seed: int | None) -> dict:
+    out = dict(sampling or {})
+    if seed is not None:
+        out["seed"] = int(seed)
+    return out
+
+
+class SeededInterface(TeacherInterface):
+    """agentic.TeacherInterface with a fresh per-request seed for every assistant turn."""
+
+    def __init__(self, *a, seeds: Seeds | None = None, **kw):
+        super().__init__(*a, **kw)
+        self.seeds = seeds
+        self._base = dict(self.sampling)
+
+    async def agenerate(self, request):
+        if self.seeds is not None:
+            self.sampling = with_seed(self._base, self.seeds("assistant"))
+        return await super().agenerate(request)
+
+
+def finalize(conv: Sequence[Mapping[str, Any]], workspace_paths: Mapping[str, str] | None = None
+             ) -> tuple[list[dict], list[str]]:
+    """Host-detail scrub (tool_scrub.py) of a finished conversation -> (conversation, leaks left)."""
+    return scrub(conv, workspace_paths)
 
 
 def make_client(tc: TeacherConfig, max_retries: int = 8) -> OpenAIClient:
@@ -78,6 +121,11 @@ def export_row(rec: Mapping[str, Any], mode: str = "think", identity: str = "dro
     """Kept record -> SFT row {"id", "source", "messages", "meta"}; None when convert rejects it (counted)."""
     stats = stats if stats is not None else {}
     conv = [dict(m) for m in rec["conversation"]]
+    leaks = default_scrubber().leaks(conv)
+    if leaks:  # hard reject: host details must never reach the training data
+        key = "host_leak"
+        stats[key] = stats.get(key, 0) + 1
+        return None
     block = render_tools_block(rec["tools"]) if rec.get("tools") else None
     if block and conv and conv[0]["role"] == "system" and conv[0]["content"].endswith(block):
         # cut exactly our appended block (a pi system prompt has its own "<tools>" section, which convert's
