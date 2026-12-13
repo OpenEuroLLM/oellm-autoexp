@@ -182,7 +182,8 @@ groups:
     desc: >-
       masked chat / SFT data, assistant-only loss (.lossmask sidecars, --dataloader-loss-mask-sidecar): the SFT blocks
       of README §5.2 inside the anneal. New conversations: scripts/posttrain/anneal/build_chat_mask_data.py
-      (-> anneal_sources/chat_sft/<block>/<dataset>/*_text_document); the v8 agent / reasoning SFT sets already in
+      (-> anneal_sources/chat_sft_v1/<block>/<dataset>/*_text_document; v1 = mode flag + bad-target drops,
+      datasets.md §6; chat_sft/ = the v0 build, kept for reference); the v8 agent / reasoning SFT sets already in
       the mix: masked views by scripts/posttrain/anneal/mask_chatml_shards.py (-> v8ml-fresh-masked/s3). The
       fractions are README §5.2's block shares (renormalized over the extras that exist).
     sources: {}
@@ -193,36 +194,36 @@ groups:
         max_epochs: 4.0                   # large reasoning / agent SFT pools
         todo: data                        # mask_chatml_shards.py over the fresh views of G4's ChatML SFT sets
       - name: CH_B1_general_chat
-        glob: anneal_sources/chat_sft/B1_general/*/*_text_document.idx
+        glob: anneal_sources/chat_sft_v1/B1_general/*/*_text_document.idx
         group_fraction: 0.14
         todo: data
       - name: CH_B2_reasoning_traces
-        glob: anneal_sources/chat_sft/B2_reasoning/*/*_text_document.idx
+        glob: anneal_sources/chat_sft_v1/B2_reasoning/*/*_text_document.idx
         group_fraction: 0.245
         max_epochs: 4.0                   # large verified reasoning pools
         todo: data                        # teacher traces (docs/nucleus_hybrid_posttraining/teacher_traces.md)
       - name: CH_B3_instruction_following
-        glob: anneal_sources/chat_sft/B3_if/*/*_text_document.idx
+        glob: anneal_sources/chat_sft_v1/B3_if/*/*_text_document.idx
         group_fraction: 0.056
         todo: data
       - name: CH_B4_rc_abstention
-        glob: anneal_sources/chat_sft/B4_rc/*/*_text_document.idx
+        glob: anneal_sources/chat_sft_v1/B4_rc/*/*_text_document.idx
         group_fraction: 0.049
         todo: data
       - name: CH_B5_tool_use
-        glob: anneal_sources/chat_sft/B5_tools/*/*_text_document.idx
+        glob: anneal_sources/chat_sft_v1/B5_tools/*/*_text_document.idx
         group_fraction: 0.084
         todo: data
       - name: CH_B6_multilingual
-        glob: anneal_sources/chat_sft/B6_multilingual/*/*_text_document.idx
+        glob: anneal_sources/chat_sft_v1/B6_multilingual/*/*_text_document.idx
         group_fraction: 0.084
         todo: data
       - name: CH_B7_long_context
-        glob: anneal_sources/chat_sft/B7_long/*/*_text_document.idx
+        glob: anneal_sources/chat_sft_v1/B7_long/*/*_text_document.idx
         group_fraction: 0.028
         todo: data
       - name: CH_B8_safety
-        glob: anneal_sources/chat_sft/B8_safety/*/*_text_document.idx
+        glob: anneal_sources/chat_sft_v1/B8_safety/*/*_text_document.idx
         group_fraction: 0.014
         todo: data
 
