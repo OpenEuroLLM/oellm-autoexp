@@ -13,6 +13,11 @@ logged iteration, the position, the blended sample index the sampler serves ther
 pieces (dataset, document, virtual offset, owned length). The pieces of a slot sum to seq_length.
 
 Nothing here is specific to 49000 / 50000: --from-ckpt is any checkpoint iteration inside the phase.
+
+--skip-chat leaves out the slots of datasets with a loss-mask sidecar (<prefix>.lossmask.json): the single-phase
+anneal's masked chat samples are planned by scripts/posttrain/anneal/build_chat_packing_plan.py (whole
+conversations), so text plans built from this stream replace only the text samples and both plan sets can be passed
+to --packing-plan-path together (disjoint samples).
 """
 
 from __future__ import annotations
@@ -60,6 +65,8 @@ def main() -> None:
     ap.add_argument("--preload-threads", type=int, default=32)
     ap.add_argument("--task-rank", type=int, default=0, help="this task extracts chunks rank, rank + world, ...")
     ap.add_argument("--task-world", type=int, default=1)
+    ap.add_argument("--skip-chat", action="store_true",
+                    help="leave out the slots of datasets with a .lossmask sidecar (planned by the chat-aware builder)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -122,6 +129,7 @@ _CTX = None
 
 def _extract_chunk(c: tuple[int, int]) -> str:
     sampler, stream, entry, a = _CTX
+    skip = {d for d, p in enumerate(entry.prefixes) if os.path.exists(p + ".lossmask.json")} if a.skip_chat else set()
     c0, c1 = c
     path = stream_dir(a.out, c0, c1)
     t0 = time.time()
@@ -131,6 +139,8 @@ def _extract_chunk(c: tuple[int, int]) -> str:
         bidx = sampler.step_after(ck)
         for pos, b in enumerate(bidx.tolist()):
             ds, pieces = stream.pieces(b)
+            if ds in skip:
+                continue
             slot_iter.append(ck + 1)
             slot_pos.append(pos)
             slot_bidx.append(b)
@@ -148,7 +158,8 @@ def _extract_chunk(c: tuple[int, int]) -> str:
     }
     assert len(np.unique(arrays["slot_bidx"])) == len(slot_bidx), "a sample is served twice in the range"
     save_stream(path, arrays, {"from_ckpt": c0, "to_ckpt": c1, "blend_md5": entry.blend_md5,
-                               "seq_length": a.seq_length, "global_batch_size": a.global_batch_size})
+                               "seq_length": a.seq_length, "global_batch_size": a.global_batch_size,
+                               "skip_chat": bool(a.skip_chat)})
     n = len(seg_ds)
     return (f"{path}: {len(slot_bidx)} slots, {n} pieces ({n / len(slot_bidx):.1f}/sequence), "
             f"{time.time() - t0:.0f} s")

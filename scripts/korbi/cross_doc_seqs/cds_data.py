@@ -282,7 +282,11 @@ class BlendStream:
         """(dataset, [(doc, virtual offset, length), ...]) of blended sample ``bidx``: its first
         ``seq`` (owned) tokens; the extra label token is left out."""
         ds = int(self.dataset_index[bidx])
-        dsi = int(self.dataset_sample_index[bidx])
+        return ds, self.dataset_pieces(ds, int(self.dataset_sample_index[bidx]))
+
+    def dataset_pieces(self, ds: int, dsi: int) -> list[tuple[int, int, int]]:
+        """[(doc, virtual offset, length), ...] of sample ``dsi`` of GPTDataset ``ds`` (its owned
+        ``seq`` tokens), also for samples the blend never draws (dsi >= the blend's count)."""
         doc_index, sample_index, shuffle_index = self._arrays(ds)
         lens = self.tokens[ds].lengths
         i = int(shuffle_index[dsi])
@@ -302,8 +306,8 @@ class BlendStream:
         doc, off, n = out[-1]
         out[-1] = (doc, off, n - 1)
         out = [p for p in out if p[2] > 0]
-        assert sum(p[2] for p in out) == self.seq, (bidx, out)
-        return ds, out
+        assert sum(p[2] for p in out) == self.seq, (ds, dsi, out)
+        return out
 
     def read(self, ds: int, doc: int, off: int, n: int, bos_id: int | None) -> np.ndarray:
         """Tokens of a piece in virtual coordinates (BOS = ``bos_id`` at offset 0 with add_bos)."""
