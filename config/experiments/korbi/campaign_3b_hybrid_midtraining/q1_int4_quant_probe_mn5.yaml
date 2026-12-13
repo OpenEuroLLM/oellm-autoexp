@@ -1,0 +1,32 @@
+# @package _global_
+# Q1 (2026-12-13): int4 storage of the routed experts and the Engram tables on the latest v4b export, as paired
+# validation-NLL changes against the FP8 export (scripts/korbi/campaign_midtraining/quant_probe.py: RTN / clip /
+# batched GPTQ, FP8-kept layers 0-2 + most damaged experts, per-layer-group sensitivity, Engram fp8 / int4).
+# One H100 node on MareNostrum's dev queue (acc_debug, 2 h); no pool host was idle:
+#
+#   scripts/korbi/mn5_autoexp_bg.sh q1quant scripts/run_autoexp.py \
+#       --config-name experiments/korbi/campaign_3b_hybrid_midtraining/q1_int4_quant_probe_mn5 --yes
+defaults:
+  - ../hybrid_speed/kernel_tests_mn5
+  - _self_
+
+aux:
+  name: q1_int4_v4b_105000
+  export: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_105000
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/campaign_midtraining/${aux.name}
+  # eval: 4 batches per domain from the tail (16 x 2k short, 1 x 64k long_64k); calibration: 1 x 16 x 2k per short
+  # domain from the head (164k tokens, ~2.3k per expert)
+  args: "--seq-len 2048 --rows 16 --eval-batches 4 --calib-batches 1 --keep-frac 0.01 --keep-first 3"
+  dev_queue: true
+  tests: ""
+  bench: "bash scripts/korbi/campaign_midtraining/run_hf_probe_mn5.sh quant_probe.py ${aux.export} ${aux.out} ${aux.args}"
+
+job:
+  name: campaign_mid_${aux.name}
+  base_output_dir: "${oc.env:OUTPUT_DIR,'./output'}/campaign_midtraining/${aux.name}"
+  est_step_time_s: 6600
+
+slurm:
+  sbatch:
+    time: "02:00:00"
+    exclude: ${oc.exclude_nodes:${oc.env:MN5_EXCLUDE_NODES,/gpfs/projects/ehpc533/users/korbip/hybrid_v019/mn5_exclude_nodes.txt}}

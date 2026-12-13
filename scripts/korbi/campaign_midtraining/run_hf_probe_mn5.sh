@@ -26,7 +26,7 @@ done
 D=/gpfs/projects/ehpc533/users/korbip/data/v8ml-valid
 DATA_ARGS=()
 case "$PROBE" in
-  router_probe.py|ced_probe.py)  # the fixed validation sets as data
+  router_probe.py|ced_probe.py|quant_probe.py)  # the fixed validation sets as data
     DATA=""
     for s in web_en multilingual code math reasoning long_64k; do DATA="$DATA${DATA:+,}$s=$D/${s}_text_document"; done
     DATA_ARGS=(--data "$DATA" --long long_64k) ;;
