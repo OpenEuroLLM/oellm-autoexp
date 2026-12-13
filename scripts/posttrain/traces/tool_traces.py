@@ -181,6 +181,9 @@ async def _run(a):
         pcfg = ph.PiConfig.from_dict(pcfg_d)
         if not pcfg.node or not pcfg.pi_root:
             raise SystemExit("pi: node / pi package not found (--pi-node, --pi-root, $OELLM_PI_NODE/_ROOT)")
+        if pcfg.proxy:  # pi talks to a local retrying proxy (the sandbox may connect to its port only)
+            proxy = ph.TeacherProxy(tc.make_client(teacher, a.max_retries))
+            pcfg.base_url = await proxy.start()
         sandbox = ph.make_sandbox(pcfg)
         print(f"[tool_traces] pi {ph.pi_version(pcfg.pi_root)} node={pcfg.node} sandbox={sandbox.backend}",
               flush=True)

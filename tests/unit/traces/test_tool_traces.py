@@ -384,3 +384,63 @@ def test_pi_harness_end_to_end_in_sandbox(tmp_path):
     assert names == {"read", "bash", "edit", "write"}
     # the model saw only the teacher port: one request per assistant turn
     assert len(srv.requests_log) == rec["stats"]["assistant_turns"]
+
+
+@pytest.mark.skipif(not (shutil.which("node") or os.environ.get("OELLM_PI_NODE")), reason="node not installed")
+def test_pi_through_retrying_proxy_survives_teacher_failures(tmp_path):
+    """Teacher answers 500 / drops the connection on some requests (a restart): the proxy retries, pi never sees it."""
+    import socket
+    import threading
+    from http.server import ThreadingHTTPServer
+
+    import fake_teacher
+    from oellm_autoexp.traces import pi_harness as ph
+    from oellm_autoexp.traces.client import OpenAIClient
+    from oellm_autoexp.traces.tool_sessions import make_sessions
+
+    node, root = ph.detect_node()
+    if not root:
+        pytest.skip("pi package not installed")
+    s = make_sessions(1, seed=3, families={"fs_chain": 1.0})[0]
+    s["segments"] = s["segments"][:1]
+
+    def policy(body):
+        if any(m["role"] == "tool" for m in body["messages"]):
+            return {"reasoning": "done", "content": "Listed the files."}
+        return {"reasoning": "look", "content": "", "tool_calls": [{"name": "bash", "arguments": {"command": "ls"}}]}
+    n = {"k": 0}
+    H = fake_teacher.make_handler(policy, [])
+
+    class Flaky(H):
+        def do_POST(self):
+            n["k"] += 1
+            if n["k"] == 2:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self._json(500, {"error": {"message": "EngineCore encountered an issue."}})
+                return
+            if n["k"] == 3:
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.connection.shutdown(socket.SHUT_RDWR)
+                self.close_connection = True
+                return
+            return super().do_POST()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Flaky)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    async def go():
+        client = OpenAIClient(f"http://127.0.0.1:{srv.server_address[1]}/v1", "teacher", max_retries=4)
+        proxy = ph.TeacherProxy(client, keep_log=True)
+        url = await proxy.start()
+        cfg = ph.PiConfig(node=node, pi_root=root, base_url=url, rephrase=False, invoke_timeout_s=120)
+        rec = await ph.run_pi_session(s, T, cfg, ph.make_sandbox(cfg), workspace_root=str(tmp_path / "pi"))
+        await proxy.close()
+        return rec, proxy
+    try:
+        rec, proxy = asyncio.run(go())
+    finally:
+        srv.shutdown()
+    assert rec["error"] is None and rec["verify"]["segments"][0]["rc"] == 0
+    assert [m["role"] for m in rec["conversation"]] == ["system", "user", "assistant", "tool", "assistant"]
+    assert n["k"] == 4 and proxy.requests == 2 and proxy.failures == 0      # 2 pi requests, 2 upstream failures
+    assert proxy.log[0]["request"]["tools"][0]["function"]["name"] in {"read", "bash", "edit", "write"}
+    assert "Listed the files." in rec["conversation"][-1]["content"]

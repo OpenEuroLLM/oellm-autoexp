@@ -78,6 +78,7 @@ class PiConfig:
     cpu_time_s: int = 1800
     memory_mb: int = 16384
     rephrase: bool = True
+    proxy: bool = True                       # pi -> local TeacherProxy -> teacher (retries, replicas); else direct
     retries: int = 12                        # pi agent-level retries (5 s doubling, capped at 60 s: ~9 min)
     sandbox: dict = dataclasses.field(default_factory=dict)  # extra SandboxConfig keys (backend, require, ...)
     filters: FilterConfig = dataclasses.field(default_factory=lambda: FilterConfig(
@@ -255,6 +256,129 @@ def session_to_conversation(entries: Sequence[dict], norm=lambda s: s) -> tuple[
     conv.insert(0, {"role": "system", "content": system_with_tools(norm(system), schemas)})
     info["models"] = sorted(x for x in info["models"] if x)
     return conv, schemas, info
+
+
+# ------------------------------------------------------------------------------------------------ teacher proxy
+
+class TeacherProxy:
+    """Local OpenAI-compatible endpoint for pi (the only port its sandbox may reach). Each chat request goes to the
+    teacher NON-streaming through ``OpenAIClient`` (replicas, retries with backoff on connection errors / 5xx, so a
+    teacher restart or a dropped tunnel never ends a pi session), and the reply is re-emitted as the SSE stream pi asked
+    for (role, reasoning, content, tool-call and finish chunks, usage). Also a single place that sees every exact
+    request: ``log`` keeps (request, response) pairs when ``keep_log``."""
+
+    def __init__(self, client, keep_log: bool = False):
+        self.client = client
+        self.keep_log = keep_log
+        self.log: list = []
+        self.server = None
+        self.port = None
+        self.requests = 0
+        self.failures = 0
+
+    async def start(self, host: str = "127.0.0.1", port: int = 0) -> str:
+        import asyncio
+
+        self.server = await asyncio.start_server(self._handle, host, port)
+        self.port = self.server.sockets[0].getsockname()[1]
+        return f"http://{host}:{self.port}/v1"
+
+    async def close(self) -> None:
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+
+    async def _read(self, reader):
+        line = await reader.readline()
+        if not line:
+            return None, None, None
+        method, path, _ = line.decode("latin-1").split(" ", 2)
+        headers = {}
+        while True:
+            h = await reader.readline()
+            if h in (b"\r\n", b"\n", b""):
+                break
+            k, _, v = h.decode("latin-1").partition(":")
+            headers[k.strip().lower()] = v.strip()
+        body = b""
+        if headers.get("transfer-encoding", "").lower() == "chunked":
+            while True:
+                size = int((await reader.readline()).strip() or b"0", 16)
+                if size == 0:
+                    await reader.readline()
+                    break
+                body += await reader.readexactly(size)
+                await reader.readline()
+        elif headers.get("content-length"):
+            body = await reader.readexactly(int(headers["content-length"]))
+        return method, path, body
+
+    @staticmethod
+    def _resp(writer, code: int, ctype: str, data: bytes) -> None:
+        writer.write(f"HTTP/1.1 {code} {'OK' if code == 200 else 'Error'}\r\nContent-Type: {ctype}\r\n"
+                     f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n".encode() + data)
+
+    async def _handle(self, reader, writer):
+        try:
+            method, path, body = await self._read(reader)
+            if method is None:
+                return
+            if method == "GET":
+                self._resp(writer, 200, "application/json", json.dumps(
+                    {"object": "list", "data": [{"id": self.client.model, "object": "model"}]}).encode())
+                return
+            req = json.loads(body or b"{}")
+            stream = bool(req.pop("stream", False))
+            include_usage = bool((req.pop("stream_options", None) or {}).get("include_usage"))
+            self.requests += 1
+            try:
+                out, _url, _dt = await self.client.post("/chat/completions", req)
+            except Exception as exc:
+                self.failures += 1
+                self._resp(writer, 502, "application/json",
+                           json.dumps({"error": {"message": f"teacher unavailable: {exc!r}"[:500]}}).encode())
+                return
+            if self.keep_log:
+                self.log.append({"request": req, "response": out})
+            if not stream:
+                self._resp(writer, 200, "application/json", json.dumps(out).encode())
+                return
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+                         b"Connection: close\r\n\r\n")
+            base = {"id": out.get("id", "chatcmpl-proxy"), "object": "chat.completion.chunk",
+                    "created": out.get("created", 0), "model": out.get("model", self.client.model)}
+
+            def send(delta, finish=None, idx=0):
+                ch = {"index": idx, "delta": delta, "finish_reason": finish}
+                writer.write(b"data: " + json.dumps({**base, "choices": [ch]}).encode() + b"\n\n")
+            for c in out.get("choices") or []:
+                msg, idx = c.get("message") or {}, c.get("index", 0)
+                send({"role": "assistant", "content": ""}, idx=idx)
+                for field in ("reasoning_content", "reasoning"):
+                    if msg.get(field):
+                        send({field: msg[field]}, idx=idx)
+                        break
+                if msg.get("content"):
+                    send({"content": msg["content"]}, idx=idx)
+                for k, tc in enumerate(msg.get("tool_calls") or []):
+                    send({"tool_calls": [{"index": k, "id": tc.get("id") or f"call_{k}", "type": "function",
+                                          "function": tc.get("function") or {}}]}, idx=idx)
+                send({}, c.get("finish_reason") or "stop", idx=idx)
+            if include_usage:
+                writer.write(b"data: " + json.dumps({**base, "choices": [], "usage": out.get("usage") or {}}).encode()
+                             + b"\n\n")
+            writer.write(b"data: [DONE]\n\n")
+        except Exception as exc:  # malformed request: answer instead of hanging pi
+            try:
+                self._resp(writer, 500, "application/json", json.dumps({"error": {"message": repr(exc)}}).encode())
+            except Exception:
+                pass
+        finally:
+            try:
+                await writer.drain()
+                writer.close()
+            except Exception:
+                pass
 
 
 # ------------------------------------------------------------------------------------------------ episode
