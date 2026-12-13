@@ -413,6 +413,8 @@ class Runner:
             if src != "copy" or is_expert(n.split("#")[0]):
                 continue
             a.view(n).copy_(a.read(n).to(getattr(torch, dt)))
+        for k in a.man["engram_rows"]:  # the compact tables' keys: the planned rows, sorted
+            a.view(k + ".table#rows").copy_(torch.load(self.out / f"engram_rows_{k}.pt"))
         torch.cuda.synchronize()
 
     def load_experts(self, m):

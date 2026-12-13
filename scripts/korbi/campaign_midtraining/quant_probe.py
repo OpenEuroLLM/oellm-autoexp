@@ -164,16 +164,21 @@ def gptq(w, h, group, sym, damp=0.01):
     diag = torch.diagonal(h, dim1=-2, dim2=-1)
     mean = diag.mean(-1)
     lam = torch.where(mean > 0, damp * mean, torch.ones_like(mean))
-    hd = h + torch.diag_embed(lam[:, None].expand(e, k) + (diag == 0) * lam[:, None])
-    for _ in range(6):
+    # the factorizations in fp64 (the upper Cholesky of H^-1 fails in fp32 for near-singular expert Hessians); an
+    # expert whose factorization still fails gets 10x more damping until both succeed
+    hd = (h + torch.diag_embed(lam[:, None].expand(e, k) + (diag == 0) * lam[:, None])).double()
+    for _ in range(8):
         chol, info = torch.linalg.cholesky_ex(hd)
-        if not bool((info > 0).any()):
+        u, info2 = torch.linalg.cholesky_ex(torch.cholesky_inverse(chol), upper=True)
+        bad = (info > 0) | (info2 > 0) | ~torch.isfinite(u).flatten(1).all(-1)
+        if not bool(bad.any()):
             break
-        bad = info > 0
-        hd[bad] = hd[bad] + torch.diag_embed(lam[bad, None].expand(-1, k) * 10)
+        hd[bad] = hd[bad] + torch.diag_embed(lam[bad, None].expand(-1, k).double() * 10)
         lam = torch.where(bad, lam * 11, lam)
-    hinv = torch.cholesky_inverse(chol)
-    u = torch.linalg.cholesky(hinv, upper=True)
+    else:
+        raise RuntimeError(f"GPTQ: no positive-definite damping for {int(bad.sum())} experts")
+    u = u.float()
+    del hd, chol
     deq = torch.empty_like(w)
     codes = torch.empty(e, n, k, dtype=torch.uint8, device=w.device)
     scales = torch.empty(e, n, k // group, device=w.device)
