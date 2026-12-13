@@ -323,10 +323,10 @@ judge with a cheaper model. ~1B tokens = ~150k conversations at ~6k tokens. To b
 5. Web chains need the simplewiki store on the node (`--web-store`); not run here (store not on the workstation).
 6. Free follow-ups (`free_followup`) depend on the judge; the stand-in env run used them with the 8B judge.
 7. More mock domains (each ~100 lines) widen coverage cheaply; teacher-designed scenarios give breadth.
+8. Run a generation job with a real teacher only after its serve recipe is verified (teacher_serving.md: first
+   full loads are still open).
 9. **Finding for the RL track:** `rl/synth_fs.py` "move" tasks ship with `tools: ["fs"]`, but no fs tool deletes a
    file and the verifier requires the source to be absent, so they are unsolvable with that tool set (fixed here for
    the sessions by adding `exec`; the RL task files are unchanged) [open].
 10. The simulated user sometimes repeats itself or stops early (`end_user_invalid` 8-11 % of fc conversations with
     the 8B); the rejected message is now stored in the record's stats for diagnosis.
-8. Run a generation job with a real teacher only after its serve recipe is verified (teacher_serving.md: first
-   full loads are still open).
