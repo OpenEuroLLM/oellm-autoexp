@@ -210,8 +210,19 @@ no-think MATH-500 +3.0, both inside). Results: `$W/Qwen3-1.7B/<profile>/<task>/m
 | thinking AIME24 (n 8) | 72.1 (pass@8 83.3, maj@8 80.0) | ±~13 | 73.8 | yes |
 | thinking GPQA-D (n 2) | 53.3 (pass@2 64.1) | ±~6 | 55.9 | within CI |
 | thinking IFEval | 83.7 (loose 86.3) | ±3.1 | 81.9 | within CI |
-| thinking AIME25 (n 8) | running | | 65.6 | |
-| thinking LiveCodeBench | running | | 54.2 (v5) | |
+| thinking AIME25 (n 8) | 66.2 (pass@8 73.3, maj@8 73.3) | ±~14 | 65.6 | yes |
+| thinking LiveCodeBench | 49.1 (easy 95.3, medium 53.8, hard 21.2) | ±7.4 | 54.2 (v5) | within CI; different window, 3.4 % truncated at 32k |
+
+**Qwen3-4B: all 12 rows within the item-sampling CI of the report** (run 2026-12-13 03:55-10:36 on alogin2 GPU 2:
+no-think 55 min, thinking 5 h 45 min). The largest gaps are thinking LiveCodeBench −5.1 (inside ±7.4; our v6 window
+2025-01..04 is not the report's v5 2024-10..2025-02, and the no-think row moves the other way, +5.6) and no-think
+GPQA +2.7 / thinking GPQA −2.6 (inside ±~6; n 4 / 2 instead of 10). No systematic offset in either direction across
+24 rows of the two models, so the graders, prompts and sampling settings reproduce the published numbers; the
+remaining differences are sample-count noise and the LiveCodeBench window.
+
+**Login-GPU sharing:** processes that do not take the flock (the Q1 quant probe's CUDA-IPC owners, 42-46 GB per GPU)
+made the first four 4B rounds fail with vLLM's free-memory check. `mn5_login_loop.sh` now waits before each round
+until the GPU has `VLLM_GPU_MEM` free (commit 9b337e6a).
 
 **Grader bugs found and fixed** (`audit_grades.py RUN TASK --data-dir DATA` lists the failures and flags suspicious ones):
 1. **GPQA letter extraction** used case-insensitive letters, so "the answer is a bit ..." extracted `A`. Option letters are now upper case only; a lower-case letter is accepted only alone on an `Answer:` line.
