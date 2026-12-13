@@ -27,9 +27,21 @@ Extras (new sources, ``groups.<G>.extra``): token-weighted over the shards their
 An extra marked ``todo: data`` whose files do not exist yet is skipped with a warning (``--strict``: an error). An arm
 includes the extras of the groups listed in its ``extras`` (default: the groups its boost / shares change), so the
 control M0 (no boost) is exactly the base mix. A group left without any source but with a share > 0 is an error.
+An arm's ``extra_fractions: {extra name: fraction}`` overrides the spec's group_fraction of those extras (e.g. the
+behaviour blocks weighted up in the late chat window).
 
 Outputs per arm: <out-dir>/<mix_name>_<arm>_mn5.txt (weights in %, sum 100), <...>.report.tsv (group, source, share,
-tokens, epochs at --anneal-tokens), and <out-dir>/<mix_name>_arms.csv (arm, w_<G> ...) for mix_law_fit.py.
+tokens, epochs at --anneal-tokens, the epoch cap), and <out-dir>/<mix_name>_arms.csv (arm, w_<G> ...) for mix_law_fit.py.
+
+Epoch caps (hub review, docs/nucleus_hybrid_posttraining/posttraining_hub_review.md §4.3): every EXTRA source has a cap
+(``max_epochs`` on the extra, else its group's ``max_epochs``, else the spec's ``epoch_caps.default``); its epochs =
+share x --anneal-tokens / its tokens. A mix whose extra exceeds its cap is not written (exit 2; ``--epoch-caps warn``
+writes it with a warning, ``off`` skips the check; --no-tokens cannot check). Base-mix sources are not capped.
+
+Chat ramp (``--ramp NAME``, spec ``ramps.<NAME>``: {start_frac, early, late, min_late_share: {G: s}}): the two-phase
+final anneal (anneal_final_mn5 aux.late_mix, aux.late_frac = 1 - start_frac). Builds the early and the late arm, checks
+the late arm's minimum shares (e.g. CH >= 0.20 in the late window), and checks the caps on the epochs SUMMED over both
+phases (early share x start_frac + late share x (1 - start_frac), x --anneal-tokens = the whole anneal's tokens).
 """
 
 from __future__ import annotations
@@ -74,6 +86,13 @@ class Spec:
         # arm sets that group in its own `shares`
         self.default_shares = {g: float(v) for g, v in (d.get("default_shares") or {}).items()}
         self.arms: OrderedDict[str, dict] = OrderedDict((a, v or {}) for a, v in (d.get("arms") or {}).items())
+        self.ramps: dict = d.get("ramps") or {}
+        default_cap = (d.get("epoch_caps") or {}).get("default")
+        self.extra_cap: dict[str, float | None] = {}
+        for g, gd in self.groups.items():
+            for e in gd.get("extra") or []:
+                cap = e.get("max_epochs", gd.get("max_epochs", default_cap))
+                self.extra_cap[e["name"]] = None if cap is None else float(cap)
         self.src_group: dict[str, str] = {}
         for g, gd in self.groups.items():
             for s in (gd.get("sources") or {}):
@@ -212,6 +231,8 @@ def build_arm(spec: Spec, rows, extras, name: str, arm: dict, path_map, respread
             continue
         srcs = [(s, v) for (gg, s), v in by_src.items() if gg == g]
         ext = extras.get(g, []) if g in use_extras else []
+        over = arm.get("extra_fractions") or {}       # per-arm group_fraction overrides (e.g. late behaviour blocks)
+        ext = [(n, float(over.get(n, f)), t) for n, f, t in ext]
         ext_frac = sum(f for _, f, _ in ext)
         if not srcs and not ext:
             raise SystemExit(f"arm {name}: group {g} has share {shares[g]:.4f} but no source (TODO-data?)")
@@ -277,6 +298,19 @@ def read_shares_csv(path: str, groups) -> OrderedDict:
     return arms
 
 
+def epoch_violations(spec: Spec, report, tokens: float, scale: float = 1.0) -> list[str]:
+    """Extras whose epochs (share x scale x tokens / their tokens) exceed their cap."""
+    out = []
+    for g, s, sh, ntok, _, ext in report:
+        cap = spec.extra_cap.get(s) if ext else None
+        if cap is not None and ntok:
+            ep = sh * scale * tokens / ntok
+            if ep > cap + 1e-9:
+                out.append(f"{g}/{s}: {ep:.2f} epochs > cap {cap:g} (share {100 * sh * scale:.3f} %, "
+                           f"{ntok / 1e9:.3f}B tokens)")
+    return out
+
+
 def write_atomic(path: str, text: str) -> None:
     with open(path + ".tmp", "w") as f:
         f.write(text)
@@ -305,6 +339,10 @@ def main(argv=None):
     ap.add_argument("--check-exists", action="store_true", help="fail if an output prefix has no .idx / .bin")
     ap.add_argument("--anneal-tokens", type=float, default=10e9, help="for the epochs column of the report")
     ap.add_argument("--strict", action="store_true", help="a missing TODO-data extra is an error")
+    ap.add_argument("--epoch-caps", default="error", choices=["error", "warn", "off"],
+                    help="extras over their max_epochs at --anneal-tokens: error (mix not written, exit 2) / warn / off")
+    ap.add_argument("--ramp", default="", help="a spec ramp (two-phase chat ramp): build + check its early / late arms; "
+                    "--anneal-tokens = the whole anneal's tokens")
     a = ap.parse_args(argv)
 
     spec = Spec(a.spec, {"base_datamix": a.base_datamix, "source_report": a.source_report,
@@ -327,6 +365,20 @@ def main(argv=None):
         arms[n] = {"shares": {k: float(v) for k, v in (x.split("=") for x in kv.split(","))}}
     if a.shares_csv:
         arms.update(read_shares_csv(a.shares_csv, list(spec.groups)))
+    ramp = None
+    phase_scale: dict[str, float] = {}
+    if a.ramp:
+        if a.ramp not in spec.ramps:
+            raise SystemExit(f"ramp {a.ramp} not in the spec ({list(spec.ramps)})")
+        ramp = spec.ramps[a.ramp]
+        f0 = float(ramp["start_frac"])
+        assert 0 < f0 < 1, f"ramp {a.ramp}: start_frac {f0} not in (0, 1)"
+        for key, scale in (("early", f0), ("late", 1.0 - f0)):
+            n = ramp[key]
+            if n not in spec.arms:
+                raise SystemExit(f"ramp {a.ramp}: arm {n} not in the spec")
+            arms[n] = spec.arms[n]
+            phase_scale[n] = scale
     if not arms:
         raise SystemExit("no arm selected (--arm / --all-arms / --arm-shares / --shares-csv)")
 
@@ -334,19 +386,38 @@ def main(argv=None):
     extras = expand_extras(spec, a.strict, with_tokens)
     os.makedirs(a.out_dir, exist_ok=True)
     csv_rows = []
+    violations: dict[str, list[str]] = {}
+    ramp_reports: dict[str, list] = {}
     for name, arm in arms.items():
         shares, lines, report = build_arm(spec, rows, extras, name, arm, path_map, respread, with_tokens)
+        scale = phase_scale.get(name, 1.0)
+        if ramp is not None and name in phase_scale:
+            ramp_reports[name] = report
+            if name == ramp["late"]:
+                for g, lo in (ramp.get("min_late_share") or {}).items():
+                    if shares[g] < float(lo) - 1e-12:
+                        raise SystemExit(f"ramp {a.ramp}: late arm {name} has {g} = {shares[g]:.4f} < {lo}")
+        bad = epoch_violations(spec, report, a.anneal_tokens, scale) if with_tokens and a.epoch_caps != "off" else []
         if a.check_exists:
             bad = [p for _, p in lines if not (os.path.exists(p + ".idx") and os.path.exists(p + ".bin"))]
             if bad:
                 raise SystemExit(f"arm {name}: {len(bad)} prefixes without .idx/.bin, e.g. {bad[0]}")
         out = os.path.join(a.out_dir, f"{spec.mix_name}_{name}{a.suffix}.txt")
-        write_atomic(out, "".join(f"{w:.10f} {p}\n" for w, p in lines))
-        rep = ["group\tsource\tshare_pct\ttokens_B\tshards\textra\tepochs_at_anneal"]
+        rep = ["group\tsource\tshare_pct\ttokens_B\tshards\textra\tepochs_at_anneal\tmax_epochs"]
         for g, s, sh, ntok, nsh, ext in report:
-            ep = f"{sh * a.anneal_tokens / ntok:.3f}" if ntok else ""
-            rep.append(f"{g}\t{s}\t{100 * sh:.4f}\t{'' if ntok is None else f'{ntok / 1e9:.3f}'}\t{nsh}\t{int(ext)}\t{ep}")
+            ep = f"{sh * scale * a.anneal_tokens / ntok:.3f}" if ntok else ""
+            cap = spec.extra_cap.get(s) if ext else None
+            rep.append(f"{g}\t{s}\t{100 * sh:.4f}\t{'' if ntok is None else f'{ntok / 1e9:.3f}'}\t{nsh}\t{int(ext)}"
+                       f"\t{ep}\t{'' if cap is None else f'{cap:g}'}")
         write_atomic(out[:-4] + ".report.tsv", "\n".join(rep) + "\n")
+        if bad:
+            violations[name] = bad
+            msg = f"arm {name}: epoch caps exceeded at {a.anneal_tokens * scale:.3g} tokens:\n  " + "\n  ".join(bad)
+            if a.epoch_caps == "error":
+                print(msg + "\n  -> mix NOT written", file=sys.stderr, flush=True)
+                continue
+            warnings.warn(msg)
+        write_atomic(out, "".join(f"{w:.10f} {p}\n" for w, p in lines))
         csv_rows.append((name, shares))
         print(f"{name:8s} " + " ".join(f"{g}={100 * v:5.2f}" for g, v in shares.items()) +
               f"  {len(lines)} shards -> {out}", flush=True)
@@ -361,6 +432,24 @@ def main(argv=None):
     write_atomic(path, "arm," + ",".join(f"w_{g}" for g in groups) + "\n" +
                  "".join(",".join([r["arm"]] + [str(r.get(f"w_{g}", "")) for g in groups]) + "\n"
                          for r in old.values()))
+    if ramp is not None and with_tokens and a.epoch_caps != "off" and len(ramp_reports) == 2:
+        # epochs summed over both phases, per extra
+        tot: dict[tuple[str, str], list] = {}
+        for name, report in ramp_reports.items():
+            for g, s, sh, ntok, _, ext in report:
+                if ext and ntok:
+                    t = tot.setdefault((g, s), [0.0, ntok])
+                    t[0] += sh * phase_scale[name]
+        merged = [(g, s, sh, ntok, 0, True) for (g, s), (sh, ntok) in tot.items()]
+        bad = epoch_violations(spec, merged, a.anneal_tokens)
+        if bad:
+            msg = f"ramp {a.ramp}: epoch caps exceeded over the whole anneal:\n  " + "\n  ".join(bad)
+            if a.epoch_caps == "error":
+                print(msg, file=sys.stderr, flush=True)
+                return 2
+            warnings.warn(msg)
+    if violations and a.epoch_caps == "error":
+        return 2
     return 0
 
 

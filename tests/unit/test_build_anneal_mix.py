@@ -198,3 +198,32 @@ def test_default_shares_put_the_chat_group_into_every_arm(tree):
     nc_lines = _read(out / "t_NC_mn5.txt")
     base = _read(tmp / "base.txt")
     np.testing.assert_allclose([w for w, _ in nc_lines], [w for w, _ in base], rtol=1e-9)
+
+
+def test_epoch_caps_and_ramp(tree):
+    """Extras over their max_epochs: mix not written (exit 2) / written in warn mode; a ramp sums both phases."""
+    tmp, spec = tree
+    d = yaml.safe_load(spec.read_text())
+    d["groups"]["G5"]["extra"][0]["max_epochs"] = 2           # rc: 80 tokens
+    d["ramps"] = {"r": {"start_frac": 0.7, "early": "M0", "late": "G5", "min_late_share": {"G5": 0.05}},
+                  "bad": {"start_frac": 0.7, "early": "M0", "late": "G5", "min_late_share": {"G5": 0.10}}}
+    spec.write_text(yaml.safe_dump(d))
+    out = tmp / "out"
+
+    def run(*args):
+        with pytest.warns(UserWarning):
+            return bam.main(["--spec", str(spec), "--out-dir", str(out), *args])
+
+    assert run("--arm", "G5", "--anneal-tokens", "1000") == 0                    # 0.05 x 1000 / 80 = 0.625
+    rep = (out / "t_G5_mn5.report.tsv").read_text().splitlines()
+    assert rep[0].endswith("max_epochs") and any(r.startswith("G5\trc\t") and r.endswith("\t2") for r in rep)
+    (out / "t_G5_mn5.txt").unlink()
+    assert run("--arm", "G5", "--anneal-tokens", "10000") == 2                   # 6.25 > 2
+    assert not (out / "t_G5_mn5.txt").exists()
+    assert run("--arm", "G5", "--anneal-tokens", "10000", "--epoch-caps", "warn") == 0
+    assert (out / "t_G5_mn5.txt").exists()
+    # ramp: G5 only in the late 30 %: 0.05 x 0.3 x T / 80
+    assert run("--ramp", "r", "--anneal-tokens", "10000") == 0                   # 1.875
+    assert run("--ramp", "r", "--anneal-tokens", "20000") == 2                   # 3.75
+    with pytest.raises(SystemExit, match="late arm G5 has G5"):
+        run("--ramp", "bad", "--anneal-tokens", "1000")

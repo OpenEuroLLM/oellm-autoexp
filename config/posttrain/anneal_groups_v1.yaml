@@ -34,6 +34,23 @@ fixed: [G7, CH]
 # with the masked chat group CH put in at this share (the other non-fixed groups scaled down), unless the arm sets
 # CH in its own `shares` (arms NC / CH05 / CH20 below). [open: the user's chat share; 10 % is the prior]
 default_shares: {CH: 0.10}
+# Epoch caps (hub review §4.3; build_anneal_mix.py refuses a mix whose extra exceeds its cap at --anneal-tokens, the
+# phases of a --ramp summed): <= 4x for large verified reasoning pools (the default), <= 2x for small curated behaviour
+# sets (max_epochs on the extra / group). Base-mix sources are not capped. [the cap values follow the hub; the user
+# can change them]
+epoch_caps: {default: 4.0}
+# Late chat ramp (hub review §4.1 / §6 item 3): the two-phase final anneal of anneal_final_mn5 (aux.late_mix,
+# aux.late_frac = 1 - start_frac). `build_anneal_mix.py --ramp chat_late --anneal-tokens 500e9` builds both arms,
+# checks min_late_share and the epoch caps summed over both phases. The transition at ~70 % of the decay keeps the
+# behaviour blocks inside the moderate-lr window (lr falls 5x from t/T 0.70 to 0.935); a ramp that starts only in the
+# last 5-10 % repeats the hub's S2 cooldowns (little change). [PENDING the user's decision: start_frac, the early /
+# late chat shares (5 % / 20 %), the late block weights; the micro arms NC / CH05 / M0 / CH20 inform them]
+ramps:
+  chat_late:
+    start_frac: 0.70
+    early: CH05
+    late: CH20L
+    min_late_share: {CH: 0.20}
 
 groups:
   G1:
@@ -120,6 +137,7 @@ groups:
       - name: G4_instruction_following
         glob: anneal_sources/G4/if/*/megatron-lm
         group_fraction: 0.05
+        max_epochs: 2.0
         todo: data                        # verifiable-constraint IF data (the `instruction` category regression)
   G5:
     desc: reading comprehension + calibrated abstention (all new data)
@@ -160,6 +178,7 @@ groups:
         todo: data                        # multi-document QA, retrieval, citation from our own long documents
 
   CH:
+    max_epochs: 2.0                       # curated behaviour sets; the large reasoning pools override with 4
     desc: >-
       masked chat / SFT data, assistant-only loss (.lossmask sidecars, --dataloader-loss-mask-sidecar): the SFT blocks
       of README §5.2 inside the anneal. New conversations: scripts/posttrain/anneal/build_chat_mask_data.py
@@ -171,6 +190,7 @@ groups:
       - name: CH_v8_sft_masked
         glob: v8ml-fresh-masked/s3
         group_fraction: 0.30
+        max_epochs: 4.0                   # large reasoning / agent SFT pools
         todo: data                        # mask_chatml_shards.py over the fresh views of G4's ChatML SFT sets
       - name: CH_B1_general_chat
         glob: anneal_sources/chat_sft/B1_general/*/*_text_document.idx
@@ -179,6 +199,7 @@ groups:
       - name: CH_B2_reasoning_traces
         glob: anneal_sources/chat_sft/B2_reasoning/*/*_text_document.idx
         group_fraction: 0.245
+        max_epochs: 4.0                   # large verified reasoning pools
         todo: data                        # teacher traces (docs/nucleus_hybrid_posttraining/teacher_traces.md)
       - name: CH_B3_instruction_following
         glob: anneal_sources/chat_sft/B3_if/*/*_text_document.idx
@@ -220,6 +241,14 @@ arms:
   NC: {shares: {CH: 0.0}}
   CH05: {shares: {CH: 0.05}}
   CH20: {shares: {CH: 0.20}}
+  # the late window of the chat ramp (ramps.chat_late): >= 20 % chat with the behaviour blocks (no-think general
+  # chat B1, multi-turn IF B3, multilingual / bridge B6, safety B8) weighted up against the reasoning traces
+  # [PENDING the user's decision: the numbers]
+  CH20L:
+    shares: {CH: 0.20}
+    extra_fractions: {CH_v8_sft_masked: 0.20, CH_B1_general_chat: 0.18, CH_B2_reasoning_traces: 0.20,
+                      CH_B3_instruction_following: 0.10, CH_B4_rc_abstention: 0.06, CH_B5_tool_use: 0.08,
+                      CH_B6_multilingual: 0.12, CH_B7_long_context: 0.03, CH_B8_safety: 0.03}
   G1: {boost: {G1: 0.10}}
   G2: {boost: {G2: 0.05}}
   G3: {boost: {G3: 0.05}}
