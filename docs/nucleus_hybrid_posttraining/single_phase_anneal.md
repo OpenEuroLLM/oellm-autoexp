@@ -68,13 +68,20 @@ Megatron `dc8e26260` + `f32546316` (`oellm/v0.19-hybrid`):
 - **`--dataloader-loss-mask-sidecar`**: every dataset of the blend (and every fixed validation set) that has a
   sidecar gets `loss_mask *= weights`. Datasets without one are untouched (one `stat` per dataset at build time;
   the decay probes, which read only the main run's stream, switch it off).
-- **Loss normalization.** The anneal keeps the main run's setting (no `--calculate-per-token-loss`): each
-  micro-batch is averaged over its loss tokens, then micro-batches and DP ranks are averaged. Masked tokens count
-  in neither the numerator nor the denominator. A micro-batch is one 64k sequence from **one** blend dataset (the
-  BlendedDataset draws whole samples), so **a dataset's blend weight is its share of the gradient**. Per loss
-  token, chat is weighted up by 1 / (its loss fraction), about 1.5-2× for reasoning traces. With
-  `--calculate-per-token-loss` the chat share would instead be the blend weight × the loss fraction. A micro-batch
-  with no loss token contributes 0 (Megatron clamps the count at 1).
+- **Loss normalization: `--loss-token-floor 1` (the anneal default since 2026-12-13,
+  [`anneal_hub_actions.md`](anneal_hub_actions.md) §1).** A micro-batch's summed loss is divided by
+  max(its loss tokens, ⌈F × its label positions⌉). A micro-batch is one 64k sequence from **one** blend dataset
+  (the BlendedDataset draws whole samples).
+  - F = 1: every loss token weighs 1 / 65,536, a token mean with a constant denominator. **A dataset's gradient
+    share = its blend weight × its per-sample loss fraction** (measured: B1 0.62, B2 0.84, B5 0.77, B6 0.73;
+    `chat_shard_check.py`). Text samples are unchanged.
+  - F = 0 (the main run's mean, still used by the decay probes): each micro-batch is averaged over its own loss
+    tokens, so the blend weight is the gradient share and a token's weight is 1 / (loss tokens of its sample).
+    A short answer after a long prompt (B4 / B7) then weighs ~10³× a text token (measured on a synthetic B7:
+    2,205× on average over its loss tokens, up to 21,845×).
+  - Masked tokens count in neither the numerator nor the denominator. The `lm loss` report keeps the true token
+    count. The MoE aux / z-loss scaling is untouched (unlike `--calculate-per-token-loss`, which would rescale
+    the aux loss by ~1 / tokens). A micro-batch with no loss token contributes 0.
 - **Graded weights.** `num_tokens` counts tokens with weight ≠ 0 (identical for 0/1 masks). A weight of 0.25 then
   really gives that token a quarter of a token's share; with a sum-of-weights denominator a uniformly down-weighted
   sample would be renormalized back up. The reported `lm loss` of such a sample is the weighted sum / count.
@@ -196,13 +203,31 @@ python scripts/posttrain/anneal/mask_chatml_shards.py \
     length-weighted mean conversation / 64k: ~12 % of chat tokens at a 16k length-weighted mean.
   - Packing plans with `doc` boundaries for the chat datasets avoid the cut (README §3.1), at the cost of building
     plans for the anneal blend.
+- **Late chat ramp (pending the user's decision on the numbers).** `config/posttrain/anneal_groups_v1.yaml`
+  `ramps.chat_late`: transition at **70 % of the decay** (`start_frac 0.70` = `aux.late_frac 0.3`), early arm
+  CH05, late arm **CH20L** (CH = 20 %, behaviour blocks B1 / B3 / B6 / B8 weighted up through `extra_fractions`),
+  `min_late_share: {CH: 0.20}`. `build_anneal_mix.py --ramp chat_late --anneal-tokens 500e9` builds both mixes
+  and checks the late share and the epoch caps summed over both phases. The hub's evidence: a chat ramp that
+  starts only in the last 5-10 % (lr < 5 % of peak) changes little ([`posttraining_hub_review.md`](posttraining_hub_review.md) §4.1).
+- **Epoch caps (enforced).** `epoch_caps.default: 4` (large verified reasoning pools: B2, `CH_v8_sft_masked`), CH
+  behaviour sets and G4-IF `max_epochs: 2`. `build_anneal_mix.py` does not write a mix whose extra exceeds its cap
+  at `--anneal-tokens` (exit 2; `--epoch-caps warn|off`). Today's pool (5.5B chat tokens, of which 4.7B B2)
+  supports ~2-4 % chat in a 500B anneal under these caps; 10-20 % needs the bigger pool (`datasets.md` §6).
+- **Packing cuts cost 14-16 % of the reasoning loss tokens.** Without packing plans, `drop_continued` zeroes the
+  tail of the conversation that straddles a 64k boundary: per-sample loss fraction 0.84 vs 0.98 per token for
+  B2. Long-context chat (B7, 32-60k conversations) keeps its answer in **~30 % of the conversations** (the answer
+  sits at the end; the synthetic B7 simulation has a median of 0 loss tokens per sample). B7 needs packing plans
+  with `doc` boundaries, or conversations ≤ 16-32k.
 - **The think tokens.**
   - Every assistant turn opens a think block: the reasoning, or the empty `<think>\n\n</think>\n\n` of no-think
     data. Both are trained, so the model learns both modes in one phase (README §5.1, a hybrid think / no-think
     model).
   - `--think-weight` can down-weight long reasoning relative to answers (level 2) if traces dominate the chat
     tokens.
-  - The no-think / think switch by system flag is a data property (B1 vs B2): the renderer adds the empty block.
+  - The no-think / think switch: B1 vs B2 data (the renderer adds the empty block) **plus an explicit mode flag**
+    since 2026-12-13: `build_chat_mask_data.py --mode-flag system` (the default) puts `/think` or `/no_think` as
+    the system turn's last line of 50 % of the single-mode conversations; the template renders the same with
+    `mode_flag=True` ([`anneal_hub_actions.md`](anneal_hub_actions.md) §2).
 - **Format risks; base prompts must still work.**
   - ≥ 80 % of every arm is pretraining-style text with full loss, the base model has seen ChatML for ~2 epochs
     (unmasked, G4), and chat only changes behaviour inside ChatML.
@@ -335,8 +360,11 @@ The micro arms' start condition waits for their seeded tracker, so an enqueue be
 - **Chat share** (prior 10 %) and **ramp** (one phase vs two phases, e.g. 5 % → 20 % for the last 30 %): set by the
   micro arms NC / CH05 / M0 / CH20 and the epoch cap. [open]
 - **G4's ChatML sets:** unmasked in G4, masked in CH, or both (they are the same documents). [open]
-- **Per-token vs per-sequence normalization:** kept the main run's per-micro-batch mean (blend weight = gradient
-  share). `--calculate-per-token-loss` would make it token-weighted. [open, low priority]
+- **Per-token vs per-sequence normalization:** decided 2026-12-13: `--loss-token-floor 1` (token-weighted;
+  [`anneal_hub_actions.md`](anneal_hub_actions.md) §1). The blend weights of CH now mean token shares × loss
+  fraction; set B7's weight by its loss tokens.
+- **Chat ramp numbers and epoch caps** (`ramps.chat_late`, `CH20L`, `max_epochs`): implemented, the numbers are
+  pending the user's decision.
 - **Packing plans for the anneal blend:** without them a conversation that straddles a sample boundary loses its
   tail (§5). With plans and `doc` boundaries for chat, nothing is lost.
 - **R0 (rejection-sampling FT, README §6.1)** "then SFT on them" becomes an RL-stage job. The single phase ends at
