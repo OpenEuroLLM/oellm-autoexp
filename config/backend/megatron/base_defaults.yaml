@@ -1019,6 +1019,7 @@ reuse_grad_buf_for_mxfp8_param_ag: false  # If True, reuse the grad buffer for M
 rl_abort_after_tokens: 0  # DUET-style abort: stop a completion that has no answer marker (--rl-abort-markers) after this many generated tokens (finish "abort"; it trains as a truncated sample). 0 = off.
 rl_abort_markers: null  # Answer markers of the abort rules (default: </think> and \boxed).
 rl_abort_trailing_tokens: 0  # DUET-style trimming: stop a completion this many tokens after its first answer marker. 0 = off.
+rl_async_max_ahead: 0  # > 0: full async RL (megatron/rl/async_rollouts.py), at most that many rollout collections in flight ahead of the trainer; 0: synchronous. Env OELLM_RL_ASYNC_MAX_AHEAD.
 rl_collection_deadline_frac: 0.0  # Async-lite deadline: once this fraction of the collection's groups is complete, in-flight completions stop at their next segment; cut completions are masked (or carried, --rl-deadline-carry). 0 = off. Needs adaptive sampling's synchronous collections and --rl-generation-segment-tokens.
 rl_consumption_granularity: B  # choices: ['R', 'G', 'B'] | Granularity for consuming generated rollout groups. G consumes groups as they complete. B consumes complete trainer batches in submission order. R is not currently supported.
 rl_deadline_carry: false  # Continue deadline-cut completions in the next collection (single-turn agents; importance-corrected with their recorded per-segment logprobs).
@@ -1026,6 +1027,7 @@ rl_deadline_max_staleness: 1  # Carried deadline-cut completions older than this
 rl_default_temperature: 1.0  # Default temperature for model inference.
 rl_default_top_k: -1  # Default top-k for model inference.
 rl_default_top_p: 0  # Default top-p for model inference.
+rl_freeze: none  # choices: ['none', 'experts'] | experts: routed experts get no gradient (small-scale RL validation only). Env OELLM_RL_FREEZE.
 rl_fused_logprobs: false  # Compute the trainer's token logprobs as minus the per-token cross entropy of the Liger fused head (--liger-fused-linear-cross-entropy) instead of from full logits. Set --output-z-loss-coeff 0: the fused kernel adds the z-loss to the gradient it returns, which the GRPO loss would scale by the advantage.
 rl_generation_lag: 0  # Number of trainer batches of rollout generation lag to allow. The number of in-flight trainer batches is this value plus one. Requires --rl-partial-rollouts when greater than 0.
 rl_generation_segment_tokens: 0  # vLLM backend: generate in segments of this many tokens (0 = one request). Needed by the collection deadline and the marker-gated abort, which act between segments.
@@ -1038,6 +1040,8 @@ rl_inference_model_unified_memory_level: 0  # choices: [0, 1] | Allocate the sep
 rl_inference_parsers: []  # List of response parsers to enable for RL inference (e.g. --rl-inference-parsers deepseek-r1-reasoning qwen3-coder-tool).
 rl_inference_pipeline_model_parallel_size: null  # Degree of pipeline model parallelism for inference for RL.
 rl_inference_tensor_model_parallel_size: null  # Degree of tensor model parallelism for inference for RL.
+rl_infra_recollect: 3  # A collection lost entirely to infrastructure errors is collected again up to this many times. Env OELLM_RL_INFRA_RECOLLECT.
+rl_infra_wait_s: 30.0  # Wait before such a re-collection (s). Env OELLM_RL_INFRA_WAIT_S.
 rl_kv_cache_management_mode: persist  # choices: ['persist', 'offload', 'recompute'] | KV cache management mode during RL training: persist: leave KV cache in GPU memory (default), offload: offload KV cache to CPU during training, recompute: deallocate KV cache and recompute from scratch each cycle
 rl_length_penalty_coef: 0.0  # Kimi k1.5 group-relative length reward weight (correct: lambda, incorrect: min(0, lambda), lambda = 0.5 - (len - min)/(max - min)). 0 disables.
 rl_length_target: null  # Default token budget of --rl-length-target-coef.
@@ -1053,6 +1057,7 @@ rl_persist_cuda_graphs: false  # Persist CUDA graphs when the inference engine i
 rl_profile: false  # Enable RL profiling to collect detailed timer data (JSONL + CSV).
 rl_profile_dir: null  # Directory to write RL profiling data. Defaults to {save}/profiles.
 rl_prompts_per_eval: 32  # Number of prompts to evaluate for for each RL task.This evaluation can be very expensive when using environmentsthat evaluate pass@k so we default to a lower number.
+rl_push_mtp: false  # Push the MTP head (mtp.*) with the policy weights; the vLLM servers refit their speculative drafter in place. Env OELLM_RL_PUSH_MTP.
 rl_routing_replay: 'off'  # choices: ['off', 'on'] | Routing replay: force the MoE expert choices the rollout engine recorded (vLLM --enable-return-routed-experts; all of them or, with the server's OELLM_ROUTING_REPLAY=threshold, those with a selection margin below its tau) in the old-logprob and training forward passes. Needs sequence packing.
 rl_routing_replay_compare: false  # Routing replay diagnostic: also compute pi_old without replay and log its mismatch to the engine logprobs (noreplay_*; one extra forward per collection).
 rl_routing_replay_layer_offset: 1  # Routing replay: Megatron layer_number = engine layer index + this.
@@ -1060,6 +1065,7 @@ rl_routing_replay_tau: 0.02  # Routing replay: margin threshold for the statisti
 rl_sequence_packing_algo: fifo  # choices: ['fifo', 'round-robin'] | Algorithm for distributing packed bins across ranks. fifo: first-in-first-out sequential distribution, round-robin: distribute bins cyclically across ranks for better load balancing
 rl_sequence_packing_max_sequences_per_bin: 50  # Maximum number of sequences that can be packed into a single bin.
 rl_skip_bos_token: false  # Skip BOS token at the beginning of the sequences. Default is False.
+rl_state_digest: false  # Log the RL state digest before every collection (resume tests). Env OELLM_RL_STATE_DIGEST.
 rl_submission_granularity: B  # choices: ['R', 'G', 'B'] | Granularity for submitting rollout generation work. R submits individual rollouts independently while still yielding complete rollout groups to training. G submits one rollout group at a time. B submits grpo_prompts_per_step rollout groups together.
 rl_tldr: false  # RLTL;DR (arXiv 2609.37633): grpo_group_size sequential attempts per task with self-generated insights after failures (in context while the success rate is <= --rl-tldr-success-cap) and an SFT loss on the insights given the task. Needs the vLLM backend and sequence packing.
 rl_tldr_export: null  # RLTL;DR: append each collection's (task, insights) pairs to this JSONL (SFTL;DR data).
@@ -1069,13 +1075,18 @@ rl_tldr_success_cap: 0.5
 rl_training_cuda_graphs: false  # If set, do not toggle CUDA graphs on/off between inference and training phases.
 rl_use_sequence_packing: false  # Enable sequence packing
 rl_verify_model_weights_swap: false  # If set, verify that the model weights were correctly transferred by comparing forward pass outputs onthe first swap of model weights.
+rl_vllm_dp_ranks: null  # Data-parallel engines per vLLM server for the prefix-cache affinity header (default: the smallest worker count of the endpoint entries). Env OELLM_RL_VLLM_DP_RANKS.
 rl_vllm_enable_thinking: true  # Pass enable_thinking to the chat template.
 rl_vllm_endpoints: null  # Comma-separated base URLs of the vLLM servers (http://host:port), or @<file> with one URL per line (read at first use, so a launcher can write it after the servers are up).
 rl_vllm_expert_dtype: bf16  # choices: ['bf16', 'fp8'] | Routed experts on the wire: bf16, or fp8 E4M3 tiles + scales (servers running OELLM_MOE_FP8=w8a16).
 rl_vllm_max_concurrency: 256  # Maximum in-flight requests per vLLM server.
 rl_vllm_model_name: null  # The served model name (default: the first entry of /v1/models).
 rl_vllm_packed_buffer_mb: 1024  # Packed NCCL broadcast buffer (MiB); must match the servers (sent at init).
+rl_vllm_pause_mode: wait  # choices: ['wait', 'keep', 'abort'] | vLLM pause mode around a synchronous weight push (async RL always uses keep). Env OELLM_RL_VLLM_PAUSE_MODE.
+rl_vllm_prefix_affinity: true  # Pin the requests of one prompt group to one DP engine of a server (prefix-cache reuse). Env OELLM_RL_VLLM_AFFINITY (0 = off).
+rl_vllm_probe_timeout: 10.0  # Per-server /weight_info probe timeout before a push (s). Env OELLM_RL_VLLM_PROBE_TIMEOUT.
 rl_vllm_request_timeout: 3600.0  # Timeout of one generation request in seconds.
+rl_vllm_server_wait_s: 600.0  # How long a weight push waits for at least one reachable vLLM server before failing (s). Env OELLM_RL_VLLM_SERVER_WAIT_S.
 rl_vllm_sync_dir: null  # Shared directory for --rl-vllm-weight-sync disk.
 rl_vllm_sync_keep: 1  # Number of previous disk syncs to keep.
 rl_vllm_tokenizer: null  # HF tokenizer directory with the chat template used to render prompts (default: --tokenizer-model).

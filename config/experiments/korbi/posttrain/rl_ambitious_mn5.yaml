@@ -79,6 +79,14 @@ aux:
   routing_replay: "off"
   replay_tau: 0.02
   weight_sync: nccl
+  # full async RL (rl_validation.md §4; --rl-async-max-ahead): the next collection is generated while the trainer
+  # updates on the current one, in-flight requests keep their state across the push (pause mode keep). 1 = tokens
+  # at most one policy version stale (x1.29 per iteration on the tiny GPU test; on the generation-bound 84B the
+  # training + push time is hidden). 0 = synchronous collect -> train.
+  async_max_ahead: 1
+  # MTP head in the weight push (--rl-push-mtp; rl_validation.md §5): the servers refit their speculative drafter
+  # in place. Only meaningful when the servers run MTP speculative decoding; off until that is the serving setup.
+  push_mtp: false
   # offline web for the tool-use envs (docs/nucleus_hybrid_posttraining/network_emulation.md): a staged store dir,
   # e.g. ${aux.rl_root}/web/web_v1; "" = off. rl_node.sh stages + serves it on every rollout node (hard failure)
   # and derives the sandbox service's proxy / CA settings (RL_SANDBOX_CONFIG) from it.
@@ -177,6 +185,13 @@ backend:
     rl_vllm_workers_per_server: 4
     rl_vllm_enable_thinking: true
     rl_vllm_packed_buffer_mb: 1024
+    rl_async_max_ahead: ${aux.async_max_ahead}
+    rl_push_mtp: ${aux.push_mtp}
+    # push fault tolerance (rl_validation.md §3): wait for a reachable server, per-server probe timeout
+    rl_vllm_server_wait_s: 600.0
+    rl_vllm_probe_timeout: 10.0
+    rl_infra_recollect: 3
+    rl_infra_wait_s: 30.0
     # ---- trainer logprobs through the Liger fused head (no full-vocabulary logits); its kernel would add the
     # z-loss to the gradient the GRPO loss scales by the advantage, so no z-loss in RL ----
     rl_fused_logprobs: true

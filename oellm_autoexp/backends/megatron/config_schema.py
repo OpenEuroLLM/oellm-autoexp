@@ -3414,6 +3414,50 @@ class MegatronConfig(ConfigInterface):
     # Packed NCCL broadcast buffer (MiB); must match the servers (sent at init).
     rl_vllm_packed_buffer_mb: int = 1024
 
+    # > 0: full async RL (megatron/rl/async_rollouts.py), at most that many rollout
+    # collections in flight ahead of the trainer; 0: synchronous. Env
+    # OELLM_RL_ASYNC_MAX_AHEAD.
+    rl_async_max_ahead: int = 0
+
+    # How long a weight push waits for at least one reachable vLLM server before failing (s).
+    # Env OELLM_RL_VLLM_SERVER_WAIT_S.
+    rl_vllm_server_wait_s: float = 600.0
+
+    # Per-server /weight_info probe timeout before a push (s). Env
+    # OELLM_RL_VLLM_PROBE_TIMEOUT.
+    rl_vllm_probe_timeout: float = 10.0
+
+    # vLLM pause mode around a synchronous weight push (async RL always uses keep). Env
+    # OELLM_RL_VLLM_PAUSE_MODE.
+    rl_vllm_pause_mode: Literal["wait", "keep", "abort"] = "wait"
+
+    # Data-parallel engines per vLLM server for the prefix-cache affinity header (default: the
+    # smallest worker count of the endpoint entries). Env OELLM_RL_VLLM_DP_RANKS.
+    rl_vllm_dp_ranks: int | None = None
+
+    # Pin the requests of one prompt group to one DP engine of a server (prefix-cache reuse).
+    # Env OELLM_RL_VLLM_AFFINITY (0 = off).
+    rl_vllm_prefix_affinity: bool = True
+
+    # Log the RL state digest before every collection (resume tests). Env
+    # OELLM_RL_STATE_DIGEST.
+    rl_state_digest: bool = False
+
+    # experts: routed experts get no gradient (small-scale RL validation only). Env
+    # OELLM_RL_FREEZE.
+    rl_freeze: Literal["none", "experts"] = "none"
+
+    # Push the MTP head (mtp.*) with the policy weights; the vLLM servers refit their
+    # speculative drafter in place. Env OELLM_RL_PUSH_MTP.
+    rl_push_mtp: bool = False
+
+    # A collection lost entirely to infrastructure errors is collected again up to this many
+    # times. Env OELLM_RL_INFRA_RECOLLECT.
+    rl_infra_recollect: int = 3
+
+    # Wait before such a re-collection (s). Env OELLM_RL_INFRA_WAIT_S.
+    rl_infra_wait_s: float = 30.0
+
     # Random seed used for python, numpy, pytorch, and cuda.
     seed: int = 1234
 
