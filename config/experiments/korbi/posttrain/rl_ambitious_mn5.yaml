@@ -84,9 +84,12 @@ aux:
   # at most one policy version stale (x1.29 per iteration on the tiny GPU test; on the generation-bound 84B the
   # training + push time is hidden). 0 = synchronous collect -> train.
   async_max_ahead: 1
-  # MTP head in the weight push (--rl-push-mtp; rl_validation.md §5): the servers refit their speculative drafter
-  # in place. Only meaningful when the servers run MTP speculative decoding; off until that is the serving setup.
-  push_mtp: false
+  # MTP speculative decoding on the rollout servers (k draft tokens, RL_VLLM_SPEC_MTP; 0 = off). Needs a policy
+  # export with an MTP head (mtp_num_layers > 0). When on, the trainer pushes the MTP head with the policy
+  # (--rl-push-mtp; rl_validation.md §5) and the servers refit their drafter in place, so acceptance follows the
+  # policy. Off until the policy checkpoint has a trained MTP head.
+  spec_mtp_k: 0
+  push_mtp: "${oc.eval:'${aux.spec_mtp_k} > 0'}"
   # offline web for the tool-use envs (docs/nucleus_hybrid_posttraining/network_emulation.md): a staged store dir,
   # e.g. ${aux.rl_root}/web/web_v1; "" = off. rl_node.sh stages + serves it on every rollout node (hard failure)
   # and derives the sandbox service's proxy / CA settings (RL_SANDBOX_CONFIG) from it.
@@ -105,6 +108,7 @@ backend:
     OELLM_ROUTING_REPLAY: ${aux.routing_replay}
     OELLM_ROUTING_REPLAY_TAU: "${aux.replay_tau}"
     RL_WEB_STORE: "${aux.web_store}"
+    RL_VLLM_SPEC_MTP: "${aux.spec_mtp_k}"
     # the main run's path + pylibs_rl: openai / fastapi / uvicorn (Megatron-RL imports them; the image has none),
     # installed --no-deps from wheels_vllm032 so nothing in the image is shadowed
     PYTHONPATH: "/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_moonep_e9e8238:.:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/retention:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_ep:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_rl"

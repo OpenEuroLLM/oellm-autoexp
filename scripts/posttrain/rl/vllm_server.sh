@@ -42,6 +42,10 @@ fi
 # RL routing replay (docs/nucleus_hybrid_posttraining/rl_algorithms.md): OELLM_ROUTING_REPLAY=full|threshold makes
 # the server return the routed experts (all / those with a selection margin < OELLM_ROUTING_REPLAY_TAU)
 REPLAY=()
+# RL_VLLM_SPEC_MTP=k > 0: MTP speculative decoding with k draft tokens (the export needs an MTP head; the trainer's
+# --rl-push-mtp keeps the drafter in sync with the policy)
+SPEC=()
+[ "${RL_VLLM_SPEC_MTP:-0}" -gt 0 ] && SPEC=(--speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$RL_VLLM_SPEC_MTP}")
 [ "${OELLM_ROUTING_REPLAY:-off}" != off ] && REPLAY=(--enable-return-routed-experts)
 # prefix caching ON (RL_VLLM_PREFIX_CACHING=0 turns it off): vLLM's mamba_cache_mode align checkpoints the CKDA /
 # Engram states every 544 tokens; a hit restores them exactly (bit-identical resend) and recomputes the tokens after the
@@ -61,4 +65,4 @@ exec "$INFER_PY" -m vllm.entrypoints.openai.api_server --model "$MODEL" --trust-
   --max-model-len "${RL_VLLM_MAX_MODEL_LEN:-32768}" --gpu-memory-utilization "${RL_VLLM_GPU_MEM:-0.85}" \
   --compilation-config "$COMPILATION" --max-num-seqs "${RL_VLLM_MAX_NUM_SEQS:-1024}" \
   --weight-transfer-config "{\"backend\": \"$TRANSFER\"}" \
-  --served-model-name policy "${REPLAY[@]}" ${RL_VLLM_EXTRA_ARGS:-} "$@"
+  --served-model-name policy "${REPLAY[@]}" "${SPEC[@]}" ${RL_VLLM_EXTRA_ARGS:-} "$@"
