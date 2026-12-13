@@ -44,6 +44,7 @@ aux:
   # the main run's own stream has no masked datasets: skip the per-dataset sidecar stat (904 shards x every rank)
   chat_sidecar: false
   loss_groups: null
+  loss_token_floor: 0.0         # the main run's per-micro-batch mean (its stream is unmasked text)
 
 job:
   est_step_time_s: 17.0

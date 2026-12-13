@@ -13,8 +13,12 @@
 #    text; 12 steps, validation at 6 / 12
 # 3. arm Z "all masked": 100 % of the all-masked copy, no aux / z losses, weight decay 0: the loss gradient is
 #    exactly zero through the whole stack -> grad norm 0.000 every step
+# 3b. arm F "floor": arm A with --loss-token-floor 1 (the anneal default: a token mean with a constant
+#    denominator); the same data and init, so step 1 logs the same lm loss (the report keeps the true count) and a
+#    smaller grad norm (the masked chat samples, ~46 % loss tokens, are no longer renormalized to a full sample)
 # 4. MASKED_ANNEAL_SMOKE PASS / FAIL: A finite + decreasing lm loss, finite "lm loss [chat]" and "lm loss [plain]"
-#    every step, both validation sets finite; Z grad norm 0 at every step, its losses 0.
+#    every step, both validation sets finite; Z grad norm 0 at every step, its losses 0; F finite + decreasing, its
+#    step-1 lm loss = A's, its step-1 grad norm < A's.
 # Environment: OELLM_AGENT_TOKENIZER, PYTHON, NPROC (2), MASKED_SMOKE_PORT (29541), MASKED_SMOKE_LR (1e-3).
 set -uo pipefail
 WORK=${1:?usage: masked_anneal_smoke.sh <workdir>}
@@ -110,8 +114,13 @@ run allmasked "$((${MASKED_SMOKE_PORT:-29541} + 1))" --data-path "${ZERO[@]}" --
   --log-loss-groups chat=/chat_zero/ \
   --eval-iters 0 --eval-interval 1000
 
+# ---- 3b. arm F: arm A with --loss-token-floor 1 ----
+run floor "$((${MASKED_SMOKE_PORT:-29541} + 2))" --data-path 0.5 "$D/plain/text_document" "${CHAT[@]}" \
+  --lr "${MASKED_SMOKE_LR:-1e-3}" --log-loss-groups chat=/chat/ plain=/plain/ --loss-token-floor 1.0 \
+  --eval-iters 0 --eval-interval 1000
+
 # ---- 4. verdict ----
-"$PY" - "$WORK/blend/train.log" "$WORK/allmasked/train.log" <<'EOF'
+"$PY" - "$WORK/blend/train.log" "$WORK/allmasked/train.log" "$WORK/floor/train.log" <<'EOF'
 import math, re, sys
 num = r"([0-9.eE+-]+|nan|inf)"
 def it_lines(path):
@@ -151,6 +160,16 @@ print("A lm loss [plain]", [None if x is None else round(x, 3) for x in plain])
 print("A grad norm", [field(l, "grad norm") for l in A])
 print("A validation", vals)
 print("Z grad norm", gz, "Z lm loss", lz)
+F = it_lines(sys.argv[3])
+lf = [field(l, "lm loss") for l in F]
+gf, ga = [field(l, "grad norm") for l in F], [field(l, "grad norm") for l in A]
+if len(lf) < 12 or any(x is None or not math.isfinite(x) for x in lf) or not sum(lf[-3:]) < sum(lf[:3]):
+    problems.append(f"F: lm loss {lf}")
+elif not (abs(lf[0] - la[0]) <= 1e-3 * abs(la[0]) and gf[0] is not None and ga[0] is not None and gf[0] < ga[0]):
+    problems.append(f"F: step 1 lm loss {lf[0]} vs A {la[0]}, grad norm {gf[0]} vs A {ga[0]}")
+print("F lm loss", [round(x, 3) for x in lf if x is not None])
+print("F lm loss [chat]", [None if x is None else round(x, 3) for x in (field(l, "lm loss [chat]") for l in F)])
+print("F grad norm", gf)
 print("MASKED_ANNEAL_SMOKE FAIL: " + "; ".join(problems) if problems else "MASKED_ANNEAL_SMOKE PASS")
 sys.exit(1 if problems else 0)
 EOF

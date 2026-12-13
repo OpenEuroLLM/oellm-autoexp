@@ -30,10 +30,11 @@
 # masked chat documents (assistant-only loss) are blended into the anneal data. --dataloader-loss-mask-sidecar
 # applies the per-token weights of every dataset that has a <prefix>.lossmask sidecar (build_chat_mask_data.py /
 # mask_chatml_shards.py output; plain datasets unchanged, the dataset cache keys unchanged), --log-loss-groups logs
-# "lm loss [chat_new]" / "[chat_v8]" / "[text]" per step. Loss normalization stays the main run's (no
-# --calculate-per-token-loss): each micro-batch (one 64k sequence from ONE blend dataset) is averaged over its
-# loss tokens, so a dataset's blend weight is its share of the gradient -- masked tokens count in neither the
-# numerator nor the denominator. The P0.5 `chat` fixed validation set = the held-out valid shard of the tool
+# "lm loss [chat_new]" / "[chat_v8]" / "[text]" per step. Loss normalization: no
+# --calculate-per-token-loss, but --loss-token-floor 1 (aux.loss_token_floor): each micro-batch (one 64k
+# sequence from ONE blend dataset) is divided by max(its loss tokens, 65536), i.e. every loss token weighs the same
+# and a dataset's gradient share = blend weight x loss fraction -- masked tokens count in neither the numerator nor
+# the denominator. The P0.5 `chat` fixed validation set = the held-out valid shard of the tool
 # (assistant-only loss, the sidecar applies to fixed validation sets too): aux.extra_valid_paths.
 defaults:
   - ../recall_surgery/v4b_learned_fork_bg_learned_mn5
@@ -84,6 +85,12 @@ aux:
   # shell metacharacters -- they go onto the command line)
   chat_sidecar: true
   loss_groups: ["chat_new=/chat_sft/", "chat_v8=-masked/", "text=."]
+  # loss normalization (Megatron --loss-token-floor; docs/nucleus_hybrid_posttraining/anneal_hub_actions.md §1):
+  # 1.0 = every loss token weighs 1 / 65536 (a token mean with a constant denominator), so a masked chat sample with
+  # few loss tokens (a short answer after a long prompt: B4 / B7) is NOT up-weighted per token (per-micro-batch mean:
+  # up to ~1000x); a dataset's gradient share = blend weight x its loss fraction. 0.0 = the main run's
+  # per-micro-batch mean (identical for unmasked text). MoE aux / z-loss scaling unchanged.
+  loss_token_floor: 1.0
 
 backend:
   megatron:
@@ -113,6 +120,7 @@ backend:
     wandb_exp_name: ${job.name}
     dataloader_loss_mask_sidecar: ${aux.chat_sidecar}
     log_loss_groups: ${aux.loss_groups}
+    loss_token_floor: ${aux.loss_token_floor}
 
 job:
   name: anneal_${aux.suite}_${aux.arm}
