@@ -145,6 +145,22 @@ the same call more than 3-4 times (`repeated_call`) or in consecutive turns (`ca
 answers (`repeated_text`); a sentence repeated > 6 times in one turn (`repetition`); more than 4-10 tool errors.
 Then `convert.to_sft_row` (style normalization, identity filter) on export.
 
+**Host details (`tool_scrub.py`).** Real tool output shows the machine: bwrap / rlimit mount the Python prefix at
+its host path (`find /` listed `/home/<user>/.miniconda3/...`), `ls -l` / `id` print the host user and group, rlimit
+shows host workspace paths. At the source the sandboxes get `USER` / `LOGNAME` = `user`, `HOSTNAME` = `sandbox`.
+At conversion every turn of every generator is scrubbed: episode workspace paths -> `/workspace` (env) or
+`/home/user/project` (pi), Python prefixes -> `/opt/conda`, the node prefix -> `/usr/local`, `$HOME` ->
+`/home/user`, the user and primary group names -> `user`, the hostname -> `sandbox` (so `ls -l` shows `user user`).
+Anything still matching the host (user, home, hostname), cluster paths (`/gpfs/`, `/e/scratch`, `/p/project`),
+MN5 / JSC accounts and hosts (`eit…`, `ehpc…`, `alogin…`, `*.bsc.es`), Claude scratch dirs, `miniconda3`, `.nvm` is a
+hard drop (`host_leak`), and `export` rejects such a record again. Extra names: `OELLM_SCRUB_NAMES=a,b`.
+
+**Per-request seeds.** A deterministic server returns the same sample for an identical request (the DeepSeek test
+endpoint does, without `seed`). Every teacher call carries `seed = hash(record id, teacher, run --seed, role, call
+counter)`: assistant turns, user simulator, rephrases, tool simulator (and its re-asks), designer (and its second
+attempt), judge. The pi proxy injects `seed = hash(messages, repeat count, run seed)`, so a repeated identical pi
+request also gets a new seed. A re-run with another `--seed` gives other samples.
+
 **Export format.** `tool_traces.py export` writes `build_sft_jsonl.py` rows; the `<tools>` block is **inlined** into
 the system content (exactly the template's rendering, content + blank line + block). Reason [V]:
 `build_sft_jsonl.norm_message` drops a message-level `tools` field, so the rows `convert.py` writes for agentic
@@ -157,7 +173,8 @@ belong to other tracks) [open].
 
 ### 6.1 Unit tests (CPU, workstation) [V]
 
-`python -m pytest tests/unit/traces/test_tool_traces.py`: **12 passed** (2026-12-13; the earlier traces tests are
+`python -m pytest tests/unit/traces/test_tool_traces.py`: **15 passed** (2026-12-13, incl. planted host strings and
+per-request seeds; the earlier traces tests are
 untouched). Covered:
 - every domain × kind builds deterministically, schemas valid; a retail scenario verified through the real backend
   (auth required, cancel twice fails, unknown argument rejected); bank refusal path;
@@ -258,6 +275,34 @@ fixed: `fs_chain` sessions now always get `exec` (synth_fs "move" tasks need a d
 the env run above still had fs-only sessions, so its fs_chain yield is understated), and the judge budget. pi
 in the coding families is better than our own tool set at the same model (repo 8/24 vs 1/31): pi's `edit` with
 exact `oldText` and `bash` to run the tests suit the bug-fix tasks.
+
+### 6.5 Real teacher: DeepSeek-V4.1-Flash test endpoint, after the leak + seed fixes [V]
+
+`http://10.6.0.30:8000/v1` (`DeepSeek-V4.1-Flash-TF`, teachers `ds41flash_api` / `_nothink` of
+`config/posttrain/traces/synth_v0.yaml`: assistant thinking on, user / tool simulators and judge thinking off),
+2026-12-13, 30 items per generator (fc: 22 mock + 8 designed), 5 concurrent per generator (15 total), ~40 min.
+
+| | fc_mock | fc_sim | env | pi |
+|---|---|---|---|---|
+| kept / run | **21 / 22** | **3 / 8** (judge NO 5) | **27 / 30** | **27 / 30** |
+| drops | verify 1, tool errors 1 | verify (judge) 5 | verify 3, user turns 2 | verify 3 |
+| user / assistant turns / tool calls (mean, kept) | 2.8 / 5.4 / 3.2 | 4.0 / 7.0 / 5.0 | 2.8 / 11.6 / 10.4 | 2.6 / 9.8 / 8.0 |
+| kept with a parallel-call turn | 7 / 21 | 3 / 3 | 17 / 27 | 15 / 27 |
+| tokens per kept conversation (mean) | 1.9k | 3.7k | 5.7k | 7.9k |
+| generated / kept token | 0.55 | 3.85 | 0.41 | 0.26 |
+
+Per kind: fc_mock error 7/7, multi_step 6/6, follow_up 3/3, refusal 3/3, parallel 2/2, clarify 0/1; env fs_chain
+11/12, data_multi 8/10, repo_fix_test 6/6, repo_two_bug 2/2; pi data_multi 8/8, repo_fix_test 6/6, repo_two_bug 6/6,
+fs_chain 7/10.
+
+- **Leaks:** 0 records with a host string left (audit over all 96 records for the home dir, user, hostname,
+  `/gpfs/`, `miniconda`, `.nvm`, `/tmp/claude`, `eit…`, `ehpc…`), 0 `host_leak` drops; 150 env and 116 pi `ls -l`
+  lines now read `user user` (synthetic_data.md §6 counted 218 / 114 `korbip korbip` turns before the fix), one env
+  turn shows `/opt/conda`. Export: 78 rows, 0 rejects; masked: 78 docs, 425k tokens, loss fraction 0.33 (DeepSeek
+  thinks little in tool use; tool results and system prompts dominate).
+- **Distinct samples:** the 6 mock items re-run with `--seed 1` gave 6 / 6 different conversations (all kept); unit
+  tests check that every request of a record has its own seed and that the proxy gives a repeated request a new one.
+- GPU-h per 1B kept tokens at these ratios (§7 rule): fc_mock ~290, fc_sim ~2,000, env ~220, pi ~140.
 
 ## 7. Scale-up with the real teachers
 
