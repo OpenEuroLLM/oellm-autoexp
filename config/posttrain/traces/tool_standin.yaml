@@ -1,0 +1,24 @@
+# Stand-in teachers for tests of the tool-trace generators (tool_traces.md §6), NOT for data: small Qwen3 models
+# served by vLLM on one MN5 login GPU (scripts/posttrain/traces/tool_standin_serve_mn5.sh) and reached through an
+# ssh tunnel. Same keys as teachers.yaml (generate.TeacherConfig).
+teachers:
+  - name: qwen3_8b
+    model: teacher
+    base_urls: [http://127.0.0.1:8431/v1]
+    repo: Qwen/Qwen3-8B
+    engine: vllm (our fork v0.32, hermes tool parser, qwen3 reasoning parser)
+    sampling: {temperature: 0.6, top_p: 0.95, max_tokens: 6144}
+    extra_body: {chat_template_kwargs: {enable_thinking: true}}
+    send_reasoning: false             # Qwen3's template drops earlier-turn reasoning anyway
+    max_concurrency: 64
+  - name: qwen3_8b_nothink            # cheap user / tool simulator
+    model: teacher
+    base_urls: [http://127.0.0.1:8431/v1]
+    repo: Qwen/Qwen3-8B
+    sampling: {temperature: 0.7, top_p: 0.9, max_tokens: 2048}
+    extra_body: {chat_template_kwargs: {enable_thinking: false}}
+    max_concurrency: 64
+  - name: fake
+    model: teacher
+    base_urls: [http://127.0.0.1:8199/v1]
+    sampling: {temperature: 0.0, max_tokens: 512}

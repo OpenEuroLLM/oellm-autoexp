@@ -1,0 +1,38 @@
+# Multi-turn tool-call traces (docs/nucleus_hybrid_posttraining/tool_traces.md); read by
+# scripts/posttrain/traces/tool_traces.py run --config. Teachers come from teachers.yaml (--teacher / --url).
+fc:                                   # generator 1: instructed function calling (mock domains + designed scenarios)
+  max_user_turns: 6
+  max_tool_rounds: 10                 # assistant generations per user message
+  max_tokens_per_turn: 8192
+  max_context_tokens: 65536
+  keep_unverified_sim: false          # designed scenarios need a judge YES
+  filters: {min_assistant_turns: 2, max_assistant_turns: 15, min_user_turns: 1, max_user_turns: 6,
+            max_same_call: 3, max_consecutive_same: 2, max_line_repeats: 6, max_tool_errors: 4}
+env:                                  # generator 2: RL environments + follow-ups
+  max_tool_rounds: 24
+  max_tokens_per_turn: 8192
+  max_context_tokens: 65536
+  rephrase: true                      # user simulator rewrites templated follow-ups (must-keep strings checked)
+  free_followup: 0.3                  # one extra free follow-up, kept only with a judge YES
+  filters: {min_assistant_turns: 2, max_assistant_turns: 48, min_user_turns: 2, max_user_turns: 6,
+            max_same_call: 4, max_tool_errors: 8}
+pi:                                   # generator 3: pi coding agent harness (pi_harness.PiConfig)
+  thinking: high
+  context_window: 65536
+  max_tokens: 16384
+  tools: read,bash,edit,write
+  system_mode: pi                     # keep pi's own system prompt (the harness as users run it)
+  invoke_timeout_s: 1800
+  compat: {supportsDeveloperRole: false, supportsStore: false, maxTokensField: max_tokens}
+  sandbox: {}                         # e.g. {backend: rlimit} on MN5 (auto picks it there)
+  filters: {min_assistant_turns: 2, max_assistant_turns: 60, min_user_turns: 1, max_user_turns: 6,
+            max_same_call: 4, max_tool_errors: 10}
+sandbox: {}                           # SandboxConfig overrides for generator 2 (workspace_root: node-local!)
+user_sim:
+  sampling: {temperature: 0.8, top_p: 0.95, max_tokens: 4096}
+  # extra_body: {}                    # default: the user-sim teacher's own extra_body (e.g. lower reasoning_effort)
+tool_sim:
+  sampling: {temperature: 0.3, top_p: 0.95, max_tokens: 4096}
+design:
+  sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 12288}
+judge: {}                             # {url, model, chat_template_kwargs, cache, sampling}; or --judge-url
