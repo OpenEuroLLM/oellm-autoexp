@@ -78,6 +78,7 @@ class PiConfig:
     cpu_time_s: int = 1800
     memory_mb: int = 16384
     rephrase: bool = True
+    retries: int = 12                        # pi agent-level retries (5 s doubling, capped at 60 s: ~9 min)
     sandbox: dict = dataclasses.field(default_factory=dict)  # extra SandboxConfig keys (backend, require, ...)
     filters: FilterConfig = dataclasses.field(default_factory=lambda: FilterConfig(
         min_assistant_turns=2, max_assistant_turns=60, min_user_turns=1, max_user_turns=6, max_same_call=4,
@@ -116,8 +117,11 @@ def write_agent_dir(agent: Path, cfg: PiConfig) -> None:
     models = {"providers": {cfg.provider: {"name": "Teacher", "baseUrl": cfg.base_url, "api": "openai-completions",
                                            "apiKey": "EMPTY", "compat": dict(cfg.compat), "models": [model]}}}
     (agent / "models.json").write_text(json.dumps(models, indent=1))
+    # agent-level retries ride over teacher restarts / connection resets (default 3 x 2 s doubling is too short
+    # for a vLLM restart); a failed attempt that is retried is skipped in the conversion
     settings = {"defaultProvider": cfg.provider, "defaultModel": cfg.model, "quietStartup": True,
-                "telemetry": False}
+                "telemetry": False, "retry": {"enabled": True, "maxRetries": cfg.retries, "baseDelayMs": 5000,
+                                              "maxAgentDelayMs": 60000}}
     (agent / "settings.json").write_text(json.dumps(settings, indent=1))
 
 
@@ -197,9 +201,10 @@ def session_to_conversation(entries: Sequence[dict], norm=lambda s: s) -> tuple[
     sections: dict = {}
     content = ""
     tools: dict[str, dict] = {}
-    info: dict = {"problems": [], "models": set(), "stop_reasons": [], "system_updates": 0}
+    info: dict = {"problems": [], "models": set(), "stop_reasons": [], "system_updates": 0, "retried_errors": 0}
     seen_system = False
-    for e in _branch(entries):
+    branch = _branch(entries)
+    for i, e in enumerate(branch):
         m = e["message"]
         role = m.get("role")
         if role == "system":
@@ -225,6 +230,10 @@ def session_to_conversation(entries: Sequence[dict], norm=lambda s: s) -> tuple[
         if role == "user":
             conv.append({"role": "user", "content": norm(_text(m.get("content")))})
         elif role == "assistant":
+            nxt = next((x["message"] for x in branch[i + 1:] if x["message"].get("role") != "system"), None)
+            if m.get("stopReason") in ("error", "aborted") and nxt is not None and nxt.get("role") == "assistant":
+                info["retried_errors"] += 1     # a failed attempt pi retried: not part of the conversation
+                continue
             info["models"].add(m.get("model"))
             info["stop_reasons"].append(m.get("stopReason"))
             if m.get("stopReason") in ("error", "aborted", "length"):

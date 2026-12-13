@@ -165,6 +165,14 @@ async def _run(a):
         from oellm_autoexp.traces import pi_harness as ph
 
         pcfg_d = dict(cfg.get("pi") or {})
+        per = (pcfg_d.pop("per_teacher", None) or {}).get(teacher.name) or {}
+        pcfg_d["compat"] = {**(pcfg_d.get("compat") or {}), **(per.get("compat") or {})}
+        # the teacher's sampling (temperature / top_p ...) goes into every pi request body; pi sets max_tokens itself
+        smp = {k: v for k, v in (teacher.sampling or {}).items() if k != "max_tokens"}
+        pcfg_d["sampling_params"] = {**smp, **(pcfg_d.get("sampling_params") or {}), **(per.get("sampling_params") or {})}
+        for k in ("thinking", "context_window", "max_tokens"):
+            if k in per:
+                pcfg_d[k] = per[k]
         node, root = ph.detect_node(a.pi_node)
         pcfg_d.setdefault("node", node)
         pcfg_d["pi_root"] = a.pi_root or pcfg_d.get("pi_root") or root
