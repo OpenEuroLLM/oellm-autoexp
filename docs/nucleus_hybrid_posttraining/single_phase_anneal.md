@@ -231,6 +231,10 @@ python scripts/posttrain/anneal/mask_chatml_shards.py \
     since 2026-12-13: `build_chat_mask_data.py --mode-flag system` (the default) puts `/think` or `/no_think` as
     the system turn's last line of 50 % of the single-mode conversations; the template renders the same with
     `mode_flag=True` ([`anneal_hub_actions.md`](anneal_hub_actions.md) §2).
+- **Synthetic behaviour blocks** ([`synthetic_data.md`](synthetic_data.md)): generators for B1 (chat, no-think), B3
+  (multi-turn IF), B6 (bridge rows), B7 (long-context QA on real documents, many answer tokens per document), B8
+  (safety with a contrast judge, identity) and thinking levels (`/think low|medium|high`, `meta.thinking_level` →
+  the builder's flags); proposed shares within CH in its §7.
 - **Format risks; base prompts must still work.**
   - ≥ 80 % of every arm is pretraining-style text with full loss, the base model has seen ChatML for ~2 epochs
     (unmasked, G4), and chat only changes behaviour inside ChatML.

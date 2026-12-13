@@ -5,7 +5,8 @@
 # (--teachers config/posttrain/traces/synth_v0.yaml --teacher ds41flash_api).
 # ds41flash_api* = the DeepSeek-V4.1-Flash test endpoint (TESTING ONLY: a few hundred samples per generator,
 # concurrency <= 16). That server returns ONE choice per request (n must be 1) and is deterministic for a fixed
-# request: without "seed" every repeat is identical, so the generators send a per-sample seed.
+# request: without "seed" every repeat is identical; the synth/ generators send a per-sample seed (the tool-trace
+# generators do NOT yet: their retries repeat identical requests on this server, synthetic_data.md §6).
 # Mass generation: the MN5 teacher deployment (teachers.yaml ds41flash, teacher_serving.md) with the same names.
 teachers:
   - name: ds41flash_api
@@ -16,6 +17,7 @@ teachers:
     sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 16384}
     send_reasoning: false
     max_concurrency: 8
+    timeout_s: 1800                  # a hung request must not block a slot for hours (default 7200)
   - name: ds41flash_api_nothink       # thinking off: no-think answers, user / tool simulators, judges
     model: DeepSeek-V4.1-Flash-TF
     base_urls: [http://10.6.0.30:8000/v1]
@@ -25,6 +27,7 @@ teachers:
     extra_body: {chat_template_kwargs: {thinking: false}}
     send_reasoning: false
     max_concurrency: 8
+    timeout_s: 1800                  # a hung request must not block a slot for hours (default 7200)
 
 # how the server switches thinking off / takes an effort level (the MN5 vLLM deployment may need other keys)
 generation:

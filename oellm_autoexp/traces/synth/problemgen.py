@@ -17,7 +17,7 @@ chat data (the verified solutions are conversations) and the RL task pool (rl/ta
 * ``tool``: a data-analysis task for the fs + exec tool env (the rl_tasks/tool_envs/data_analysis format): the
   teacher writes a small messy dataset (CSV / JSON), a README with the cleaning rules, a question and a Python
   program that computes the answer; the program is RUN in the sandbox on the files; kept when it runs, prints one
-  short answer, and the answer depends on the data (it changes when the data rows are shuffled-and-truncated).
+  short answer, and the answer depends on the data (it changes under at least one of four record subsets).
   RL row: {"prompt", "tools": ["fs", "exec"], "workspace": {"files"}, "verifier": numeric / short_answer}.
 
 Afterwards (synth_data.py ``decon`` / ``dedup``): decontamination against the eval references
@@ -244,17 +244,21 @@ async def gen_if(teacher, it: Mapping, u: Usage) -> dict:
 
 # ------------------------------------------------------------------------------------------------ tool
 
-def _perturbed(files: Mapping[str, str]) -> dict:
-    """The data files with every other record dropped (an answer that ignores the data stays the same)."""
+def _perturbed(files: Mapping[str, str], how: str = "even") -> dict:
+    """The data files with a subset of the records (even / odd / first half / second half)."""
+    def pick(rows):
+        n = len(rows)
+        return {"even": rows[::2], "odd": rows[1::2], "head": rows[: n // 2], "tail": rows[n // 2:]}[how]
+
     out = {}
     for name, content in files.items():
         if name.endswith(".csv"):
             lines = content.splitlines()
-            out[name] = "\n".join(lines[:1] + lines[1::2][: max(1, len(lines) // 2)]) + "\n"
+            out[name] = "\n".join(lines[:1] + pick(lines[1:])) + "\n"
         elif name.endswith(".json"):
             try:
                 data = json.loads(content)
-                out[name] = json.dumps(data[::2] if isinstance(data, list) else data)
+                out[name] = json.dumps(pick(data) if isinstance(data, list) else data)
             except json.JSONDecodeError:
                 out[name] = content
         else:
@@ -278,8 +282,15 @@ async def gen_tool(teacher, it: Mapping, u: Usage, sandbox) -> dict:
     if not ok or not ans or len(ans.split()) > 6 or "\n" in ans:
         drop.append("program_failed_or_long_answer")
     else:
-        ok2, out2 = await run_program(sandbox, str(p["program"]), files=_perturbed(files))
-        if ok2 and out2.strip() == ans:
+        # an argmax answer can survive one subset legitimately: the answer must change under at least one of
+        # four subsets (a program that ignores the data never changes)
+        changed = False
+        for how in ("even", "odd", "head", "tail"):
+            ok2, out2 = await run_program(sandbox, str(p["program"]), files=_perturbed(files, how))
+            if not ok2 or out2.strip() != ans:
+                changed = True
+                break
+        if not changed:
             drop.append("answer_ignores_data")
     try:
         verifier = {"type": "numeric", "value": float(ans), "abs_tol": 0.01 if "." in ans else 0}

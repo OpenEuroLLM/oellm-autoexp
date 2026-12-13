@@ -324,6 +324,10 @@ planned pool is 10–20B. The clean, already-licensed headroom:
 These are reasoning-heavy and mostly English. General chat (B1) and multilingual (B6) stay small (0.18B)
 without teacher generation (traces track) or the legal items.
 
+**Deficiencies of the chat pool and the synthetic data that compensates them** (no-think, EU bridge, multi-turn IF,
+safety, identity, long context, general chat, thinking levels; seed-only regeneration of the licence-blocked sets;
+problem synthesis for RL): [`synthetic_data.md`](synthetic_data.md).
+
 ## 7. Open items / decisions for the user
 
 1. **Legal:**

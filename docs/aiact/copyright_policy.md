@@ -202,7 +202,7 @@ Rules:
    zero: a rewritten prompt is still derived from a prompt that a restricted model may have written (the
    GPT-written safety prompts, persona prompts), and the output terms of those models may be argued to
    reach derivatives. Seed prompts from excluded prompt sources (Llama Magpie, NC sets, benchmark-derived
-   sets) are skipped. Details: `docs/nucleus_hybrid_posttraining/synthetic_data.md` §5.
+   sets) are skipped. Details: `docs/nucleus_hybrid_posttraining/synthetic_data.md` §3.
 
 ## 5. Point of contact and complaints (CoP Measure 1.5)
 
