@@ -1,0 +1,72 @@
+# @package _global_
+# Adaptability probe (docs/nucleus_hybrid_posttraining/cooldown_schedule.md §4.2, readout 5; a proxy for RL): from a
+# candidate model, 0.5B tokens of CH-only masked chat at constant 0.1 x the micro peak lr (4.25e-5) with a 20-step
+# warm-up, 64 nodes, gbs 256 x 64k = 29 steps (~36 GPU-h). Readouts: the held-out `chat` fixed set gained (vs the
+# candidate's own final validation) and the forgetting on the 7 fixed sets (the WSO measurement), validation at the
+# last step.
+#
+# Candidate (aux.probe_from): a Megatron load dir (with latest_checkpointed_iteration.txt) -- an arm's final save (M0, Dm, ...) or a merge
+# written by scripts/posttrain/merge/merge_megatron.py (offline merge of saves, or --from-weight-avg of an arm's
+# online average). Loaded with --finetune: iteration 0, no optimizer state (a merged point has none), fresh
+# Muon / Adam state with the warm-up; every candidate is treated the same way. The candidate's dir is only read;
+# saves go to the probe's own dir (one at the end). A pool restart repeats the probe from the candidate (29 steps).
+#
+# Data: aux.probe_mix, the CH group alone (masked chat, assistant-only loss), e.g.
+#   python scripts/posttrain/anneal/build_anneal_mix.py --spec config/posttrain/anneal_groups_v1.yaml \
+#       --arm-shares CHONLY:CH=1.0 --out-dir /gpfs/projects/ehpc533/users/korbip/hybrid_v019/data/anneal
+# A new blend from sample 0 (no phase transitions; --finetune resets the consumed samples), plain document masking
+# (no packing plan: the same for every candidate). Fixed validation: the 7 sets + the P0.5 `chat` set
+# (aux.extra_valid_paths=[<chat valid prefix>] aux.extra_valid_names=[chat] aux.extra_valid_seqs=[65536]).
+#
+#   cd $R/autoexp_<snapshot> && scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor \
+#       --monitor-state-dir $R/pool_state --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/<pool> \
+#       --config-name experiments/korbi/posttrain/anneal_adapt_probe_mn5 --yes \
+#       aux.arm=K_merge1sqrt aux.probe_from=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/merges/K_1sqrt50
+defaults:
+  - anneal_micro_mn5
+  - _self_
+
+aux:
+  suite: adapt_v1
+  arm: M0
+  only: []
+  probe_from: ${aux.posttrain_root}/micro_v1/${aux.arm}/ckpt
+  probe_mix: ${aux.mix_dir}/${aux.mix_name}_CHONLY_mn5.txt
+  stage_datamix: ${aux.probe_mix}
+  anneal_tokens: 0.5e9
+  probe_lr_frac: 0.1
+  warmup: 20
+  chat_plans: []
+  eval_every: ${aux.steps}
+  merge_from: 1.0
+
+backend:
+  megatron:
+    load: ${aux.probe_from}
+    finetune: true
+    no_load_optim: true
+    no_load_rng: true
+    train_iters: ${aux.steps}
+    exit_interval: ${aux.steps}
+    save_extra_steps: ["${aux.steps}"]
+    phase_transition_iterations: null
+    phase_transition_variable_batch: false
+    lr: "${oc.eval:'${aux.lr} * ${aux.probe_lr_frac}'}"
+    min_lr: "${oc.eval:'${aux.lr} * ${aux.probe_lr_frac}'}"
+    lr_decay_style: constant
+    lr_warmup_iters: ${aux.warmup}
+    lr_decay_iters: ${aux.steps}
+    weight_avg_shape: null
+
+job:
+  name: adapt_probe_${aux.arm}
+  est_steps: ${aux.steps}
+  start_condition:
+    class_name: AndCondition
+    persistent_pass: true
+    conditions:
+      - class_name: FileExistsCondition
+        path: ${aux.probe_from}/latest_checkpointed_iteration.txt
+
+sweep:
+  groups: []
