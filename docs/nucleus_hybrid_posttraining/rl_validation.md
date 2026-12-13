@@ -76,14 +76,29 @@ RL run uses `--no-rl-vllm-enable-thinking`), so GSM8K and the thinking variant w
   (gpu-mem 0.35, max_model_len 2048), train_rl EP2 with NCCL pushes, 32 prompts × 8, gbs 256, Adam lr 2e-6, seq 1024,
   512 new tokens, mix of the arithmetic tasks and GSM8K train, arms `ngu` / `grpo` / `lenpen`.
 
-**Status of the run: not run.**
-- Job 50006184 started 12-11 22:47 and died after 1 min: the interactive node could not mount the session home
-  into the container. The wrapper now uses `--no-home`.
-- Resubmitted as job 50019586 (`ITERS=60`, arm `ngu`, workdir
-  `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/validation/s3_ngu_1212`). It is pending with "ReqNodeNotAvail,
-  May be reserved for other job"; the single interactive node is taken. It ends by itself after 1 h 58 min.
+**Status of the run: not run. The interactive node alogin3 cannot run the training image.**
+- Job 50006184 (12-11 22:47) died after 1 min: the node could not mount the session home into the container. The
+  wrapper now uses `--no-home`.
+- Jobs 50019586 (12-12 10:49) and 50055959 (12-13 03:44) died after < 1 min. Inside the container,
+  `dirname`, `seq` and `curl` were "command not found", python3 failed with "No module named 'encodings'", and
+  reading the snapshot's scripts on /gpfs gave "Input/output error". `--cleanenv` + an explicit PATH (commit
+  `143f6d58`) changed nothing.
+- Diagnostic job 50056189 (10 min) ran on alogin3. On the host, reading the same /gpfs files works. In the
+  container, every variant fails: with or without `--nv`, with or without `--bind /gpfs`. With the SIF copied to
+  node-local /tmp, `singularity exec` hung until the time limit.
+- On 12-10 the latent-reasoning jobs ran on alogin3 with the same image. Singularity on alogin3 has been broken
+  since 12-11, a node problem for the MN5 admins.
+- Job 50056667 (12-13 06:40, `s3_grpo_job.sh` with a fallback that unpacks the SIF into a node-local sandbox,
+  commit `6edd0153`): the unpack works (26 s). `singularity exec` of the sandbox then hangs (it ignores
+  `timeout 120`). The job ends at its 1 h 58 min limit; it was not cancelled.
 - Consequently **no reward curve, no NGU on/off comparison, no length-shaping effect and no RLTL;DR format test on a
-  real model exist yet**.
+  real model exist yet**. Options: wait for alogin3 to be fixed, or run the same job script as a 1-node `acc_ehpc`
+  job (4 GPUs, < 2 h; its singularity works, as the main runs show). The second option needs the user's go-ahead.
+
+**Thinking-mode crash of the pass-rate probe (12-11).** This was not a thinking-mode bug. The EngineCore died with no
+Python traceback ("engine core exited unexpectedly") 6 min after the server started. The cause is the MN5 login
+node's 300 s CPU rlimit: an engine at `OMP_NUM_THREADS=8` accumulates its CPU time; first the arith think-off probe,
+then the think-on probe. Measure the thinking variant in a Slurm job, or restart the server per probe on alogin2.
 
 Commands, once the node is free:
 
@@ -342,6 +357,9 @@ test.
 | `tests/unit/rl` + `tests/unit/rl_vllm` | local CPU | 248 passed, 9 skipped |
 | Megatron `tests/unit_tests/rl` (with pytest-asyncio) | local CPU | 164 passed; 4 failed + 1 error need a working local NCCL / NVML, as before |
 | GPU suites `rlval` | alogin2 (GPUs 2-3, then 0-1) | resume PASS (`rlval_1212b`), async PASS (`rlval_1212a`), allon PASS + robust PASS (`rlval_1212e`) |
+| 12-13, after the flags: `tests/unit/test_megatron_mirror.py` + `tests/unit/rl` + `tests/unit/rl_vllm` (oellm env, fastapi) | local CPU | 255 passed, 4 skipped |
+| 12-13, after the flags: Megatron `tests/unit_tests/rl` (pytest-asyncio) | local CPU | 164 passed; the same 4 failed + 1 error (local NCCL / NVML) |
+| 12-13: GPU suite `refit_mtp` (§5) | alogin2 (GPUs 0, 1, 3) | ALL PASS nccl + disk (`rl_mtp_refit_1213b`) |
 
 Command (from the snapshot root, under flock on gpu2 + gpu3):
 
@@ -362,11 +380,12 @@ GPU_TESTS_ALLOW_BUSY=1 GPU_TESTS_FOREGROUND=1 RL_MODES=none RL_TRAIN_GPUS=2,3 RL
 
 ## 8. Open items
 
-- The s3 learning-signal run depends on acc_interactive availability (see §1).
+- The s3 learning-signal run: alogin3 (acc_interactive) cannot run the image since 12-11 (§1). Decision: wait for
+  the node to be fixed, or allow a 1-node `acc_ehpc` job per arm.
 - NGU on/off, length-shaping and routing-replay τ on a trained router: see §1 for what ran. Replay needs the
   expert-bias router; the s3 testbed uses quantile balancing, which the trainer's replay refuses, so τ on a trained
   router stays open (measure on the 84B with `full` + `--rl-routing-replay-compare`).
 - An RLTL;DR insight test on a real model was not run.
 - A server dying in the middle of an NCCL broadcast blocks the push until the NCCL timeout.
-- Promote the `OELLM_RL_*` environment switches to Megatron flags once `arguments.py` is quiet.
-- MTP refit on the vLLM side (§5).
+- MTP refit: EP > 1, fp8 drafter experts and the trainer → server end to end are untested (§5). `aux.spec_mtp_k`
+  stays 0 until the policy has a trained MTP head.
