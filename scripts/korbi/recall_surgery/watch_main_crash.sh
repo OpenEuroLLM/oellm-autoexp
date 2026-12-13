@@ -25,7 +25,7 @@ POOL=/gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_p264
 # Both the old line and its fixed successor write this tree; after the handover the live run is
 # ambitious_v4b_learned_fix_256, so match the common prefix rather than one exact name.
 NAME_PREFIX=ambitious_v4b_learned_
-POOL_BASE=$(basename "$POOL")
+POOL_BASE=$(basename "$POOL" | tr '_' '-')
 INTERVAL=30
 BUDGET=43200
 STALL_S=1800
@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
     --budget) BUDGET=$2; shift 2;;
     --out) OUT=$2; shift 2;;
     --stall-s) STALL_S=$2; shift 2;;
-    --pool) POOL=$2; POOL_BASE=$(basename "$POOL"); shift 2;;
+    --pool) POOL=$2; POOL_BASE=$(basename "$POOL" | tr '_' '-'); shift 2;;
     --run-dir) RUN_DIR=$2; shift 2;;
     --name-prefix) NAME_PREFIX=$2; shift 2;;
     -h|--help) sed -n '2,18p' "$0"; exit 0;;
@@ -64,8 +64,10 @@ resolve_rid() {
   /usr/bin/env python3 - "$POOL" "$NAME_PREFIX" <<'PY'
 import glob, json, os, sys
 pool, name = sys.argv[1], sys.argv[2]
+# the pool directory uses underscores (mn5_pool_e264), its run dirs dashes (mn5-pool-e264.0247)
+base = os.path.basename(pool).replace("_", "-")
 best = None
-for d in glob.glob(pool + "/runs/" + os.path.basename(pool) + ".*"):
+for d in glob.glob(pool + "/runs/" + base + ".*"):
     if os.path.exists(os.path.join(d, "rc")):
         continue
     try:
@@ -74,9 +76,10 @@ for d in glob.glob(pool + "/runs/" + os.path.basename(pool) + ".*"):
         continue
     if not str(m.get("name") or "").startswith(name):
         continue
-    rid = int(d.rsplit(".", 1)[-1])
-    best = rid if best is None or rid > best else best
-print(best if best is not None else "")
+    suffix = d.rsplit(".", 1)[-1]
+    rid = int(suffix)
+    best = (rid, suffix) if best is None or rid > best[0] else best
+print(best[1] if best is not None else "")
 PY
 }
 
