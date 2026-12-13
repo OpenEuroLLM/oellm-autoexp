@@ -13,6 +13,11 @@
 # targets (the P0.5 `chat` fixed set, chat evals of the final save). The chat data itself must exist first
 # (build_chat_mask_data.py / mask_chatml_shards.py; CH's extras are TODO-data until then: without any, every
 # arm with CH > 0 fails in build_anneal_mix.py -- build NC only, or set default_shares to {} meanwhile).
+# Schedule arms (cooldown_schedule.md §4.2, Tier 1, next to M0): K = constant lr + merges, Dm = 1-sqrt to 0.2 x lr;
+# both on M0's mix, plan and data order ("aux.only=[K,Dm]"). Merges of their saves (aux.merge_from / merge_every):
+#   python scripts/posttrain/merge/merge_weights.py --n 6 --shape 1-sqrt     # -> --weights ...
+#   python scripts/posttrain/merge/merge_megatron.py --inputs <K>/ckpt/iter_0112197 ... --weights ... --out <dir>
+# and the online average each run keeps (aux.wavg_*): merge_megatron.py --from-weight-avg <arm>/ckpt/iter_0112495.
 # Round D2: Dirichlet arms D2_01..D2_08 around the D1 winners (mix_law_fit.py --propose-dirichlet -> a shares CSV ->
 # build_anneal_mix.py --shares-csv), then mix_law_fit.py over D1 + D2 and one verification arm (VERIFY).
 # Mix files: ${aux.mix_dir}/${aux.mix_name}_<arm>_mn5.txt, written by
@@ -64,8 +69,17 @@ aux:
   # one persistent save at the end (+ rolling every 100): the readout is the final checkpoint
   save_every: 1000000
   mix_name: anneal_v1
-  anneal_mix: ${aux.mix_dir}/${aux.mix_name}_${aux.arm}_mn5.txt
+  # the mix (and its chat packing plan) of the arm; the schedule arms K / Dm train on M0's (cooldown_schedule.md §4.2)
+  mix_arm: ${aux.arm}
+  anneal_mix: ${aux.mix_dir}/${aux.mix_name}_${aux.mix_arm}_mn5.txt
+  chat_plan: ${aux.plan_root}/${aux.suite}/${aux.mix_arm}
   stage_datamix: ${aux.anneal_mix}
+  # merge inputs (cooldown_schedule.md §4.2): persistent saves every merge_every steps back from the last step over
+  # its last (1 - merge_from) x steps (1.0 = none; the last step is always saved), evenly spaced and ending at the
+  # last step as merge_weights.py --n assumes. Offline merges: scripts/posttrain/merge/merge_megatron.py
+  merge_from: 1.0
+  merge_every: 50
+  merge_n: "${oc.eval:'min(6, int(${aux.steps} * (1 - ${aux.merge_from}) / ${aux.merge_every}))'}"
 
 backend:
   megatron:
@@ -82,6 +96,15 @@ backend:
     # fixed (not aux.nodes x 4): the order must not change when an arm restarts on another node count
     data_sampler_reference_dp_size: 256
     data_sampler_reference_micro_batch_size: 1
+    # merge inputs: end - merge_every x k for k = merge_n..1 (at most 6; unused slots repeat the last step) + end
+    save_extra_steps:
+      - "${oc.eval:'${aux.end} - ${aux.merge_every} * 6 if 6 <= ${aux.merge_n} else ${aux.end}'}"
+      - "${oc.eval:'${aux.end} - ${aux.merge_every} * 5 if 5 <= ${aux.merge_n} else ${aux.end}'}"
+      - "${oc.eval:'${aux.end} - ${aux.merge_every} * 4 if 4 <= ${aux.merge_n} else ${aux.end}'}"
+      - "${oc.eval:'${aux.end} - ${aux.merge_every} * 3 if 3 <= ${aux.merge_n} else ${aux.end}'}"
+      - "${oc.eval:'${aux.end} - ${aux.merge_every} * 2 if 2 <= ${aux.merge_n} else ${aux.end}'}"
+      - "${oc.eval:'${aux.end} - ${aux.merge_every} * 1 if 1 <= ${aux.merge_n} else ${aux.end}'}"
+      - "${aux.end}"
 
 job:
   est_step_time_s: 18.0
@@ -91,8 +114,9 @@ sweep:
   groups:
     - type: list
       configs:
-        # ---- D1: one factor at a time ----
+        # ---- D1: one factor at a time (M0 also saves its last 25 % every 50 steps: the merge readout) ----
         - aux.arm: M0
+          aux.merge_from: 0.75
         - aux.arm: G1
         - aux.arm: G2
         - aux.arm: G3
@@ -115,3 +139,19 @@ sweep:
         - aux.arm: D2_08
         # ---- the fitted optimum (mix_law_fit.py --optimize), against M0 ----
         - aux.arm: VERIFY
+        # ---- Tier 1 of cooldown_schedule.md §4.2: decay vs constant lr + merging, on M0's mix, seed and length
+        # (paired data order). K: constant lr, merge inputs every 50 steps over its second half (6 + the last) and
+        # the online 1-sqrt average of the same window; Dm: 1-sqrt to 0.2 x lr (every group's own peak), merge
+        # inputs over its last 25 % (3 + the last) and the online 1-sqrt average of that window ----
+        - aux.arm: K
+          aux.mix_arm: M0
+          aux.lr_style: constant
+          aux.merge_from: 0.5
+          aux.wavg_shape: 1-sqrt
+          aux.wavg_from: 0.5
+        - aux.arm: Dm
+          aux.mix_arm: M0
+          aux.min_lr_frac: 0.2
+          aux.merge_from: 0.75
+          aux.wavg_shape: 1-sqrt
+          aux.wavg_from: 0.75

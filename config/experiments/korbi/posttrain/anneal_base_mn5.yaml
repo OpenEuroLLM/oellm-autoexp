@@ -59,6 +59,27 @@ aux:
   end: "${oc.eval:'${aux.branch_it} + ${aux.steps}'}"
   peak_lr: 8.5e-4
   lr: ${aux.peak_lr}
+  # lr schedule (docs/nucleus_hybrid_posttraining/cooldown_schedule.md §4): lr_style WSD = the 1-sqrt decay from lr to
+  # min_lr_frac x lr over the decay_steps steps that end at decay_end; constant = no decay (micro arm K, the trunk of
+  # anneal_trunk_mn5). Every optimizer param group interpolates between ITS OWN bounds, min_lr x its lr multiplier
+  # (Engram tables, residual mixers, ...), so the floor is min_lr_frac x the group's own peak; the bounds are reset
+  # from the arguments on load (Megatron 2c8a1a0f4) and --log-lr-groups prints every group's lr on the iteration line.
+  lr_style: WSD
+  min_lr_frac: 0.0
+  decay_steps: ${aux.steps}
+  decay_end: ${aux.end}
+  # online weight averaging (Megatron --weight-avg-*, megatron/training/weight_averaging.py): a host-memory average
+  # over snapshots every wavg_interval steps from wavg_start to wavg_end, weights emulating a decay (1-sqrt, floor
+  # wavg_floor), uniform / linear, or an EMA (wavg_beta); saved with every checkpoint as weight_avg.*, extracted with
+  # scripts/posttrain/merge/merge_megatron.py --from-weight-avg. null = off. ~2.6 GB host per GPU at 64 nodes.
+  wavg_shape: null
+  wavg_from: 0.5
+  # the window = the last (1 - wavg_from) x steps, snapshots ending exactly at wavg_end
+  wavg_start: "${oc.eval:'${aux.wavg_end} - ${aux.wavg_interval} * int(${aux.steps} * (1 - ${aux.wavg_from}) / ${aux.wavg_interval})'}"
+  wavg_end: ${aux.end}
+  wavg_interval: 25
+  wavg_floor: 0.0
+  wavg_beta: 0.9
   save_every: 500
   eval_every: 1000
   wandb_project: hybrid_posttrain
@@ -116,11 +137,18 @@ backend:
     exit_interval: ${aux.end}
     # ---- the anneal: WSD, 1-sqrt tail to 0 over the last aux.steps steps (see header) ----
     lr: ${aux.lr}
-    min_lr: 0.0
-    lr_decay_style: WSD
+    min_lr: "${oc.eval:'${aux.lr} * ${aux.min_lr_frac}'}"
+    lr_decay_style: ${aux.lr_style}
     lr_wsd_decay_style: minus_sqrt
-    lr_decay_iters: ${aux.end}
-    lr_wsd_decay_iters: ${aux.steps}
+    lr_decay_iters: ${aux.decay_end}
+    lr_wsd_decay_iters: ${aux.decay_steps}
+    log_lr_groups: true
+    weight_avg_shape: ${aux.wavg_shape}
+    weight_avg_start: ${aux.wavg_start}
+    weight_avg_end: ${aux.wavg_end}
+    weight_avg_interval: ${aux.wavg_interval}
+    weight_avg_floor: ${aux.wavg_floor}
+    weight_avg_ema_beta: ${aux.wavg_beta}
     lr_warmup_iters: 0
     override_opt_param_scheduler: true
     use_checkpoint_opt_param_scheduler: false
