@@ -31,7 +31,13 @@ turns -- what oellm_autoexp/traces writes), ShareGPT `conversations`, prompt / r
 LIST OF CONVERSATIONS (a packed SFT line): each conversation is its own document.
 Dropped (counted in the manifest): unparsable rows, no / empty assistant turn, a token straddling a loss span,
 conversations longer than --max-tokens (incl. the <bos> added at load time; default 65536: a conversation that
-fits one 64k sequence), fewer than --min-loss-tokens loss tokens.
+fits one 64k sequence), fewer than --min-loss-tokens loss tokens, an assistant answer (visible content, not the
+reasoning) longer than --max-answer-chars (the hub's document-echo trap; 0 = off).
+Mode flag (--mode-flag system, the default): a conversation whose assistant turns all reason ("think") or all
+carry the empty think block ("no_think") gets "/think" / "/no_think" as the last line of its system turn
+(oellm_autoexp/hf_export/chat_template.py apply_mode_flag; the template renders the same with mode_flag=True),
+except a --mode-flag-omit fraction (default 0.5, by a hash of the conversation id) that stays unflagged, so the
+unflagged behaviour is the data's default. Mixed conversations stay unflagged. Counts in the manifest.
 """
 
 from __future__ import annotations
@@ -53,7 +59,9 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[3]
 SIDECAR_PY = ROOT / "submodules/Megatron-LM/megatron/core/datasets/loss_mask_sidecar.py"
 sys.path.insert(0, str(ROOT / "scripts/posttrain/sft"))
+sys.path.insert(0, str(ROOT))
 import build_sft_jsonl as sft_build  # noqa: E402
+from oellm_autoexp.hf_export import chat_template as chat_tpl  # noqa: E402
 
 _HEADER = b"MMIDIDX\x00\x00"
 DEFAULT_TOKENIZER = "/gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent"
@@ -93,6 +101,30 @@ def is_valid(key: str, fraction: float) -> bool:
     return h < fraction * 16 ** 12
 
 
+def mode_flagged(conv: list[dict], key: str, how: str, omit: float) -> tuple[list[dict], str]:
+    """(conversation with the mode flag or unchanged, tag: think / no_think / omitted / mixed / off)."""
+    if how == "none":
+        return conv, "off"
+    mode = chat_tpl.conversation_mode(conv)
+    if mode is None:
+        return conv, "mixed"
+    if is_valid(key + "#mode", omit):          # the same hash rule as the valid split, another salt
+        return conv, "omitted"
+    return chat_tpl.apply_mode_flag(conv, mode), "think" if mode else "no_think"
+
+
+def answer_chars(conv: list[dict]) -> int:
+    """Longest visible assistant answer (content without an inline <think> block)."""
+    best = 0
+    for m in conv:
+        if m.get("role") == "assistant":
+            c = chat_tpl._text(m.get("content")).lstrip()
+            if c.startswith("<think>") and "</think>" in c:
+                c = c.split("</think>", 1)[1]
+            best = max(best, len(c.strip()))
+    return best
+
+
 # ------------------------------------------------------------------------------------------------ workers
 _W: dict = {}
 
@@ -128,19 +160,23 @@ def encode(conv: list[dict]):
 
 
 def work(batch: list):
-    """[(row, fmt-args)] -> [(key, tokens, levels) | (key, None, reason)]."""
+    """[(row, fmt-args)] -> [(key, tokens, levels, mode tag) | (key, None, reason, None)]."""
     a = _W["a"]
     out = []
     for row in batch:
         try:
             convs = conversations(row, a["format"], a["system"])
         except (ValueError, TypeError, KeyError, AttributeError) as e:
-            out.append((None, None, "unusable:" + str(e)[:40].split(":")[0]))
+            out.append((None, None, "unusable:" + str(e)[:40].split(":")[0], None))
             continue
         for k, conv in enumerate(convs):
-            enc, why = encode(conv)
             key = conv_key(row, conv, k)
-            out.append((key, enc, why) if enc is None else (key, enc[0], enc[1]))
+            if a["max_answer_chars"] and answer_chars(conv) > a["max_answer_chars"]:
+                out.append((key, None, "long_answer", None))
+                continue
+            conv, tag = mode_flagged(conv, key, a["mode_flag"], a["mode_flag_omit"])
+            enc, why = encode(conv)
+            out.append((key, enc, why, None) if enc is None else (key, enc[0], enc[1], tag))
     return out
 
 
@@ -238,6 +274,13 @@ def main(argv=None) -> dict:
     ap.add_argument("--min-loss-tokens", type=int, default=1)
     ap.add_argument("--think-weight", type=float, default=1.0,
                     help="loss weight of the reasoning inside <think>..</think> (level 2; 1.0 = plain 0/1 mask)")
+    ap.add_argument("--mode-flag", default="system", choices=["system", "none"],
+                    help="system: /think or /no_think as the system turn's last line (single-mode conversations)")
+    ap.add_argument("--mode-flag-omit", type=float, default=0.5,
+                    help="fraction of single-mode conversations left without the flag (the default behaviour)")
+    ap.add_argument("--max-answer-chars", type=int, default=0,
+                    help="drop conversations with a visible assistant answer longer than this (0 = off; "
+                         "8000 for long-context sets: whole-document echoes)")
     ap.add_argument("--valid-fraction", type=float, default=0.0, help="held out by a hash of the conversation id")
     ap.add_argument("--valid-max", type=int, default=0, help="stop holding out after this many (0 = no cap)")
     ap.add_argument("--limit", type=int, default=None, help="stop after this many rows per input file (tests)")
@@ -250,12 +293,15 @@ def main(argv=None) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     weights = [0.0, 1.0] + ([a.think_weight] if a.think_weight != 1.0 else [])
     wargs = {"format": a.format, "system": a.system, "max_tokens": a.max_tokens,
-             "min_loss_tokens": a.min_loss_tokens, "think_weight": a.think_weight}
+             "min_loss_tokens": a.min_loss_tokens, "think_weight": a.think_weight,
+             "mode_flag": a.mode_flag, "mode_flag_omit": a.mode_flag_omit, "max_answer_chars": a.max_answer_chars}
     renderer_sha = hashlib.sha1(open(sft_build.SFT_TOKENIZER_PY, "rb").read()).hexdigest()
     prov = {"tokenizer": a.tokenizer, "renderer": "megatron sft_tokenizer chatml", "renderer_sha1": renderer_sha,
-            "git": git_rev(), "think_weight": a.think_weight, "max_tokens": a.max_tokens}
+            "git": git_rev(), "think_weight": a.think_weight, "max_tokens": a.max_tokens,
+            "mode_flag": a.mode_flag, "mode_flag_omit": a.mode_flag_omit}
     t0 = time.time()
     drops: dict[str, int] = {}
+    modes: dict[str, int] = {}
     hist = np.zeros(8, np.int64)            # < 1k, 2k, 4k, 8k, 16k, 32k, 64k, more
     shards, valid_shards = [], []
     n_valid = 0
@@ -285,10 +331,11 @@ def main(argv=None) -> dict:
                 batches = [rows[i:i + a.batch_rows] for i in range(0, len(rows), a.batch_rows)]
                 results = pool.imap(work, batches) if pool else map(work, batches)
                 for res in results:
-                    for key, tokens, levels in res:
+                    for key, tokens, levels, tag in res:
                         if tokens is None:
                             drops[levels] = drops.get(levels, 0) + 1
                             continue
+                        modes[tag] = modes.get(tag, 0) + 1
                         hist[min(7, max(0, int(np.ceil(np.log2(max(len(tokens), 1) / 1024.0)))))] += 1
                         if wv is not None and is_valid(key, a.valid_fraction) and \
                                 (a.valid_max <= 0 or n_valid < a.valid_max):
@@ -324,6 +371,7 @@ def main(argv=None) -> dict:
         "valid": {"shards": len(valid_shards), "docs": tot(valid_shards, "docs"),
                   "tokens": tot(valid_shards, "tokens"), "loss_tokens": tot(valid_shards, "loss_tokens")},
         "dropped (this run; skipped shards not recounted)": drops,
+        "mode flags (this run; think / no_think = flagged, omitted, mixed = unflagged)": modes,
         "doc_tokens_histogram (this run) <=1k,2k,4k,8k,16k,32k,64k,more": hist.tolist(),
     }
     tr = manifest["train"]

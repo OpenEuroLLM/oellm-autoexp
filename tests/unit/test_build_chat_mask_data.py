@@ -12,6 +12,7 @@ import gzip
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -97,6 +98,8 @@ def _read(prefix):
 def _run(tmp_path, *extra, rows=None):
     inp = _write_input(tmp_path, rows or _rows())
     out = tmp_path / "out"
+    if "--mode-flag" not in extra:          # the renderer tests compare against the unflagged template
+        extra = ("--mode-flag", "none", *extra)
     m = TOOL.main(["--input", inp, "--out-dir", str(out), "--tokenizer", TOKENIZER, "--workers", "1",
                    "--docs-per-shard", "4", *extra])
     return out, m
@@ -244,3 +247,29 @@ def test_mask_from_tokens_equals_the_renderer_mask(tmp_path):
     # plain text (no turns) keeps weight 1; a truncated open user turn is masked to the end
     plain = np.array([5, 6, 7, 2, ids["im_start"], 6689, ids["nl"], 9, 9], np.int64)
     np.testing.assert_array_equal(MASKER.mask_levels(plain, np.array([0, 4]), ids), [1, 1, 1, 1, 0, 0, 0, 0, 0])
+
+
+def test_mode_flag(tmp_path, hf):
+    """--mode-flag system: tokens == the template with mode_flag=True + the conversation's mode; omit 1 = none."""
+    out, m = _run(tmp_path, "--mode-flag", "system", "--mode-flag-omit", "0")
+    counts = m["mode flags (this run; think / no_think = flagged, omitted, mixed = unflagged)"]
+    assert counts == {"think": 2, "no_think": 4}
+    docs = _read(str(out / "in_0000_text_document")) + _read(str(out / "in_0001_text_document"))
+    refs = [(CONV_THINK, None, True), (CONV_TOOL, TOOLS, False), (CONV_MULTI, None, False), (CONV_THINK, None, True)]
+    for (toks, mask), (conv, tools, think) in zip(docs, refs):
+        ref = hf.apply_chat_template(conv, tools=tools, chat_template=TEMPLATE, tokenize=True, mode_flag=True,
+                                     enable_thinking=think)
+        ref = list(ref["input_ids"] if hasattr(ref, "keys") else ref)
+        assert toks.tolist() == ref[1:] + [hf.eos_token_id]
+        flag = "/think" if think else "/no_think"
+        pat = r"(system\n|\n\n)" + flag + r"(<\|im_end\|>|\n\n<tools>)"
+        assert re.search(pat, hf.decode(toks[mask == 0])) and not re.search(pat, hf.decode(toks[mask == 1]))
+    (tmp_path / "omit").mkdir()
+    _, m = _run(tmp_path / "omit", "--mode-flag", "system", "--mode-flag-omit", "1")
+    assert m["mode flags (this run; think / no_think = flagged, omitted, mixed = unflagged)"] == {"omitted": 6}
+
+
+def test_max_answer_chars(tmp_path):
+    rows = _rows() + [{"id": "g", "prompt": "Echo the document.", "response": "x" * 9000}]
+    _, m = _run(tmp_path, "--max-answer-chars", "8000", rows=rows)
+    assert m["dropped (this run; skipped shards not recounted)"].get("long_answer") == 1
