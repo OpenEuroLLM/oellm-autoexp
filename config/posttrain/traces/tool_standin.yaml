@@ -22,3 +22,11 @@ teachers:
     model: teacher
     base_urls: [http://127.0.0.1:8199/v1]
     sampling: {temperature: 0.0, max_tokens: 512}
+  - name: qwen3_30b_think             # stronger stand-in (MoE A3B, FP8, always thinks); also its own simulators
+    model: Qwen3-30B-A3B-Thinking-2507-FP8
+    base_urls: [http://127.0.0.1:8431/v1]
+    repo: Qwen/Qwen3-30B-A3B-Thinking-2507-FP8
+    engine: vllm (our fork v0.32, hermes tool parser, deepseek_r1 reasoning parser)
+    sampling: {temperature: 0.6, top_p: 0.95, max_tokens: 8192}
+    send_reasoning: false
+    max_concurrency: 96

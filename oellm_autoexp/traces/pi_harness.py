@@ -203,7 +203,8 @@ def session_to_conversation(entries: Sequence[dict], norm=lambda s: s) -> tuple[
     sections: dict = {}
     content = ""
     tools: dict[str, dict] = {}
-    info: dict = {"problems": [], "models": set(), "stop_reasons": [], "system_updates": 0, "retried_errors": 0}
+    info: dict = {"problems": [], "models": set(), "stop_reasons": [], "system_updates": 0, "retried_errors": 0,
+                  "tool_error_flags": []}
     seen_system = False
     branch = _branch(entries)
     for i, e in enumerate(branch):
@@ -249,6 +250,7 @@ def session_to_conversation(entries: Sequence[dict], norm=lambda s: s) -> tuple[
             conv.append({"role": "assistant", "content": render_assistant(norm(text), norm(reasoning), calls)})
         elif role == "toolResult":
             conv.append({"role": "tool", "content": wrap_tool_response(norm(_text(m.get("content"))))})
+            info["tool_error_flags"].append(bool(m.get("isError")))
         else:  # custom / bashExecution / compaction ... entries are not part of this harness's plain runs
             info["problems"].append(f"pi_role_{role}")
     system = "\n\n".join(p for p in [content, *sections.values()] if p)
@@ -471,7 +473,8 @@ async def run_pi_session(session: Mapping[str, Any], teacher: TeacherConfig, cfg
         return rec
     ws.cleanup()
     reasons += cinfo["problems"]
-    filt, stats = check_conversation(conv, schemas, cfg.filters)
+    filt, stats = check_conversation(conv, schemas, cfg.filters, tool_error_flags=cinfo["tool_error_flags"])
+    stats["tool_errors"] = sum(cinfo["tool_error_flags"])   # pi's isError (failed commands, bad edits)
     reasons += filt
     stats["recovered"] = bool(ok and stats.get("tool_errors", 0) > 0)
     stats["segments"] = len(segs)

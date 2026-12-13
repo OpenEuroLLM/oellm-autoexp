@@ -33,7 +33,8 @@ pi:                                   # generator 3: pi coding agent harness (pi
     glm53: {compat: {thinkingFormat: chat-template, chatTemplateKwargs: {reasoning_effort: high}}}
     kimik31pro: {compat: {thinkingFormat: openai, supportsReasoningEffort: true}}     # top-level reasoning_effort
     minimax_m31flash: {compat: {thinkingFormat: chat-template, chatTemplateKwargs: {reasoning_effort: high}}}
-    qwen3_8b: {compat: {thinkingFormat: qwen-chat-template}}                           # stand-in
+    qwen3_8b: {compat: {thinkingFormat: qwen-chat-template}}                           # stand-ins
+    qwen3_30b_think: {compat: {thinkingFormat: qwen-chat-template}}
   filters: {min_assistant_turns: 2, max_assistant_turns: 60, min_user_turns: 1, max_user_turns: 6,
             max_same_call: 4, max_tool_errors: 10}
 sandbox: {}                           # SandboxConfig overrides for generator 2 (workspace_root: node-local!)
