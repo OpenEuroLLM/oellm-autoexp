@@ -196,8 +196,22 @@ no-think MATH-500 +3.0, both inside). Results: `$W/Qwen3-1.7B/<profile>/<task>/m
 `W=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/chat_evals/d1`. Scripts: `bin2/d1_chain.sh` (1.7B) and
 `bin2/d1_chain_4b.sh` (4B, against the `autoexp_smallfix` snapshot) under `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/judges/`.
 
-**Qwen3-4B** (both modes, same reduced sample counts): started 2026-12-13 03:34 on alogin2 GPU 2; results follow
-below when done.
+**Qwen3-4B** (same profiles and reduced sample counts; graded with the fixed graders, snapshot `autoexp_smallfix`):
+
+| Qwen3-4B | ours | 95 % CI | report | gap explained? |
+|---|---|---|---|---|
+| no-think MATH-500 | 85.0 | ±3.1 | 84.8 | yes |
+| no-think AIME24 (n 8) | 25.0 (pass@8 53.3, maj@8 40.0) | ±~13 | 25.0 | yes |
+| no-think AIME25 (n 8) | 21.2 (pass@8 33.3) | ±~12 | 19.1 | within CI |
+| no-think GPQA-D (n 4) | 44.4 (pass@4 66.7) | ±~5 | 41.7 | within CI |
+| no-think IFEval strict-prompt | 80.6 (loose 83.5) | ±3.3 | 81.2 | yes |
+| no-think LiveCodeBench | 26.9 (easy 79.1, medium 17.3, hard 5.0) | ±6.6 | 21.3 (v5) | within CI; different window (as for 1.7B) |
+| thinking MATH-500 | 96.6 | ±1.6 | 97.0 | yes |
+| thinking AIME24 (n 8) | 72.1 (pass@8 83.3, maj@8 80.0) | ±~13 | 73.8 | yes |
+| thinking GPQA-D (n 2) | 53.3 (pass@2 64.1) | ±~6 | 55.9 | within CI |
+| thinking IFEval | 83.7 (loose 86.3) | ±3.1 | 81.9 | within CI |
+| thinking AIME25 (n 8) | running | | 65.6 | |
+| thinking LiveCodeBench | running | | 54.2 (v5) | |
 
 **Grader bugs found and fixed** (`audit_grades.py RUN TASK --data-dir DATA` lists the failures and flags suspicious ones):
 1. **GPQA letter extraction** used case-insensitive letters, so "the answer is a bit ..." extracted `A`. Option letters are now upper case only; a lower-case letter is accepted only alone on an `Answer:` line.
