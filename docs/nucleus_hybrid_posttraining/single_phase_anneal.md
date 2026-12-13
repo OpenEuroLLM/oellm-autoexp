@@ -145,6 +145,9 @@ python scripts/posttrain/anneal/build_chat_mask_data.py \
 - **Directory layout the mix expects** (`config/posttrain/anneal_groups_v1.yaml`, group `CH`):
   `anneal_sources/chat_sft/{B1_general,B2_reasoning,B3_if,B4_rc,B5_tools,B6_multilingual,B7_long,B8_safety}/<dataset>/*_text_document`.
   The glob is non-recursive, so `valid/` stays out of the training mix.
+- **Multi-turn tool conversations** for `B5_tools` come from [`tool_traces.md`](tool_traces.md) (`tool_traces.py export`
+  -> this tool). Their rows carry the `<tools>` block inline in the system text: `build_sft_jsonl` drops a message-level
+  `tools` field, which affects the agentic rows of `traces.py convert` (tool_traces.md §5).
 - **Decontamination.** The `.bin` / `.idx` are ordinary pretraining-style shards, so `scripts/flag_decontam` scans
   them directly. Dropping documents afterwards means writing a view, with the sidecar linked.
 

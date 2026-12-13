@@ -262,7 +262,9 @@ Built 2026-12-11 on the workstation, shipped by rsync, and size-verified. The lo
   per source), max 65,536 tokens, think weight 1.0. Blocks:
   - B1_general: oasst2, smoltalk2_tablegpt_qwen3;
   - B2_reasoning: nemo_v1_math / code / stem, openthoughts3, smoltalk2_s1k;
-  - B5_tools: nemo_v1_tool;
+  - B5_tools: nemo_v1_tool; planned: `tooltraces_v0`, multi-turn tool conversations from our own teachers (function
+    calling with a user simulator, RL-environment sessions with follow-ups, pi harness sessions;
+    [`tool_traces.md`](tool_traces.md), pipeline tested with a stand-in, not generated yet);
   - B6_multilingual: aya, smoltalk2_aya_qwen3.
 - Identity + safety: `data/posttrain/identity_safety/`.
   - `identity_v0.jsonl.gz` has placeholders and is **not tokenized**: render the name and cutoff first, then
