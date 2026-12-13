@@ -29,6 +29,8 @@
 #        RL. Runs the rl suite's preparation; RL_MODES=none skips its own modes.
 # anneal scripts/posttrain/anneal/masked_anneal_smoke.sh (masked chat documents in a pretraining blend; not in the
 #        default suite list).
+# chatpack scripts/posttrain/anneal/chat_packing_smoke.sh (chat-aware packing plans: whole conversations; not in the
+#        default suite list).
 #
 # Every check prints a line "<NAME> PASS|FAIL ..."; the summary is GPU_TESTS PASS|FAIL.
 set -uo pipefail
@@ -324,6 +326,11 @@ fi
 if [[ ",$SUITES," == *",anneal,"* ]]; then
   note "== anneal"
   bash scripts/posttrain/anneal/masked_anneal_smoke.sh "$WORK/anneal" 2>&1 | grep -E "MASKED_ANNEAL_SMOKE" | tee -a "$RESULTS"
+fi
+if [[ ",$SUITES," == *",chatpack,"* ]]; then
+  note "== chatpack"
+  bash scripts/posttrain/anneal/chat_packing_smoke.sh "$WORK/chatpack" 2>&1 | tee "$WORK/chatpack.log" \
+    | grep -E "CHAT_PACKING_SMOKE" | tee -a "$RESULTS"
 fi
 
 echo "=========================================="
