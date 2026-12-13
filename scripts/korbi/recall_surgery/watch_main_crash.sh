@@ -12,6 +12,9 @@
 #
 # Usage (detached):  setsid nohup bash watch_main_crash.sh > /tmp/watch_main_crash.log 2>&1 &
 # Options:           --interval 30   --budget 43200   --out <dir>   --stall-s 1800
+#                    --pool <pool dir>   --run-dir <run tree>   --name-prefix <prefix>
+# The defaults are the v4b main line on p264; a fork or another host is watched with the three
+# overrides (its pjobs live in another pool and its log in another tree).
 #
 # Exit codes: 0 budget spent, 2 no live run for > --stall-s, 3 output dir unusable,
 #             4 failure signature in the log, 5 the run ended (rc present), 6 log silent (zombie).
@@ -22,6 +25,7 @@ POOL=/gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_p264
 # Both the old line and its fixed successor write this tree; after the handover the live run is
 # ambitious_v4b_learned_fix_256, so match the common prefix rather than one exact name.
 NAME_PREFIX=ambitious_v4b_learned_
+POOL_BASE=$(basename "$POOL")
 INTERVAL=30
 BUDGET=43200
 STALL_S=1800
@@ -39,6 +43,9 @@ while [ $# -gt 0 ]; do
     --budget) BUDGET=$2; shift 2;;
     --out) OUT=$2; shift 2;;
     --stall-s) STALL_S=$2; shift 2;;
+    --pool) POOL=$2; POOL_BASE=$(basename "$POOL"); shift 2;;
+    --run-dir) RUN_DIR=$2; shift 2;;
+    --name-prefix) NAME_PREFIX=$2; shift 2;;
     -h|--help) sed -n '2,18p' "$0"; exit 0;;
     *) echo "unknown arg: $1" >&2; exit 3;;
   esac
@@ -58,7 +65,7 @@ resolve_rid() {
 import glob, json, os, sys
 pool, name = sys.argv[1], sys.argv[2]
 best = None
-for d in glob.glob(pool + "/runs/mn5-pool-p264.*"):
+for d in glob.glob(pool + "/runs/" + os.path.basename(pool) + ".*"):
     if os.path.exists(os.path.join(d, "rc")):
         continue
     try:
@@ -108,9 +115,9 @@ capture() {  # $1=rid  $2=log  $3=reason  $4=from_byte
 # end must be reported here or a failure would pass silently (pjob .2408 ended rc=140 unwatched).
 report_end() {  # $1=rid
   local rid=$1 rc log
-  [ -f "$POOL/runs/mn5-pool-p264.$rid/rc" ] || return 0
-  rc=$(cat "$POOL/runs/mn5-pool-p264.$rid/rc" 2>/dev/null)
-  log="$RUN_DIR/slurm-mn5-pool-p264.$rid.log"
+  [ -f "$POOL/runs/$POOL_BASE.$rid/rc" ] || return 0
+  rc=$(cat "$POOL/runs/$POOL_BASE.$rid/rc" 2>/dev/null)
+  log="$RUN_DIR/slurm-$POOL_BASE.$rid.log"
   # The pool writes "<code> cancelled" / "<code> preempted" for a deliberate stop, and "<code> failed"
   # otherwise. A cancelled run (rc 0, or 137 after a strong kill) is not a failure.
   case "$rc" in
@@ -152,7 +159,7 @@ while :; do
     last_progress=$now
   fi
 
-  log="$RUN_DIR/slurm-mn5-pool-p264.$rid.log"
+  log="$RUN_DIR/slurm-$POOL_BASE.$rid.log"
   if [ ! -f "$log" ]; then
     sleep "$INTERVAL"
     continue
@@ -173,8 +180,8 @@ while :; do
 
   # A run whose `rc` appeared has ended: the pool restarts it, but say so with the exit code and
   # the last error, because rc=0 (cancelled) and rc=1 (failed) mean very different things.
-  if [ -f "$POOL/runs/mn5-pool-p264.$rid/rc" ]; then
-    rc=$(cat "$POOL/runs/mn5-pool-p264.$rid/rc" 2>/dev/null)
+  if [ -f "$POOL/runs/$POOL_BASE.$rid/rc" ]; then
+    rc=$(cat "$POOL/runs/$POOL_BASE.$rid/rc" 2>/dev/null)
     echo "[$(date +%H:%M:%S)] ALERT .$rid ended rc=$rc"
     tail -5 "$log" | cut -c1-160
     exit 5
