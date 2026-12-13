@@ -136,6 +136,21 @@ def special_token_ids(tokenizer: Path | None) -> dict:
     return {k: getattr(tok, k) for k in ("bos_token_id", "eos_token_id", "pad_token_id")}
 
 
+def generation_ids(ids: dict, tokenizer: Path | None) -> dict:
+    """generation_config.json ids: also stop at <|im_end|> (a chat turn ends "<|im_end|>", the whole
+    conversation "<|im_end|><eos>"), so a single generated turn stops (anneal_hub_actions.md §4)."""
+    gen = dict(ids)
+    if not gen or tokenizer is None or gen.get("eos_token_id") is None:
+        return gen
+    from transformers import AutoTokenizer
+
+    im_end = AutoTokenizer.from_pretrained(tokenizer).convert_tokens_to_ids("<|im_end|>")
+    eos = gen["eos_token_id"]
+    if isinstance(im_end, int) and im_end >= 0 and im_end != eos:
+        gen["eos_token_id"] = [eos, im_end]
+    return gen
+
+
 def model_token_ids(ids: dict, vocab: int) -> dict:
     """The tokenizer's ids, with pad -> eos when pad lies outside the model's vocabulary (our
     tokenizer has 262272 entries, pad 262144, the embedding 262144 rows: a padded batch would
@@ -150,7 +165,8 @@ def write_config(out_dir: Path, cfg: dict, tokenizer: Path | None) -> None:
     ids = model_token_ids(special_token_ids(tokenizer), cfg["vocab_size"])
     (out_dir / "config.json").write_text(json.dumps({**cfg, **ids}, indent=2) + "\n")
     if ids:
-        (out_dir / "generation_config.json").write_text(json.dumps(ids, indent=2) + "\n")
+        gen = generation_ids(ids, tokenizer)
+        (out_dir / "generation_config.json").write_text(json.dumps(gen, indent=2) + "\n")
 
 
 def convert(ckpt_dir: Path, config_yaml: Path, out_dir: Path, tokenizer: Path | None, dtype: str = "bf16") -> Path:
