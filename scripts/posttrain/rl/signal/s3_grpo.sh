@@ -8,6 +8,8 @@
 #   bash scripts/posttrain/rl/signal/s3_grpo.sh <workdir> [arm]      arm: ngu (default) | grpo | lenpen
 # GPUS (default 0,1), ITERS (default 40), TASKS (arith | gsm8k | mix, default mix).
 set -uo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH
+export HOME=${S3_HOME:-/tmp/s3_grpo_home_$(id -u)}; mkdir -p "$HOME"   # the job runs with --no-home
 cd "$(dirname "$0")/../../../.."
 ROOT=$PWD
 WORK=${1:?workdir}; ARM=${2:-ngu}
