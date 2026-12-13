@@ -124,6 +124,26 @@ def params(w, sym):
     return s, (-lo / s).round().clamp(0, 15)
 
 
+def params_clip(w, sym):
+    """Per-row scale / zero of one group ``w`` [..., g] with the clipping ratio (0.5..1) of least squared error."""
+    best = None
+    for r in torch.linspace(0.5, 1.0, 11).tolist():
+        if sym:
+            s, z = (w.abs().amax(-1, keepdim=True) * r / 7.0).clamp(min=1e-12), None
+        else:
+            lo, hi = w.amin(-1, keepdim=True) * r, w.amax(-1, keepdim=True) * r
+            s = ((hi - lo) / 15.0).clamp(min=1e-12)
+            z = (-lo / s).round().clamp(0, 15)
+        e = (fake(w, s, z)[0] - w).square().sum(-1, keepdim=True)
+        if best is None:
+            best = (s, z, e)
+        else:
+            m = e < best[2]
+            best = (torch.where(m, s, best[0]), None if z is None else torch.where(m, z, best[1]),
+                    torch.minimum(e, best[2]))
+    return best[0], best[1]
+
+
 def fake(w, s, z):
     """(dequantized, code 0..15)."""
     if z is None:
@@ -156,8 +176,9 @@ def rtn(w, group, sym, clip=False):
     return best.view(w.shape)
 
 
-def gptq(w, h, group, sym, damp=0.01):
+def gptq(w, h, group, sym, damp=0.01, clip=False):
     """Batched GPTQ (no act-order, groups aligned to the blocks): ``w`` [E, N, K], ``h`` [E, K, K] (sum of x x^T).
+    ``damp``: the diagonal added, relative to the mean diagonal; ``clip``: each group's range by params_clip.
     Returns (dequantized [E, N, K], codes uint8 [E, N, K], scales [E, N, K/g], zeros [E, N, K/g] or None)."""
     e, n, k = w.shape
     w = w.clone()
@@ -186,7 +207,7 @@ def gptq(w, h, group, sym, damp=0.01):
     for gi, i1 in enumerate(range(0, k, group)):
         i2 = i1 + group
         w1 = w[:, :, i1:i2].clone()
-        s, z = params(w1, sym)
+        s, z = params_clip(w1, sym) if clip else params(w1, sym)
         scales[:, :, gi] = s[..., 0]
         if zeros is not None:
             zeros[:, :, gi] = z[..., 0].to(torch.uint8)

@@ -344,7 +344,11 @@ class Runner:
             for c in range(-(-self.table_rows(k) // self.args.engram_chunk)):
                 add(f"load:engram:{k}:{c}", lambda k=k, c=c: self.load_engram(k, c))
 
+        want = None if self.args.arms == "all" else set(self.args.arms.split(","))
+
         def arm(name, src_of, engram=None):
+            if name != "ref" and want is not None and name not in want and name.split("_")[0] not in want:
+                return
             for m in range(n_moe):
                 add(f"set:{name}:{m}", lambda m=m: self.set_layer(m, src_of(m)))
             for k in eng:
@@ -359,8 +363,8 @@ class Runner:
         arm("rtn_asym128_clip", lambda m: "rtn_asym128_clip")
         for m in range(n_moe):
             add(f"gptq:{m}", lambda m=m: self.gptq(m))
-        arm("gptq_sym128", lambda m: "gptq_sym128")
-        arm("gptq_asym128", lambda m: "gptq_asym128")
+        for kind in self.kinds():
+            arm(kind, lambda m, kind=kind: kind)
         add("choose", lambda: self.choose(n_moe))
         arm("keep", lambda m: "keep")
         bounds = np.linspace(0, n_moe, self.args.sens_groups + 1).round().astype(int)
@@ -372,6 +376,17 @@ class Runner:
         arm("deploy", lambda m: "keep", engram="best_int4")
         add("summary", self.summary)
         return T
+
+    def kinds(self):
+        return [k for k in self.args.gptq_kinds.split(",") if k]
+
+    def kind_spec(self, kind):
+        """gptq_{sym|asym}128[_clip][_d<damping>] -> (symmetric, clip, damping)."""
+        damp = self.args.damp
+        for part in kind.split("_"):
+            if part.startswith("d") and part[1:].replace(".", "").isdigit():
+                damp = float(part[1:])
+        return "_sym" in kind, "_clip" in kind, damp
 
     def eval_shape(self):
         return {item.split("=", 1)[0]: self.args.eval_batches for item in self.args.data.split(",")}
@@ -476,7 +491,7 @@ class Runner:
                     q, s = to_fp8_container(lv, g["scales"][e0:e1].to(wq.device))
                 else:
                     w = decode(oq[e0:e1], os_[e0:e1])
-                    lv, s = rtn_levels(w, GROUP, sym=src == "rtn_sym128", clip=src.endswith("_clip"))
+                    lv, s = rtn_levels(w, GROUP, sym=base == "rtn_sym128", clip=base.endswith("_clip"))
                     q, s = to_fp8_container(lv, s)
                 if keep:
                     mask = torch.tensor([x in keep for x in range(e0, e1)], device=wq.device)
@@ -572,7 +587,30 @@ class Runner:
         gdir = self.out / "gptq"
         gdir.mkdir(exist_ok=True)
         info = {}
-        for kind, sym in (("gptq_sym128", True), ("gptq_asym128", False)):
+        if "rtn_asym128_clip" in self.state["nll"]:  # the damage of the best RTN arm too (keep / sens base)
+            dmg = torch.zeros(moe.num_experts, device=dev)
+            for e0 in range(0, moe.num_experts, self.args.chunk):
+                e1 = min(e0 + self.args.chunk, moe.num_experts)
+                wgu = decode(a.view(f"{name}.gate_up_proj#orig")[e0:e1], a.view(f"{name}.gate_up_proj_scale#orig")[e0:e1])
+                wdn = decode(a.view(f"{name}.down_proj#orig")[e0:e1], a.view(f"{name}.down_proj_scale#orig")[e0:e1])
+                lv, sc = rtn_levels(wgu, GROUP, sym=False, clip=True)
+                qgu = (lv.view(*lv.shape[:-1], -1, GROUP) * sc[..., None]).view(lv.shape)
+                lv, sc = rtn_levels(wdn, GROUP, sym=False, clip=True)
+                qdn = (lv.view(*lv.shape[:-1], -1, GROUP) * sc[..., None]).view(lv.shape)
+                for j, e in enumerate(range(e0, e1)):
+                    xe = x[tokens[offs[e]: offs[e + 1]]]
+                    if not xe.shape[0]:
+                        continue
+                    xf = xe.float()
+                    hg = (xf.t() @ xf)[None]
+                    g_, u_ = (xe @ qgu[j].to(torch.bfloat16).t()).chunk(2, dim=-1)
+                    act = mod._swiglu(g_, u_, moe.limit, moe.expert_norm).float()
+                    hd = (act.t() @ act)[None]
+                    dmg[e] = (qp.rel_err((qgu[j] - wgu[j])[None], wgu[j][None], hg)
+                              + qp.rel_err((qdn[j] - wdn[j])[None], wdn[j][None], hd))[0] * usage[e]
+            info["rtn_asym128_clip"] = dmg.cpu().tolist()
+        for kind in self.kinds():
+            sym, clip, damp = self.kind_spec(kind)
             res = {k: {"codes": [], "scales": [], "zeros": []} for k in EXPERT_KEYS}
             dmg = torch.zeros(moe.num_experts, device=dev)
             for e0 in range(0, moe.num_experts, self.args.chunk):
@@ -587,14 +625,14 @@ class Runner:
                     if xe.shape[0]:
                         xf = xe.float()
                         hgu[j] = xf.t() @ xf
-                dgu, cgu, sgu, zgu = qp.gptq(wgu, hgu, GROUP, sym)
+                dgu, cgu, sgu, zgu = qp.gptq(wgu, hgu, GROUP, sym, damp, clip)
                 hdn = torch.zeros(e1 - e0, wdn.shape[-1], wdn.shape[-1], device=dev)
                 for j, xe in enumerate(xs):
                     if xe.shape[0]:
                         g_, u_ = (xe @ dgu[j].to(torch.bfloat16).t()).chunk(2, dim=-1)
                         act = mod._swiglu(g_, u_, moe.limit, moe.expert_norm).float()
                         hdn[j] = act.t() @ act
-                ddn, cdn, sdn, zdn = qp.gptq(wdn, hdn, GROUP, sym)
+                ddn, cdn, sdn, zdn = qp.gptq(wdn, hdn, GROUP, sym, damp, clip)
                 rg, rd = qp.rel_err(dgu - wgu, wgu, hgu), qp.rel_err(ddn - wdn, wdn, hdn)
                 dmg[e0:e1] = (rg + rd) * usage[e0:e1]
                 for key, c, s, z in ((EXPERT_KEYS[0], cgu, sgu, zgu), (EXPERT_KEYS[1], cdn, sdn, zdn)):
@@ -610,7 +648,8 @@ class Runner:
         self.state["info"].setdefault("tokens", {})[str(m)] = counts.cpu().tolist()
 
     def choose(self, n_moe):
-        kinds = ("gptq_sym128", "gptq_asym128")
+        have = self.state["info"]["damage"]["0"]
+        kinds = [k for k in have if k in self.state["nll"]]
         best = min(kinds, key=self.mean_delta)
         n_exp = len(self.state["info"]["damage"]["0"][best])
         n_keep = max(1, int(round(self.args.keep_frac * n_exp)))
@@ -623,7 +662,7 @@ class Runner:
                 keep[str(m)] = sorted(np.argsort(-d)[:n_keep].tolist())
         self.state["info"]["best"] = best
         self.state["info"]["keep"] = keep
-        log(f"best GPTQ arm {best}; keep {n_keep} experts per layer + layers 0-{self.args.keep_first - 1}")
+        log(f"best arm {best} (of {kinds}); keep {n_keep} experts per layer + layers 0-{self.args.keep_first - 1}")
 
     # summary ----------------------------------------------------------------
     def summary(self):
@@ -642,19 +681,19 @@ class Runner:
         def gb(bits_of):
             return sum(per_layer[nm] * sum(bits_of(m, e) for e in range(n_exp)) for m, nm in enumerate(names)) / 8e9
 
-        kb = SYM_BITS if best == "gptq_sym128" else ASYM_BITS
-        bits = {
-            "ref": lambda m, e: FP8_BITS, "rtn_sym128": lambda m, e: SYM_BITS,
-            "rtn_asym128_clip": lambda m, e: ASYM_BITS, "gptq_sym128": lambda m, e: SYM_BITS,
-            "gptq_asym128": lambda m, e: ASYM_BITS,
-            "keep": lambda m, e: FP8_BITS if e in set(keep.get(str(m), [])) else kb,
-        }
+        kb = SYM_BITS if best and "_sym" in best else ASYM_BITS
+        bits = {"ref": lambda m, e: FP8_BITS,
+                "keep": lambda m, e: FP8_BITS if e in set(keep.get(str(m), [])) else kb}
+        for arm_name in nll:
+            if arm_name.startswith(("rtn_", "gptq_")):
+                b_ = SYM_BITS if "_sym" in arm_name else ASYM_BITS
+                bits[arm_name] = lambda m, e, b_=b_: b_
         nll = self.state["nll"]
         ref = nll["ref"]
         doms = list(ref)
         lines = ["# Q1 (login node): int4 experts / Engram, validation NLL change vs the FP8 export", "",
                  f"Export {self.args.model}; Engram reference = FP8 table (one scale per row). Paired by token; "
-                 "± = standard error over the evaluation batches. Best GPTQ arm: "
+                 "± = standard error over the evaluation batches. keep / sens base: "
                  f"{best}; keep = layers 0-{self.args.keep_first - 1} + {self.args.keep_frac:.0%} most damaged "
                  "experts per layer at FP8.", "",
                  "| arm | " + " | ".join(doms) + " | mean | experts GB |", "|---|" + "---:|" * (len(doms) + 2)]
@@ -735,6 +774,10 @@ def main():
     p.add_argument("--keep-first", type=int, default=3)
     p.add_argument("--sens-groups", type=int, default=6)
     p.add_argument("--chunk", type=int, default=48, help="experts per GPTQ / write batch")
+    p.add_argument("--gptq-kinds", default="gptq_sym128,gptq_asym128",
+                   help="gptq_{sym|asym}128[_clip][_d<damping>], comma separated")
+    p.add_argument("--damp", type=float, default=0.01, help="GPTQ damping (relative to the mean diagonal)")
+    p.add_argument("--arms", default="all", help="arm names / prefixes (rtn, gptq, keep, sens, engram, deploy)")
     p.add_argument("--engram-chunk", type=int, default=1 << 24, help="table rows per load task")
     p.add_argument("--gpus", type=int, default=4)
     p.add_argument("--cpu-budget", type=float, default=200.0, help="s of CPU before handing over (limit 300)")
