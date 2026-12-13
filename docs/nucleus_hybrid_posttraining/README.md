@@ -190,6 +190,9 @@ model would need its own anneal without chat (the NC mix) [open].
   - 1-sqrt beats linear at equal length (Hägele et al. 2024, arXiv:2405.18392).
   - Decay to zero beats a 10 % floor (Bergsma et al. 2025, arXiv:2502.15938).
   - RL starts with its own warm-up, so nothing is lost by ending at 0 (the chat data is inside the decay).
+  - **Under review (2026-12-13):** constant lr on the anneal mix + checkpoint merging + a short moderate tail
+    instead of a full decay to 0 (better adaptability for RL, anytime length). Literature, mechanism and a
+    ~1.9k GPU-h paired test (arms K / Dm next to M0): [`cooldown_schedule.md`](cooldown_schedule.md).
 - **Length: prior 500B tokens** (7,450 steps; 6.2 % of 8.0T; 34.8 h and 35.6k GPU-h at 256 nodes).
   - References: DeepSeek-V4.1 decays over 12T of 45T (27 %) and then holds 5T at 0.1× (`dump/DeepSeek_V41_Tech_Report.pdf`
     §4.2.2); our 32B used 17 % (20k of 120k steps); Hägele et al. find ~20 % matches cosine, with most of
