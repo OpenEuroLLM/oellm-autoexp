@@ -2,8 +2,14 @@
 
 What is translated (``TranslateConfig``):
 * always: the user prompt(s) and the final answer(s) (assistant ``content``);
-* reasoning: ``reasoning: keep`` (default; the think block stays English), ``translate``, or
-  ``fraction`` (translate the reasoning of a seeded ``reasoning_fraction`` of the traces);
+* reasoning: ``reasoning: keep`` (the think block stays English), ``translate``, or ``fraction``
+  (default; translate the reasoning of a seeded ``reasoning_fraction`` of the traces, default 0.05:
+  the hub review, docs/nucleus_hybrid_posttraining/posttraining_hub_review.md §4.6, found English
+  reasoning + native answers best and translated reasoning its worst source -> 0-10 %, ablate 0 / 25 %).
+  A row with English reasoning is a BRIDGE row (EU prompt -> English <think> -> EU answer), the format
+  that taught the hub's model to answer in the prompt language; ``meta.translation.format`` records
+  ``bridge`` / ``native`` (translated reasoning) / ``no_think`` (no reasoning). ``bridge_note`` (off by
+  default) appends one English sentence naming the answer language to the English reasoning.
 * never: system prompts with tool schemas, tool calls, tool results (real tool output).
 
 Protected spans are replaced by placeholders ``⟦P<n>⟧`` before translation and restored
@@ -19,8 +25,17 @@ Validation per translated trace (all must pass, else the translation is dropped 
 3. language ID of the translated prose (placeholders removed) == the target language;
 4. length ratio translated / source prose within ``length_ratio`` (per-language bounds can be
    given), catching truncation and run-on output;
+4b. per-language Unicode script whitelist (``script_check``, outside protected spans): every letter
+   of the translated prose is in the target language's script (Latin / Greek / Cyrillic) or in a script
+   the source prose already had; no word mixes two scripts unless the source has that word (the
+   mid-word slips document-level LID misses); Latin letters with diacritics outside the language's
+   alphabet and absent from the source are allowed up to ``max_foreign_letters``;
 5. optional back-translation: the text translated back into English, chrF (character 6-gram
    F-score) against the source prose; ``min_backtranslation_chrf`` to filter, recorded always.
+Manual spot check: rows in ``spot_check_languages`` (default ga, mt, is, et: the hub found Irish
+synthetic data gibberish) get ``meta.translation.spot_check = true`` for a seeded
+``spot_check_fraction`` (default 0.02, at least the first row per language and run), to be read by a
+native speaker before the set enters a mix.
 """
 
 from __future__ import annotations
@@ -29,6 +44,7 @@ import asyncio
 import dataclasses
 import random
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from typing import Any, Mapping, Sequence
 
@@ -41,8 +57,49 @@ LANG_NAMES = {
     "hu": "Hungarian", "it": "Italian", "lt": "Lithuanian", "lv": "Latvian", "mt": "Maltese",
     "nl": "Dutch", "pl": "Polish", "pt": "Portuguese", "ro": "Romanian", "sk": "Slovak",
     "sl": "Slovenian", "sv": "Swedish", "no": "Norwegian", "ca": "Catalan", "eu": "Basque",
-    "gl": "Galician", "uk": "Ukrainian", "tr": "Turkish",
+    "gl": "Galician", "uk": "Ukrainian", "tr": "Turkish", "is": "Icelandic",
 }
+
+# Script whitelist: the script(s) of each language; Latin-script languages also list the letters with
+# diacritics of their alphabet (lowercase). Greek / Cyrillic text may contain Latin (names, acronyms).
+NON_LATIN = {"el": {"GREEK"}, "bg": {"CYRILLIC"}, "uk": {"CYRILLIC"}}
+LATIN_LETTERS = {
+    "de": "äöüß", "fr": "àâæçéèêëîïôœùûüÿ", "es": "áéíñóúü", "it": "àèéìíîòóùú", "pt": "áâãàçéêíóôõú",
+    "nl": "áàéèëïíóöúü", "pl": "ąćęłńóśźż", "cs": "áčďéěíňóřšťúůýž", "sk": "áäčďéíĺľňóôŕšťúýž",
+    "sv": "åäöé", "da": "æøåé", "no": "æøåéèóòâô", "fi": "äöåšž", "ro": "ăâîșțşţ", "hu": "áéíóöőúüű",
+    "hr": "čćđšž", "sl": "čšžćđ", "lt": "ąčęėįšųūž", "lv": "āčēģīķļņšūž", "et": "äöõüšž",
+    "ga": "áéíóú", "mt": "ċġħżàèìòù", "is": "áðéíóúýþæö", "ca": "àçèéíïòóúü", "eu": "ñ",
+    "gl": "áéíñóú", "tr": "çğıöşü", "en": "",
+}
+
+
+def _script(ch: str) -> str:
+    name = unicodedata.name(ch, "")
+    return name.split(" ")[0] if name else "UNKNOWN"
+
+
+def script_problems(text: str, lang: str, source: str = "", max_foreign_letters: int = 2) -> list[str]:
+    """Script-whitelist violations of translated prose ``text`` in ``lang`` (relative to ``source``)."""
+    allowed = set(NON_LATIN.get(lang, {"LATIN"})) | {"LATIN"}
+    src_scripts = {_script(c) for c in source if c.isalpha()}
+    src_words = set(re.findall(r"\w+", source))
+    src_letters = {c.lower() for c in source if c.isalpha()}
+    problems, foreign = [], Counter()
+    for w in re.findall(r"\w+", text):
+        scripts = {_script(c) for c in w if c.isalpha()}
+        bad = scripts - allowed - src_scripts
+        if bad:
+            problems.append(f"script {sorted(bad)[0]} in {w[:20]!r}")
+        elif len(scripts) > 1 and w not in src_words:
+            problems.append(f"mixed scripts in {w[:20]!r}")
+        if lang in LATIN_LETTERS:
+            for c in w.lower():
+                if c.isalpha() and not c.isascii() and _script(c) == "LATIN" and c not in LATIN_LETTERS[lang] \
+                        and c not in src_letters:
+                    foreign[c] += 1
+    if sum(foreign.values()) > max_foreign_letters:
+        problems.append("foreign letters " + "".join(sorted(foreign)))
+    return problems
 
 _PROTECT = [
     ("code_fence", r"```.*?```"),
@@ -172,8 +229,13 @@ SYSTEM_PROMPT = (
 class TranslateConfig:
     languages: list[str] = dataclasses.field(default_factory=lambda: ["de", "fr", "es", "it", "pl", "nl"])
     domains: list[str] = dataclasses.field(default_factory=lambda: ["math", "code", "science", "chat", "qa", "tool"])
-    reasoning: str = "keep"  # keep | translate | fraction
-    reasoning_fraction: float = 0.25
+    reasoning: str = "fraction"  # keep | translate | fraction
+    reasoning_fraction: float = 0.05  # 0-10 % in-language reasoning (hub review §4.6); ablate 0 / 0.25
+    bridge_note: bool = False  # append "The user wrote in <lang>, so I answer in <lang>." to English reasoning
+    script_check: bool = True
+    max_foreign_letters: int = 2
+    spot_check_languages: list[str] = dataclasses.field(default_factory=lambda: ["ga", "mt", "is", "et"])
+    spot_check_fraction: float = 0.02
     protect_numbers: bool = True
     max_chunk_chars: int = 6000
     length_ratio: tuple[float, float] = (0.5, 2.2)
@@ -269,6 +331,14 @@ async def translate_row(row: Mapping[str, Any], lang: str, client, cfg: Translat
             new, info = await translate_text(client, m["reasoning_content"], lang, cfg)
             m["reasoning_content"] = new
             info_all.append(info)
+    has_reasoning = any(m["role"] == "assistant" and m.get("reasoning_content") for m in msgs)
+    fmt = "no_think" if not has_reasoning else ("native" if do_reasoning else "bridge")
+    if fmt == "bridge" and cfg.bridge_note:
+        name = LANG_NAMES.get(lang, lang)
+        for m in msgs:
+            if m["role"] == "assistant" and m.get("reasoning_content"):
+                m["reasoning_content"] = (m["reasoning_content"].rstrip()
+                                          + f"\n\nThe user wrote in {name}, so I will answer in {name}.")
     for info in info_all:
         src_prose.append(info.get("src_prose", ""))
         out_prose.append(info.get("out_prose", ""))
@@ -289,6 +359,11 @@ async def translate_row(row: Mapping[str, Any], lang: str, client, cfg: Translat
         lo, hi = cfg.length_ratio
         if not lo <= ratio <= hi:
             raise TranslationError(f"length ratio {ratio:.2f} outside [{lo}, {hi}]")
+        if cfg.script_check:
+            bad = script_problems(out_p, lang, src_p, cfg.max_foreign_letters)
+            checks["script"] = bad[:3]
+            if bad:
+                raise TranslationError(f"script whitelist: {bad[0]}")
     if cfg.backtranslate and out_p:
         back, _ = await translate_text(client, out_p, "en", dataclasses.replace(cfg, protect_numbers=True), src_lang=lang)
         score = chrf(back, src_p)
@@ -296,7 +371,10 @@ async def translate_row(row: Mapping[str, Any], lang: str, client, cfg: Translat
         if cfg.min_backtranslation_chrf is not None and score < cfg.min_backtranslation_chrf:
             raise TranslationError(f"back-translation chrF {score:.1f} < {cfg.min_backtranslation_chrf}")
     meta = dict(row.get("meta", {}))
-    meta["translation"] = {"lang": lang, "from": "en", "reasoning_translated": do_reasoning, "checks": checks}
+    spot = lang in cfg.spot_check_languages and \
+        random.Random(stable_hash(cfg.seed, row["id"], lang, "spot")).random() < cfg.spot_check_fraction
+    meta["translation"] = {"lang": lang, "from": "en", "reasoning_translated": do_reasoning, "format": fmt,
+                           "spot_check": spot, "checks": checks}
     meta["language"] = lang
     return {"id": f"{row['id']}:{lang}", "source": f"{row.get('source', 'traces')}_{lang}", "messages": msgs,
             "meta": meta}
@@ -330,7 +408,16 @@ async def translate_rows(rows: Sequence[Mapping], client, cfg: TranslateConfig,
         for lang in cfg.languages:
             jobs.append(one(row, lang))
     out = [r for r in await asyncio.gather(*jobs) if r is not None]
+    first_spot: set = set()
     for r in out:
-        stats[f"ok_{r['meta']['language']}"] += 1
+        lang = r["meta"]["language"]
+        stats[f"ok_{lang}"] += 1
+        tr = r["meta"]["translation"]
+        stats[f"format_{tr['format']}"] += 1
+        if lang in cfg.spot_check_languages and lang not in first_spot:  # at least one per language and run
+            first_spot.add(lang)
+            tr["spot_check"] = True
+        if tr["spot_check"]:
+            stats[f"spot_check_{lang}"] += 1
     stats["reasons"] = dict(reasons)
     return out, dict(stats)

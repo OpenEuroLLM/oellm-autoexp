@@ -128,3 +128,36 @@ def test_parse_proposal():
     assert parse_proposal('<think>hm</think>{"problem": "What is 3*3?", "answer": "9"}') == \
         {"problem": "What is 3*3?", "answer": "9"}
     assert parse_proposal("no json") is None
+
+
+def test_script_whitelist():
+    assert translate.script_problems("Die Katze läuft über die Straße.", "de") == []
+    assert translate.script_problems("Η γάτα κάθεται στο API.", "el") == []           # Latin acronym ok
+    assert "mixed scripts" in translate.script_problems("Η γάτα κάθεtαι.", "el")[0]   # mid-word slip
+    assert "script CYRILLIC" in translate.script_problems("Die Katze läuft schnеll.", "de")[0] or \
+        "mixed" in translate.script_problems("Die Katze läuft schnеll.", "de")[0]
+    assert translate.script_problems("Der Name 東京 bleibt.", "de", source="The name 東京 stays.") == []
+    assert "script CJK" in translate.script_problems("Der Name 東京 bleibt.", "de")[0]
+    assert translate.script_problems("Tá an cat ar an mata.", "ga") == []
+    assert "foreign letters" in translate.script_problems("Ő ő ű ű sind ungarisch.", "de")[-1]
+    assert translate.script_problems("Gödel und Dvořák.", "fr", source="Gödel and Dvořák.") == []
+
+
+def test_bridge_format_and_spot_check():
+    ver = {"type": "math", "answer": "4"}
+    cfg = translate.TranslateConfig(languages=["de"], reasoning="keep", bridge_note=True)
+    out = asyncio.run(translate.translate_row(_row(), "de", FakeTranslator(), cfg, ver))
+    tr = out["meta"]["translation"]
+    assert tr["format"] == "bridge" and tr["reasoning_translated"] is False
+    msg = out["messages"][1]
+    assert msg["reasoning_content"].startswith("2+2 is 4") and msg["reasoning_content"].endswith(
+        "The user wrote in German, so I will answer in German.")
+    assert translate.TranslateConfig().reasoning == "fraction" and translate.TranslateConfig().reasoning_fraction <= 0.1
+    rows = [_row() | {"id": f"m:{i}"} for i in range(5)]
+    # the fake translator writes German: stand in "de" for a spot-check language
+    cfg = translate.TranslateConfig(languages=["de"], reasoning="keep", spot_check_languages=["de"],
+                                    spot_check_fraction=0.0)
+    out, stats = asyncio.run(translate.translate_rows(rows, FakeTranslator(), cfg, {}))
+    spots = [r for r in out if r["meta"]["translation"]["spot_check"]]
+    assert len(out) == 5 and len(spots) == 1 and stats["spot_check_de"] == 1
+    assert stats["format_bridge"] == len(out)
