@@ -41,6 +41,9 @@ carry the empty think block ("no_think") gets "/think" / "/no_think" as the last
 (oellm_autoexp/hf_export/chat_template.py apply_mode_flag; the template renders the same with mode_flag=True),
 except a --mode-flag-omit fraction (default 0.5, by a hash of the conversation id) that stays unflagged, so the
 unflagged behaviour is the data's default. Mixed conversations stay unflagged. Counts in the manifest.
+Thinking levels (synthetic_data.md §1): a row with meta.thinking_level low / high gets "/think low" / "/think high"
+(always flagged); medium rows get "/think medium" for a third (hash), the rest follow the rule above ("/think" alone
+and no flag both mean medium); a conversation that already carries a flag keeps it.
 """
 
 from __future__ import annotations
@@ -104,13 +107,23 @@ def is_valid(key: str, fraction: float) -> bool:
     return h < fraction * 16 ** 12
 
 
-def mode_flagged(conv: list[dict], key: str, how: str, omit: float) -> tuple[list[dict], str]:
-    """(conversation with the mode flag or unchanged, tag: think / no_think / omitted / mixed / off)."""
+def mode_flagged(conv: list[dict], key: str, how: str, omit: float, level: str | None = None
+                 ) -> tuple[list[dict], str]:
+    """(conversation with the mode flag or unchanged, tag: think / no_think / omitted / mixed / off / preset /
+    think_low / think_high / think_medium). ``level`` = the row's meta.thinking_level (synthetic_data.md §1):
+    low / high are always flagged ("/think low"), medium is split by hash between "/think medium", "/think"
+    and unflagged; a conversation that already carries a flag keeps it."""
     if how == "none":
         return conv, "off"
+    if chat_tpl.requested_mode(conv) is not None:
+        return conv, "preset"
     mode = chat_tpl.conversation_mode(conv)
     if mode is None:
         return conv, "mixed"
+    if mode and level in ("low", "high"):
+        return chat_tpl.apply_mode_flag(conv, True, level), f"think_{level}"
+    if mode and level == "medium" and is_valid(key + "#level", 1 / 3):
+        return chat_tpl.apply_mode_flag(conv, True, "medium"), "think_medium"
     if is_valid(key + "#mode", omit):          # the same hash rule as the valid split, another salt
         return conv, "omitted"
     return chat_tpl.apply_mode_flag(conv, mode), "think" if mode else "no_think"
@@ -187,7 +200,8 @@ def work(batch: list):
             if a["max_answer_chars"] and answer_chars(conv) > a["max_answer_chars"]:
                 out.append((key, None, "long_answer", None))
                 continue
-            conv, tag = mode_flagged(conv, key, a["mode_flag"], a["mode_flag_omit"])
+            meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+            conv, tag = mode_flagged(conv, key, a["mode_flag"], a["mode_flag_omit"], meta.get("thinking_level"))
             enc, why = encode(conv)
             out.append((key, enc, why, None) if enc is None else (key, enc[0], enc[1], tag))
     return out

@@ -69,10 +69,17 @@ def conversation_mode(messages: list[dict]) -> bool | None:
     return modes.pop() if len(modes) == 1 else None
 
 
-def apply_mode_flag(messages: list[dict], think: bool) -> list[dict]:
+THINKING_LEVELS = ("low", "medium", "high")  # "/think <level>"; a bare "/think" (or no flag) = medium
+
+
+def apply_mode_flag(messages: list[dict], think: bool, level: str | None = None) -> list[dict]:
     """A copy of ``messages`` with the mode flag as the system turn's last line (what the template renders
-    with ``mode_flag=True, enable_thinking=think``)."""
+    with ``mode_flag=True, enable_thinking=think[, thinking_level=level]``)."""
     flag = MODE_FLAGS[bool(think)]
+    if think and level is not None:
+        if level not in THINKING_LEVELS:
+            raise ValueError(f"thinking level {level!r} not in {THINKING_LEVELS}")
+        flag = f"{flag} {level}"
     out = [dict(m) for m in messages]
     if out and out[0].get("role") == "system":
         c = _text(out[0].get("content")).rstrip()
@@ -91,4 +98,18 @@ def requested_mode(messages: list[dict]) -> bool | None:
         return None
     lines = _text(messages[0].get("content")).rstrip().splitlines()
     last = lines[-1].strip() if lines else ""
+    if last.startswith("/think ") and last[len("/think "):] in THINKING_LEVELS:
+        return True
     return {"/think": True, "/no_think": False}.get(last)
+
+
+def requested_level(messages: list[dict]) -> str | None:
+    """The thinking level a conversation's flag asks for: "low" / "medium" / "high" ("/think" alone = "medium"),
+    "no_think" for "/no_think", None without a flag."""
+    mode = requested_mode(messages)
+    if mode is None:
+        return None
+    if mode is False:
+        return "no_think"
+    last = _text(messages[0].get("content")).rstrip().splitlines()[-1].strip()
+    return last[len("/think "):] if last.startswith("/think ") else "medium"

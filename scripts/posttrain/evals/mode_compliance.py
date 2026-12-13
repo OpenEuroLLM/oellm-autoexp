@@ -13,7 +13,11 @@ choose the mode itself. Three arms per prompt: think, no_think, and unflagged (t
     # "finish_reason"}]}, e.g. the chatevals runner's samples.jsonl plus a mode field)
     python scripts/posttrain/evals/mode_compliance.py score --samples a.jsonl [--samples b.jsonl]
 
-prompts.jsonl: {"id", "messages": [...]} or {"id", "prompt": "..."} per line (a "lang" field groups the report).
+prompts.jsonl: {"id", "messages": [...]} or {"id", "prompt": "..."} per line (a "lang" field groups the report; an
+"answer" field = math reference: accuracy per arm).
+Thinking levels (--levels, synthetic_data.md §1): arms think_low / think_medium / think_high ("/think low" ...);
+they count as think-mode compliance, and "levels" reports median reasoning chars and accuracy per level, whether
+the lengths are monotonic (low < medium < high) and the ratios to medium (data target: low <= 0.4x, high >= 1.5x).
 A sample (the text after "<|im_start|>assistant\\n") complies when
   think:    it opens <think>, the reasoning is non-empty and </think> closes it;
   no_think: it opens with the EMPTY think block "<think>\\n\\n</think>" (or no think block at all).
@@ -47,8 +51,37 @@ def classify(text: str) -> dict:
             "empty_think": bool(sep) and not body.strip()}
 
 
+LEVELS = ("low", "medium", "high")
+
+
+def is_correct(text: str, row: dict, sample: dict) -> bool | None:
+    """A sample's own "correct" field, else the visible answer vs the row's reference "answer" (math)."""
+    if sample.get("correct") is not None:
+        return bool(sample["correct"])
+    if row.get("answer") is None:
+        return None
+    from oellm_autoexp.rl.rewards.math_verifier import answers_equivalent, extract_answer
+
+    pred = extract_answer(text.split("</think>", 1)[-1])
+    return bool(pred is not None and answers_equivalent(pred, str(row["answer"])))
+
+
+def level_summary(out: dict) -> dict | None:
+    """Thinking levels (arms think_low / think_medium / think_high): median reasoning chars and accuracy per level,
+    and whether lengths are monotonic (low < medium < high) with the ratios to medium."""
+    lv = {lvl: out[f"think_{lvl}"] for lvl in LEVELS if f"think_{lvl}" in out}
+    if len(lv) < 2:
+        return None
+    med = {k: v["median_reasoning_chars"] for k, v in lv.items()}
+    order = [med[k] for k in LEVELS if k in med]
+    ref = max(med.get("medium") or 0, 1)
+    return {"median_reasoning_chars": med, "accuracy": {k: v.get("accuracy") for k, v in lv.items()},
+            "monotonic": all(a < b for a, b in zip(order, order[1:])),
+            "ratio_to_medium": {k: round(v / ref, 3) for k, v in med.items()} if "medium" in med else None}
+
+
 def complies(mode: str, c: dict) -> bool | None:
-    if mode == "think":
+    if mode == "think" or mode.startswith("think_"):
         return c["opened"] and c["closed"] and c["reasoning_chars"] > 0
     if mode == "no_think":
         return c["empty_think"] or not c["opened"]
@@ -70,6 +103,7 @@ def score(rows: list[dict]) -> dict:
                 a["cap"].append(s.get("finish_reason") == "length")
                 a["think"].append(c["opened"] and not c["empty_think"])
                 a["rchars"].append(c["reasoning_chars"])
+                a["correct"].append(is_correct(s.get("text", ""), r, s))
     out = {}
     for key, a in sorted(agg.items()):
         n = len(a["unclosed"])
@@ -78,11 +112,20 @@ def score(rows: list[dict]) -> dict:
                "think_rate": round(sum(a["think"]) / n, 4), "median_reasoning_chars": rc[n // 2]}
         if not key.startswith("none"):
             res["compliance"] = round(sum(bool(x) for x in a["comply"]) / n, 4)
+        corr = [x for x in a["correct"] if x is not None]
+        if corr:
+            res["accuracy"] = round(sum(corr) / len(corr), 4)
         out[key] = res
-    worst = {m: min((v["compliance"], k) for k, v in out.items() if k.split("/")[0] == m and "compliance" in v)
-             for m in ("think", "no_think") if m in out}
-    out["gate"] = {"threshold": GATE, "pass": all(out[m]["compliance"] >= GATE for m in worst),
+    # think-mode gate covers the level arms too ("think_low" counts as think)
+    fam = {k: ("think" if k.split("/")[0].startswith("think") else k.split("/")[0]) for k in out}
+    worst = {m: min((v["compliance"], k) for k, v in out.items() if fam[k] == m and "compliance" in v)
+             for m in ("think", "no_think") if any(f == m for f in fam.values())}
+    levels = level_summary(out)
+    out["gate"] = {"threshold": GATE,
+                   "pass": all(v["compliance"] >= GATE for k, v in out.items() if "/" not in k and "compliance" in v),
                    "worst": {m: {"compliance": w[0], "set": w[1]} for m, w in worst.items()}}
+    if levels is not None:
+        out["levels"] = levels
     return out
 
 
@@ -108,13 +151,16 @@ def run(a) -> dict:
     rows = []
     for p in prompts:
         msgs = _messages(p)
-        for mode in ("think", "no_think", "none"):
-            m = msgs if mode == "none" else apply_mode_flag(msgs, mode == "think")
+        arms = ("think", "no_think", "none") + (tuple(f"think_{lvl}" for lvl in LEVELS) if a.levels else ())
+        for mode in arms:
+            lvl = mode[len("think_"):] if mode.startswith("think_") else None
+            m = msgs if mode == "none" else apply_mode_flag(msgs, mode != "no_think", lvl)
             text = tok.apply_chat_template(m, chat_template=tpl, add_generation_prompt=True, tokenize=False)
             ids = tok.encode(text, add_special_tokens=False)
             out = client.complete(ids, n=a.n, max_tokens=a.max_tokens, temperature=a.temperature,
                                   top_p=a.top_p, stop=["<|im_end|>"])
-            rows.append({"id": p.get("id"), "lang": p.get("lang"), "mode": mode, "samples": out["samples"]})
+            rows.append({"id": p.get("id"), "lang": p.get("lang"), "mode": mode, "samples": out["samples"],
+                         "answer": p.get("answer")})
     with open(os.path.join(a.out, "samples.jsonl"), "w") as f:
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
@@ -138,6 +184,7 @@ def main(argv=None) -> int:
     r.add_argument("--max-tokens", type=int, default=4096)
     r.add_argument("--temperature", type=float, default=0.6)
     r.add_argument("--top-p", type=float, default=0.95)
+    r.add_argument("--levels", action="store_true", help="also /think low|medium|high arms (thinking levels)")
     s = sub.add_parser("score")
     s.add_argument("--samples", action="append", required=True)
     a = ap.parse_args(argv)

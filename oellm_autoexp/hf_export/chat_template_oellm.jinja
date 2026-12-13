@@ -15,7 +15,9 @@
     - mode_flag=true (opt-in; without it nothing changes): "/think" (enable_thinking true or unset) or
       "/no_think" (enable_thinking false) as the last line of the system turn, after "\n\n" (a system turn
       with only the flag when there is none; a <tools> block follows it). The same as
-      chat_template.apply_mode_flag(messages) rendered without mode_flag (the training data's form). -#}
+      chat_template.apply_mode_flag(messages) rendered without mode_flag (the training data's form).
+      thinking_level='low'|'medium'|'high' (with mode_flag, thinking on): "/think low" etc.; a bare "/think"
+      (or no flag) means medium (synthetic_data.md §1). -#}
 {%- macro render_text(c) -%}
     {%- if c is none or c is undefined -%}
     {%- elif c is string -%}
@@ -33,6 +35,9 @@
 {%- set ns = namespace(tools=tools if tools is defined and tools else none, block='', first=true, flag='') -%}
 {%- if mode_flag is defined and mode_flag -%}
     {%- set ns.flag = '/no_think' if (enable_thinking is defined and enable_thinking is false) else '/think' -%}
+    {%- if ns.flag == '/think' and thinking_level is defined and thinking_level in ['low', 'medium', 'high'] -%}
+        {%- set ns.flag = '/think ' + thinking_level -%}
+    {%- endif -%}
 {%- endif -%}
 {%- if not ns.tools -%}
     {%- for m in messages -%}
