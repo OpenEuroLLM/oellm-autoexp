@@ -189,7 +189,7 @@ No large teacher is up (weights partly on MN5, JUPITER down). Stand-in: **Qwen3-
 off for the user / tool simulators) in our vLLM fork (hermes tool parser, qwen3 reasoning parser) on **one alogin2
 H100 (GPU 1, flock'd)** with the restart loop of `mn5_login_serve.sh` (the 300 s CPU limit killed the engine twice in
 1.5 h), reached from the workstation through an ssh tunnel; the judge is the same model. Generators ran on the
-workstation (pi in bwrap). Items: 320 fc (240 mock, 80 designed), 300 env sessions, 200 pi sessions.
+workstation (pi in bwrap). Items: 320 fc (240 mock, 80 designed), 300 env sessions, 200 pi sessions. Records, stats, exported rows, masked shards and pi session files: `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/tooltraces/standin_runs/{run1,run2}` (`run1/fc_probe.jsonl`, `env.jsonl`, `pi_final.jsonl`, `stats_full.json`, `sft_all.jsonl`, `masked_all/`).
 
 | | fc_mock | fc_sim | env | pi |
 |---|---|---|---|---|
