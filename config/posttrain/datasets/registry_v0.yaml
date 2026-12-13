@@ -9,6 +9,10 @@
 #   exclude         NC / no-redistribution / restrictive model-output terms (OpenAI, Anthropic, Gemma,
 #                   Llama naming clause, DeepSeek-License distillation) / benchmark-derived
 #   eval_only       an evaluation set: never train on it (it is in the decontamination refs)
+# seed_use: seed_only (regenerated) -- an extra field on needs_legal / exclude entries: the user turns may seed
+#   regenerated data (prompt rewritten + a fresh DeepSeek-V4.1-Flash response; the original responses are never
+#   shown to the teacher nor trained on; provenance per row). oellm_autoexp/traces/synth/regen.py,
+#   docs/nucleus_hybrid_posttraining/synthetic_data.md, docs/aiact/copyright_policy.md (legal to confirm).
 # Built entries carry the adapter config of scripts/posttrain/data/posttrain_data.py. build: false =
 # allowed but not part of v0 (redundant or too large for the v0 transfer).
 datasets:
@@ -343,6 +347,7 @@ datasets:
     provenance: "smol-magpie-ultra / everyday-conversations / multilingual8 / systemchats: prompts or responses from Llama-3.1 (Magpie); OpenHermes-2.5 (GPT-4); LongAlign (Claude-generated instructions); Multi-Turn IF + Tulu personas IF (GPT-4o persona prompts); xlam traces (DeepSeek-V2 part); hermes FC (generator unnamed); smolagents traces (DeepSeek-V3-0324, MIT; inline single-quoted tool calls our normalizer does not parse yet)"
     decision: exclude
     reason: "Llama 3.1 naming clause / OpenAI / Anthropic outputs; smolagents traces: format, revisit"
+    seed_use: seed_only (regenerated)   # Multi-Turn IF user turns only (multi_turn_reasoning_if_think); regen source smoltalk2_mtif
   - name: nemo_v1_math
     repo: nvidia/Nemotron-Post-Training-Dataset-v1
     revision: 74e23eb6f830fef4a9e96a92f6f6262214cbb9a8
@@ -473,6 +478,7 @@ datasets:
     provenance: "responses largely via the Azure OpenAI API (card: GPT-4.1 for WildChat; 'filtering ... within the Azure API'); per-subset generators not documented"
     decision: needs_legal
     reason: "OpenAI-generated responses (copyright_policy §4); the human subsets (Aya, OASST) are taken from the originals instead"
+    seed_use: seed_only (regenerated)   # user turns only; regen source dolci_instruct
   - name: dolci_think_sft
     repo: allenai/Dolci-Think-SFT-7B
     revision: 83f618e2fe0aed29ee3440a3658a0326c175d09d
@@ -590,6 +596,7 @@ datasets:
     provenance: "CoCoNot / WildGuardMix / WildJailbreak prompts (GPT-4 / GPT-3.5 generated) with DeepSeek-R1 refusal / compliance traces"
     decision: needs_legal
     reason: "best licence-near refusal + over-refusal SFT set we found; blocked only by the GPT-4-generated prompts"
+    seed_use: seed_only (regenerated)   # CoCoNot / WildGuardMix / WildJailbreak prompts; regen source dolci_think_safety
   - name: wildguardmix
     repo: allenai/wildguardmix
     revision: d29c47f41c8b51348b5c8e8c81c039b3132b66d1
@@ -654,3 +661,23 @@ datasets:
     licence_evidence: https://huggingface.co/datasets/nvidia/Nemotron-Safety-Guard-Dataset-v3
     decision: needs_legal
     reason: "multilingual Aegis adaptations; generator models of the CultureGuard pipeline not named"
+  - name: silo_sft_v1
+    repo: LumiOpen/Silo-SFT-v1
+    kind: chat
+    licence: see card
+    licence_evidence: https://huggingface.co/datasets/LumiOpen/Silo-SFT-v1
+    provenance: "responses by gemma-4-31B-it (EN reasoning + EU bridge rows); prompts from WildChat, Nemotron, NuminaMath, OpenCodeInstruct, tulu-3 mixture, smoltalk, ... (per-row source)"
+    generators: [gemma-4-31B-it]
+    decision: exclude
+    reason: "Gemma terms count distillation as a Model Derivative (datasets.md §1)"
+    seed_use: seed_only (regenerated)   # user turns of rows whose prompt source is clean; regen sources silo_en / silo_bridge
+  - name: euromultisynth_instruct
+    repo: openeurollm/EuroMultiSynth-Instruct
+    kind: chat
+    licence: see card
+    licence_evidence: https://huggingface.co/datasets/openeurollm/EuroMultiSynth-Instruct
+    provenance: "35-language synthetic instructions + responses written by Gemma-4"
+    generators: [gemma-4]
+    decision: exclude
+    reason: "Gemma outputs (datasets.md §1)"
+    seed_use: seed_only (regenerated)   # user turns; regen source euromultisynth

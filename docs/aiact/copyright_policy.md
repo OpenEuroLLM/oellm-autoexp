@@ -191,6 +191,18 @@ Rules:
      us. One example to check: any OpenAI-generated set, e.g. `Salesforce/APIGen-MT-5k`, which is
      "GPT-4 output under OpenAI terms" (`teacher_traces.md` L155). It is an RL / SFT candidate, not in
      the pretraining blend.
+5. **Seed-only use of licence-blocked sets (draft, 2026-12-13; legal still to confirm).** Datasets whose
+   responses come from excluded generators (Dolci-Instruct-SFT: GPT-4.1; Dolci-Think safety subsets:
+   GPT-written prompts; Silo-SFT-v1 and EuroMultiSynth: Gemma-4; SmolTalk2 Multi-Turn IF: GPT-4o) are
+   used only as **seeds** (registry field `seed_use: seed_only (regenerated)`): their user turns are
+   rewritten by an allowed teacher (DeepSeek-V4.1-Flash, MIT) and the response is written fresh by that
+   teacher; the original responses are dropped when the row is read, never shown to the teacher and never
+   trained on (`oellm_autoexp/traces/synth/regen.py`). Each row records the seed dataset, seed id, the
+   seed's prompt source and `regenerated_by`. The risk is much lower than training on the outputs, but not
+   zero: a rewritten prompt is still derived from a prompt that a restricted model may have written (the
+   GPT-written safety prompts, persona prompts), and the output terms of those models may be argued to
+   reach derivatives. Seed prompts from excluded prompt sources (Llama Magpie, NC sets, benchmark-derived
+   sets) are skipped. Details: `docs/nucleus_hybrid_posttraining/synthetic_data.md` §5.
 
 ## 5. Point of contact and complaints (CoP Measure 1.5)
 
