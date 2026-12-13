@@ -66,6 +66,21 @@ def test_openai_messages_tools_reasoning():
     assert "<|im_start|>tool\n<tool_response>\n6\n</tool_response><|im_end|>" in text
 
 
+def test_message_level_tools_kept():
+    """oellm_autoexp/traces/convert.py puts the tool schemas on the first message, as a JSON string."""
+    row = {"messages": [
+        {"role": "system", "content": "You can use tools.", "tools": json.dumps(TOOLS)},
+        {"role": "user", "content": "2*3?"},
+        {"role": "assistant", "content": "",
+         "tool_calls": [{"type": "function", "function": {"name": "calc", "arguments": {"e": "2*3"}}}]},
+        {"role": "tool", "content": "6"},
+        {"role": "assistant", "content": "6"},
+    ]}
+    msgs = B.to_conversation(row)
+    assert json.loads(msgs[0]["tools"]) == TOOLS
+    assert "<tools>\n" in _render(msgs)
+
+
 def test_sharegpt_inline_think_and_tool_call_equal_openai():
     """The inline forms normalize to the structured ones: identical rendering."""
     share = {

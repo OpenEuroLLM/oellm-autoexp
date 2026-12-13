@@ -219,6 +219,11 @@ def norm_message(m: dict) -> dict | None:
         out["content"] = content
     else:
         out["content"] = content
+    # message-level tool schemas (oellm_autoexp/traces/convert.py puts them on the first message);
+    # the template renders them as the <tools> block
+    tools = _json(m.get("tools"))
+    if isinstance(tools, list) and tools:
+        out["tools"] = _dumps(tools)
     return out
 
 
