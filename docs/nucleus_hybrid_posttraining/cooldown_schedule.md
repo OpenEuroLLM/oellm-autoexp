@@ -1,6 +1,7 @@
 # Cooldown schedule: decay to 0, constant lr + checkpoint merging, or both
 
-**Status:** plan, 2026-12-13. Nothing launched; ehpc533 refuses new submissions (over budget).
+**Status:** plan, 2026-12-13. Nothing launched; ehpc533 refuses new submissions (over budget). The tooling of §6
+is implemented and tested on the tiny model (§6.1, §6.2).
 
 **Question (user, 2026-12-13):** for the anneal from the branch point 111,899, should we run the planned 1-sqrt decay
 to 0 (README §3.1), or keep the lr high on the anneal (high-quality) data and get the "annealed" model by merging
@@ -223,15 +224,131 @@ exactly the quantity s3 lacks.
 
 ## 6. Implementation items
 
+State 2026-12-13 (tests in §6.2). Nothing is launched: ehpc533 refuses new submissions.
+
 | item | state |
 |---|---|
-| constant-lr arm `K` and floor arm `Dm` in `anneal_micro_mn5.yaml` (`lr_decay_style: constant`; `min_lr: 0.2 × lr` with WSD minus_sqrt) | **missing** (config only). Megatron takes `min_lr` per parameter group (`optimizer_param_scheduler.py`): check that every group's floor is 0.2 × **its own** peak (Engram group 7 keeps its own bounds), in the logged lr within 3 steps |
-| tail branch from a trunk without a new data order (fixed `train_iters`, own `lr_decay_iters`) | pattern exists (`anneal_decay_probe_mn5.yaml`); needs a trunk/tail variant of `anneal_final_mn5.yaml` |
-| merge weights emulating 1-sqrt / floor (§3) | `merge_hf.py --weights a,b,…` works; a helper that prints the weights for (n, shape, floor) is **missing** |
-| merging Megatron checkpoints directly (no HF export per input) | **missing**; today every input needs an HF export |
-| online weight averaging in Megatron (sharded fp32 accumulator in host memory, saved with the checkpoint; ~2.6 GB per GPU at 64 nodes for 164B params) | **missing** [est. cost: one host copy per merge interval] |
-| adaptability probe config (CH-only, 0.1 × peak, 0.5B tokens, 64 nodes) | **missing** |
-| annealing-law fit with an emulated (merge) schedule | `anneal_law_fit.py` exists; the merge → schedule input is **missing** |
+| constant-lr arm `K` and floor arm `Dm` in `anneal_micro_mn5.yaml` | **done**: `aux.only=[K,Dm]`, on M0's mix, packing plan, seed and `train_iters` (paired data order). Every param group's floor is 0.2 × **its own** peak, checked on the GPU in the logged lr of every group (§6.2) |
+| tail branch from a trunk without a new data order | **done**: `anneal_trunk_mn5.yaml` (trunk = constant lr; `aux.tail_at=<save>` = a tail with its own `lr_decay_iters` / `lr_wsd_decay_iters`, `train_iters` unchanged; `aux.tail_mix` = the tail on the late mix as a new phase) |
+| merge weights emulating 1-sqrt / floor (§3) | **done**: `scripts/posttrain/merge/merge_weights.py` |
+| merging Megatron checkpoints directly (no HF export per input) | **done**: `scripts/posttrain/merge/merge_megatron.py` (Megatron checkpoint or HF export) |
+| online weight averaging in Megatron | **done**: `--weight-avg-*` (Megatron `a6313753b`), saved with every checkpoint; bit-identical to the offline merge (fp64) |
+| adaptability probe config | **done (config only)**: `anneal_adapt_probe_mn5.yaml`; its CH-only mix is not built yet |
+| annealing-law fit with an emulated (merge) schedule | **done**: `anneal_law_fit.py --merge` |
+
+### 6.1 What was built and how to use it
+
+**Schedule knobs** (`anneal_base_mn5.yaml`, used by every anneal config): `aux.lr_style` (`WSD` = the 1-sqrt
+decay, `constant`), `aux.min_lr_frac` (floor as a fraction of `aux.lr`), `aux.decay_steps` / `aux.decay_end`.
+Megatron gives each param group `min_lr = min_lr × its lr multiplier` (Engram tables, residual mixers, attention,
+…), so the floor is `min_lr_frac` × the group's own peak. On load, `--override-opt-param-scheduler` resets every
+group's bounds from the arguments (`2c8a1a0f4`); the trunk / main-run checkpoint saved `min_lr = lr`. New Megatron
+flag `--log-lr-groups` (on in every anneal config) appends `lr groups: i=lr[min,max] …` to each iteration line,
+which makes the "check the lr of every group within 3 steps" rule a grep.
+
+**Micro arms** (`anneal_micro_mn5.yaml`, rendered with `run_autoexp.py --dry-run`):
+
+| arm | schedule | merge-input saves (persistent) | online average |
+|---|---|---|---|
+| M0 | 1-sqrt → 0 | 112395, 112445, 112495 | – |
+| K | constant 4.25e-4 | 112245 … 112495 every 50 (6) | 1-sqrt, 112220 → 112495 every 25 (12 snapshots) |
+| Dm | 1-sqrt → 8.5e-5 (`--min-lr`, 0.2×) | 112395, 112445, 112495 | 1-sqrt, 112370 → 112495 every 25 (6) |
+
+`aux.merge_from` / `merge_every` place the saves (evenly spaced, ending at the last step, as `merge_weights.py --n`
+assumes); `aux.wavg_shape` / `wavg_from` / `wavg_interval` set the online average. Each merge input is a full save
+(~1.1 TB, §4.4); the online average adds ~0.66 TB (fp32) to every save of an arm that has one.
+
+**Trunk + tails** (`anneal_trunk_mn5.yaml`, defaults to `anneal_final_mn5`): the trunk trains the final mix at
+constant lr with saves every 500 and an online EMA (every 50 steps, β 0.9). A tail is
+`aux.tail_at=118000 aux.tail_tokens=75e9 aux.tail_floor=0.2`: seeded by hard links from the trunk's save, 1-sqrt to
+0.2× over 1,117 steps, exits at 119,117, `--train-iters 119349` as the trunk (same sample stream), online 1-sqrt
+average of its last 25 %. `aux.tail_mix=<late mix>` adds a phase transition at `tail_at` (anneal_final's two-phase
+machinery). Commands in the file header.
+
+**Merge weights** (`scripts/posttrain/merge/merge_weights.py`): `--n 5 --shape 1-sqrt` → `--weights
+0.354,0.259,0.178,0.145,0.0646` (the §3 table); `--floor 0.2`, shapes `1-sqrt | linear-decay | cosine | uniform |
+linear | ema --beta`, `--steps` for uneven positions, `--rule mean` (S averaged over each interval: the area under
+the emulated schedule equals the target's), `--digits 17` for an exact float round trip, `--json`. It prints the
+emulated scale per interval next to the target.
+
+**Merging Megatron checkpoints** (`scripts/posttrain/merge/merge_megatron.py`):
+- `--inputs <iter dirs, oldest first> --weights … --out <dir>` writes a Megatron checkpoint
+  (`<dir>/iter_<last>` + tracker). Only `model.*` is merged; the optimizer state is skipped. Every other item of the
+  last input (args, iteration, scheduler, rng) is copied byte for byte. Megatron loads it with `--finetune` or
+  `--no-load-optim --no-load-rng`.
+- `--format hf --config <run yaml> --tokenizer …` writes the HF export directly: `export_ambitious.convert` reads
+  the merged tensors through a storage reader, so no merged checkpoint is written.
+- `--from-weight-avg <iter dir>` does the same for the online average a checkpoint carries.
+- Arithmetic as `merge_hf.py`: float64 accumulation in input order, one division by Σw, one rounding to the stored
+  dtype (the fp32 main weights).
+- Streaming: per saved DCP chunk (one rank's shard of a tensor), in batches of `--batch-gb` of output, file reads
+  in `--threads` threads. An Engram table is read shard by shard, never whole.
+- Inputs saved at another world size are read by overlap (correct, more I/O).
+
+**Online weight averaging** (Megatron `megatron/training/weight_averaging.py`; flags `--weight-avg-shape
+uniform|linear|1-sqrt|linear-decay|cosine|ema`, `--weight-avg-start/-interval/-end/-floor/-ema-beta/-dtype`):
+- Snapshots every k iterations from start to end. Each snapshot adds `θ × c_j`, with c_j the `merge_weights.py`
+  weights of the shape (Megatron has its own copy of the formula; a unit test checks the two agree), into a host
+  accumulator.
+- The accumulator mirrors every floating tensor of the model state dict: the FSDP local shards (fp32 main weights),
+  this rank's rows of the dp-sharded Engram tables, and the replicated tensors.
+- Saved with every fsdp_dtensor checkpoint, persistent and rolling, as `weight_avg.<key>` with the model keys'
+  layout (views carrying Megatron's chunk metadata), plus a fixed-shape `weight_avg_state` (plan crc, Σw, done
+  flags). The checkpoint structure is the same at every save, as `--ckpt-assume-constant-structure` needs. A resume
+  reloads both. A plan change starts the accumulator fresh.
+- Before touching the accumulator it waits for a pending async save.
+- **Cost at 84B** [est.]: 164B params / 256 GPUs → 2.6 GB fp32 host per GPU, 10 GB per node (fp64: twice that).
+  Per snapshot: one device → host copy plus a multiply-add of the local shard. The tiny model's 0.53 GiB fp64 per
+  rank took 0.14-0.30 s, so ~1-3 s per snapshot at 84B, <1 % of 25 steps × 18 s. Saves grow by 0.66 TB (fp32).
+
+**Law fit with a merge** (`anneal_law_fit.py --merge NAME=IT1,…,ITn@WEIGHTS[@GBS] [--merge-observed
+NAME:target=loss]`): `merge_schedule()` turns a merge of constant-lr checkpoints into the run it emulates (the update
+of a step between inputs i−1 and i scaled by S_i), and the fitted law predicts the merged loss. Against a measured
+merge, observed − predicted is the low-lr effect of §3. For the free check of §4.2, pass A0.1's merge inputs on the
+main-run history.
+
+**Adaptability probe** (`anneal_adapt_probe_mn5.yaml`):
+- `aux.probe_from=<load dir>`: an arm's ckpt dir or a `merge_megatron.py` output.
+- `--finetune` (iteration 0, fresh optimizer), CH-only mix `anneal_v1_CHONLY_mn5.txt`, constant 4.25e-5 with a
+  20-step warm-up, 29 steps (0.5B tokens), validation at the end, no packing plan, no phase transitions (dry
+  render checked).
+- The mix is not built yet: `build_anneal_mix.py --arm-shares CHONLY:CH=1.0` is the intended command, untested.
+
+### 6.2 Tests
+
+| test | where | result |
+|---|---|---|
+| `tests/unit/test_merge_weights.py`: §3 table (n = 5), emulated S = target S for 3 shapes × floor × rule, the WSM identity on a toy trajectory (uneven positions; 1-sqrt, floor, uniform, linear, ema, cosine-mean), area preservation of `--rule mean`, ema = recursive EMA, CLI line, Megatron's online weights == the script's | local CPU | **18 passed** |
+| `tests/unit/test_merge_megatron.py`: synthetic multi-chunk DCP checkpoints (one input at another chunking), exact vs a float64 reference, bf16 / int / rng / bytes items, optimizer dropped, `--from-weight-avg` == offline merge bit for bit, the exporter's reader path | local CPU | **3 passed** |
+| `tests/unit/test_anneal_law_fit.py` (+3): `merge_schedule` = the update scale and the parameter-space identity; 1-sqrt merges predict a real 1-sqrt decay within 1 % of its gain (n = 4: −0.04 of 29.7 mnat); CLI `--merge` | local CPU | **15 passed** |
+| `tests/unit/test_megatron_mirror.py` (mirror regenerated) | local CPU | 7 passed |
+| **GPU smoke** `scripts/posttrain/merge/cooldown_smoke.sh` (tiny ambitious model: FSDP, EP 2, CKDA, Engram dp tables, mHC; async save + constant structure) | alogin2, GPUs 0-1 under flock, snapshot `autoexp_cooldown` | see below |
+
+GPU smoke, 2026-12-13:
+- **Trunk**: constant lr with `min_lr = lr` (as the main run saved it), saves every 2 steps, online 1-sqrt average
+  over the snapshots 6, 8, 10, 12 (fp64; weights 0.408 / 0.299 / 0.206 / 0.087). It exits at 8 and resumes: "resumed
+  with 2 of 4 snapshots (sum 0.707107)".
+- **Online vs offline**: the online average of iteration 12 (`--from-weight-avg`) equals the offline
+  `merge_megatron.py` merge of the four saves, and an independent float64 computation, on **all 421 model
+  tensors bit for bit**. The merge moved weights by up to 2.2e-2 from iteration 12.
+- **Load**: Megatron loads the merge (`--finetune`) and trains one step at lr 0 with a save. The saved model is the merge: 194 of 421 tensors
+  identical, the rest within 9.5e-8 relative (fp32 rounding in the lr-0 step: mHC `b_res`, a few weights), against
+  up to 2.2e-2 between the merge and iteration 12.
+- **Export**: the direct HF export (exporter on the merged reader) and `export_ambitious` of the merged checkpoint
+  are identical on **all 295 HF tensors**.
+- **Tails from the trunk's save 6** (`--override-opt-param-scheduler`): all 8 param groups have min = 0.2 × their
+  own max after the load. These include the default groups (1e-3), the residual mixers ×0.25 (2.5e-4 → floor 5e-5)
+  and the Engram tables ×2 (2e-3 → 4e-4).
+  - Dm: lr / max_lr is the same in every group at every step and moves from the first logged step on: 0.6734,
+    0.5381, 0.4343, 0.3468, 0.2697, 0.2000 at iterations 7-12, as Megatron's formula gives.
+  - K: lr = max_lr in every group.
+- Verdict: **`COOLDOWN_SMOKE PASS`**. The first run failed two checks of the script itself, fixed in the second: the
+  exact lr comparison against a log with 5 significant digits, and bit-exactness after the lr-0 step. It also showed
+  `merge_megatron.py` recomputing chunks because DCP writes in another order (2,615 merges for 440 chunks); its
+  batches now follow the writer's plan (440 / 440).
+
+Not tested: the 84B layout and multi-node, the online-averaging cost at scale, `merge_megatron.py` throughput on a
+1.1 TB checkpoint, the adaptability probe run and its mix, a trunk / tail run beyond the dry render.
 
 ## 7. Open items and decisions
 
