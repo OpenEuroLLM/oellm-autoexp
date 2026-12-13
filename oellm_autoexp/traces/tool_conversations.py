@@ -332,7 +332,8 @@ class GoalJudge:
 
     def __init__(self, judge_client, sampling: Mapping | None = None):
         self.jc = judge_client
-        self.sampling = dict(sampling or {"temperature": 0.0, "max_tokens": 2048, "seed": 0})
+        # room for a thinking judge's reasoning before the verdict (an empty verdict = unverified = dropped)
+        self.sampling = dict(sampling or {"temperature": 0.0, "max_tokens": 8192, "seed": 0})
 
     async def __call__(self, criteria: Sequence[str], conv: Sequence[Mapping[str, Any]]) -> tuple[bool | None, str]:
         msgs = [{"role": "system", "content": JUDGE_SYSTEM},

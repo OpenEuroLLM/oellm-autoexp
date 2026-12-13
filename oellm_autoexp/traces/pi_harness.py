@@ -123,7 +123,9 @@ def write_agent_dir(agent: Path, cfg: PiConfig) -> None:
     # for a vLLM restart); a failed attempt that is retried is skipped in the conversion
     settings = {"defaultProvider": cfg.provider, "defaultModel": cfg.model, "quietStartup": True,
                 "telemetry": False, "retry": {"enabled": True, "maxRetries": cfg.retries, "baseDelayMs": 5000,
-                                              "maxAgentDelayMs": 60000}}
+                                              "maxAgentDelayMs": 60000},
+                # a long thinking turn (or a teacher restart behind the proxy) must not hit pi's 5 min idle timeout
+                "httpIdleTimeoutMs": int(cfg.invoke_timeout_s * 1000)}
     (agent / "settings.json").write_text(json.dumps(settings, indent=1))
 
 
@@ -333,20 +335,33 @@ class TeacherProxy:
             stream = bool(req.pop("stream", False))
             include_usage = bool((req.pop("stream_options", None) or {}).get("include_usage"))
             self.requests += 1
+            if stream:  # headers now + SSE comments while the teacher works: pi's idle timer never fires
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+                             b"Connection: close\r\n\r\n")
+                await writer.drain()
+            import asyncio
+
+            task = asyncio.ensure_future(self.client.post("/chat/completions", req))
+            while stream and not task.done():
+                await asyncio.wait({task}, timeout=15.0)
+                if not task.done():
+                    writer.write(b": keepalive\n\n")
+                    await writer.drain()
             try:
-                out, _url, _dt = await self.client.post("/chat/completions", req)
+                out, _url, _dt = await task
             except Exception as exc:
                 self.failures += 1
-                self._resp(writer, 502, "application/json",
-                           json.dumps({"error": {"message": f"teacher unavailable: {exc!r}"[:500]}}).encode())
+                err = {"error": {"message": f"teacher unavailable: {exc!r}"[:500]}}
+                if stream:
+                    writer.write(b"data: " + json.dumps(err).encode() + b"\n\n")
+                else:
+                    self._resp(writer, 502, "application/json", json.dumps(err).encode())
                 return
             if self.keep_log:
                 self.log.append({"request": req, "response": out})
             if not stream:
                 self._resp(writer, 200, "application/json", json.dumps(out).encode())
                 return
-            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
-                         b"Connection: close\r\n\r\n")
             base = {"id": out.get("id", "chatcmpl-proxy"), "object": "chat.completion.chunk",
                     "created": out.get("created", 0), "model": out.get("model", self.client.model)}
 
