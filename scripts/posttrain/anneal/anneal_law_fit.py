@@ -71,6 +71,13 @@ Examples:
     anneal_law_fit.py --targets all --probe a02=probe10b.csv:111899:149 \\
         --probe a03=probe60b.csv:111899:894 --probe d1m0=m0.csv:111899:600:256 \\
         --branch-iter 111899 --anneal-tokens 10e9,60e9,250e9,500e9,1e12 --out-json fit.json
+    # a merge as a schedule (cooldown_schedule.md §4.2): A0.1's merge of the main run's 95k..110k saves, 1-sqrt
+    anneal_law_fit.py --targets all --probe ... --merge a01=95000,100000,105000,110000@1-sqrt \\
+        --merge-observed a01:all=<measured loss of the merge>
+
+Merges (--merge): merging checkpoints of a constant-lr run is a decay applied after the fact (WSM identity): the
+update of a step between inputs i-1 and i counts S_i = sum_{k>=i} w_k / sum w. merge_schedule() builds that
+emulated schedule, so the fitted law predicts the merged model; observed - predicted is what the merge misses.
 """
 
 from __future__ import annotations
@@ -416,6 +423,75 @@ def predict_final(fit: FitResult, sched: Schedule) -> float:
     return float(law(s1[-1], s2[-1], *fit.params()))
 
 
+# --------------------------------------------------------------------------------------------------
+# merges as schedules (docs/nucleus_hybrid_posttraining/cooldown_schedule.md §3 / §4.2)
+# --------------------------------------------------------------------------------------------------
+
+
+def merge_schedule(base: Schedule, positions, weights) -> Schedule:
+    """The schedule a checkpoint merge emulates on the run `base`.
+
+    Merging the checkpoints saved after steps p_1 < ... < p_n (oldest first) with weights w_i equals the run up to
+    p_1 plus every later update scaled by S_i = sum_{k>=i} w_k / sum w (WSM; merge_hf.py `update_scale`): the
+    update of step s in (p_{i-1}, p_i] runs at lr_s x S_i. Steps after p_n are dropped. Fed to the annealing law,
+    this predicts the merged model's loss as if the merge were a real decay; the residual against a measured merge
+    is the low-lr effect a merge cannot emulate (gradients taken at the high-lr points)."""
+    pos = [int(p) for p in positions]
+    w = [float(x) for x in weights]
+    if len(pos) != len(w) or not pos:
+        raise ValueError(f"{len(pos)} positions for {len(w)} weights")
+    if any(b <= a for a, b in zip(pos, pos[1:])) or pos[0] < 1 or pos[-1] > len(base):
+        raise ValueError(f"positions must increase within 1..{len(base)}: {pos}")
+    if min(w) < 0 or sum(w) <= 0:
+        raise ValueError(f"weights must be non-negative with a positive sum: {w}")
+    total = sum(w)
+    lr = base.lr[: pos[-1]].copy()
+    for i in range(1, len(pos)):
+        lr[pos[i - 1] : pos[i]] *= sum(w[i:]) / total  # steps p_{i-1}+1 .. p_i (index = step - 1)
+    return Schedule(lr, base.tokens[: pos[-1]].copy())
+
+
+def parse_merge_weights(spec: str, n: int, positions=None) -> list[float]:
+    """uniform | linear | a,b,c,... | shape[:floor] (1-sqrt, linear-decay, cosine, ema[:beta]: merge_weights.py)."""
+    if spec in ("uniform", "linear") or "," in spec or spec.replace(".", "", 1).isdigit():
+        if spec == "uniform":
+            return [1.0] * n
+        if spec == "linear":
+            return [float(i + 1) for i in range(n)]
+        w = [float(x) for x in spec.split(",")]
+        if len(w) != n:
+            raise ValueError(f"{len(w)} weights for {n} checkpoints")
+        return w
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "merge" / "merge_weights.py"
+    sp = importlib.util.spec_from_file_location("merge_weights", path)
+    mw = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(mw)
+    shape, _, arg = spec.partition(":")
+    if shape == "ema":
+        return mw.merge_weights(n, "ema", beta=float(arg or 0.9))
+    return mw.merge_weights(n, shape, floor=float(arg or 0.0), positions=positions)
+
+
+def parse_merge_spec(spec: str):
+    """NAME=IT1,IT2,...@WEIGHTS[@GBS]: checkpoints at those iterations of a constant-lr run (the main run's history
+    up to --branch-iter, then GBS x --seq-len tokens per step after it; GBS default --anneal-gbs)."""
+    name, _, rest = spec.partition("=")
+    parts = rest.split("@")
+    if not name or len(parts) < 2:
+        raise ValueError(f"--merge {spec!r}: NAME=ITERS@WEIGHTS[@GBS]")
+    its = [int(x) for x in parts[0].split(",")]
+    return name, its, parts[1], (int(parts[2]) if len(parts) > 2 and parts[2] else None)
+
+
+def constant_run(n_steps: int, branch_iter: int, *, lr_max: float, hist_tokens: float, after_tokens: float,
+                 warmup_steps: int = 0) -> Schedule:
+    """A constant-lr run of n_steps steps: main-run tokens per step up to branch_iter, after_tokens after it."""
+    tok = np.where(np.arange(1, n_steps + 1) <= branch_iter, hist_tokens, after_tokens)
+    return Schedule(history_lr(n_steps, lr_max, warmup_steps), tok)
+
+
 def prior_c_from_gain(
     fit: FitResult,
     branch_iter: int,
@@ -605,6 +681,12 @@ def main(argv=None):
     ap.add_argument("--decision-col", default=None, help="target for the decision (default: first)")
     ap.add_argument("--prior-c", type=float, default=None, help="PRIOR C when no probes (flagged)")
     ap.add_argument("--prior-gain", default=None, help="PRIOR as TOKENS:MNAT gain over constant lr")
+    ap.add_argument("--merge", action="append", default=[],
+                    help="NAME=IT1,IT2,...@WEIGHTS[@GBS]: predict the merge of a constant-lr run's checkpoints at those "
+                    "iterations (oldest first) via the schedule it emulates (merge_schedule); WEIGHTS uniform | linear "
+                    "| a,b,... | 1-sqrt[:floor] | ema[:beta]")
+    ap.add_argument("--merge-observed", action="append", default=[],
+                    help="NAME:TARGET=LOSS: a measured loss of merge NAME, printed next to its prediction")
     ap.add_argument("--out-json", default=None)
     ap.add_argument("--out-csv", default=None)
     a = ap.parse_args(argv)
@@ -716,7 +798,29 @@ def main(argv=None):
                 f"  decision (shortest within {a.tol_mnat:g} mnat of the longest): "
                 f"{_fmt_tok(tab['choice_tokens'])}" + ("  [PRIOR-based]" if fit.c_prior else "")
             )
-        out["targets"][tgt] = {"fit": asdict(fit), "note": note, "anneal_valid": anneal_valid, "table": tab}
+        merges = []
+        for spec in a.merge:
+            mname, its, wspec, mgbs = parse_merge_spec(spec)
+            w = parse_merge_weights(wspec, len(its), positions=its)
+            run = constant_run(its[-1], a.branch_iter, lr_max=a.lr_max, hist_tokens=a.history_tokens_per_step,
+                               after_tokens=float((mgbs or a.anneal_gbs) * a.seq_len), warmup_steps=a.warmup_steps)
+            l_last, l_merge = predict_final(fit, run), predict_final(fit, merge_schedule(run, its, w))
+            obs = None
+            for o in a.merge_observed:
+                key, _, val = o.partition("=")
+                if key == f"{mname}:{tgt}":
+                    obs = float(val)
+            merges.append({"name": mname, "iters": its, "weights": w, "loss_last": l_last, "loss_merge": l_merge,
+                           "gain_mnat": 1e3 * (l_last - l_merge), "observed": obs,
+                           "residual_mnat": None if obs is None else 1e3 * (obs - l_merge)})
+        if merges:
+            print(f"  merges (emulated schedule; anneal term {'valid' if anneal_valid else 'NOT identified: C = 0'}):")
+            for m in merges:
+                print(f"    {m['name']}: {len(m['iters'])} ckpts {m['iters'][0]}..{m['iters'][-1]}  L_last {m['loss_last']:.5f}"
+                      f"  L_merge {m['loss_merge']:.5f}  gain {m['gain_mnat']:.2f} mnat"
+                      + ("" if m["observed"] is None else f"  observed {m['observed']:.5f} (residual {m['residual_mnat']:+.2f} mnat)"))
+        out["targets"][tgt] = {"fit": asdict(fit), "note": note, "anneal_valid": anneal_valid, "table": tab,
+                               "merges": merges}
     dec = a.decision_col or targets[0]
     if dec in out["targets"] and out["targets"][dec]["anneal_valid"]:
         out["decision"] = {"target": dec, "anneal_tokens": out["targets"][dec]["table"]["choice_tokens"]}

@@ -211,3 +211,73 @@ def test_cli_with_probe_files(tmp_path, capsys):
     fit = out["targets"]["all"]["fit"]
     assert fit["c_identified"] and fit["C"] == pytest.approx(TRUTH["C"], rel=0.05)
     assert "DECISION on all" in capsys.readouterr().out
+
+
+# ---- merges as schedules (merge_schedule; cooldown_schedule.md §3 / §4.2) ----
+def _merge_weights_module():
+    p = ROOT / "scripts" / "posttrain" / "merge" / "merge_weights.py"
+    sp = importlib.util.spec_from_file_location("merge_weights", p)
+    mw = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(mw)
+    return mw
+
+
+def test_merge_schedule_is_the_update_scale():
+    mw = _merge_weights_module()
+    run = alf.Schedule(alf.history_lr(100, LR), alf.TOKENS_REF)
+    pos = [40, 55, 70, 85, 100]
+    w = mw.merge_weights(len(pos), "1-sqrt", positions=pos)
+    ms = alf.merge_schedule(run, pos, w)
+    assert len(ms) == 100
+    factor = mw.emulated_lr_factor(range(1, 101), w, pos)
+    assert np.allclose(ms.lr, LR * np.asarray(factor))
+    assert np.all(ms.lr[:40] == LR) and ms.lr[40] == pytest.approx(LR * mw.update_scale(w)[0])
+    # parameter-space identity on a toy linear trajectory: theta_t = theta_0 - sum lr_s u_s
+    rng = np.random.default_rng(5)
+    u = rng.normal(size=(100, 3))
+    theta = np.cumsum(np.vstack([np.zeros((1, 3)), -LR * u]), axis=0)  # theta[t] after t steps
+    merged = sum(c * theta[p] for c, p in zip(w, pos)) / sum(w)
+    assert np.allclose(merged, -(ms.lr[:, None] * u).sum(0))
+    with pytest.raises(ValueError):
+        alf.merge_schedule(run, [50, 40], [1, 1])
+
+
+def test_merge_prediction_approaches_a_real_decay():
+    """1-sqrt-emulating merges of a constant run predict (under the law) the loss of a real 1-sqrt decay over the
+    same window to within 1 % of the decay's gain (n = 4 already: -0.04 of 29.7 mnat); uniform weights
+    (~ a linear decay) gain less."""
+    truth = alf.FitResult(**TRUTH, lam=LAM, c_identified=True)
+    b, d = 100000, 900
+    const = alf.Schedule(alf.history_lr(b + d, LR), alf.TOKENS_REF)
+    real = alf.branch_schedule(b, d)
+    l_const, l_real = alf.predict_final(truth, const), alf.predict_final(truth, real)
+    for n in (4, 10, 31):
+        pos = [b + round(d * k / (n - 1)) for k in range(n)]
+        w = alf.parse_merge_weights("1-sqrt", n, positions=pos)
+        l_merge = alf.predict_final(truth, alf.merge_schedule(const, pos, w))
+        assert abs(l_merge - l_real) < 0.01 * (l_const - l_real)
+    pos = [b + round(d * k / 9) for k in range(10)]
+    l_uni = alf.predict_final(truth, alf.merge_schedule(const, pos, alf.parse_merge_weights("uniform", 10)))
+    assert l_real + 0.05 * (l_const - l_real) < l_uni < l_const
+
+
+def test_cli_merge(tmp_path, capsys):
+    rng = np.random.default_rng(6)
+    series = _synthetic_series(rng)
+    hist = tmp_path / "hist.csv"
+    with open(hist, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["step", "all"])
+        w.writerows(zip(series[0].steps, series[0].y))
+    p = tmp_path / "p60b.csv"
+    with open(p, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["iter", "all"])
+        w.writerows(zip(series[2].steps, series[2].y))
+    out = alf.main(["--history", str(hist), "--targets", "all", "--anneal-tokens", "60e9", "--branch-iter", "79000",
+                    "--probe", f"p60b={p}:79000:894", "--merge", "m=60000,65000,70000,75000,79000@1-sqrt",
+                    "--merge", "u=70000,75000,79000@uniform", "--merge-observed", "m:all=1.0"])
+    ms = {m["name"]: m for m in out["targets"]["all"]["merges"]}
+    assert ms["m"]["gain_mnat"] > ms["u"]["gain_mnat"] > 0
+    assert ms["m"]["residual_mnat"] == pytest.approx(1e3 * (1.0 - ms["m"]["loss_merge"]))
+    assert "L_merge" in capsys.readouterr().out
