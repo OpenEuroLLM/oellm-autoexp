@@ -5,7 +5,9 @@
 * Generators that compensate the chat pool's deficiencies (docs/nucleus_hybrid_posttraining/synthetic_data.md),
   CLI ``scripts/posttrain/traces/synth_data.py run --gen <name>``: ``levels`` (thinking levels), ``nothink``,
   ``bridge`` (EU prompt -> English reasoning -> EU answer), ``mtif`` (multi-turn instruction following),
-  ``safety``, ``identity``, ``longctx``, ``chat`` (multi-turn chat with personas). Each takes
+  ``safety``, ``identity``, ``longctx``, ``chat`` (multi-turn chat with personas), ``regen`` (licence-blocked
+  datasets as seeds only: rewritten prompts + fresh responses), ``problems`` (new math / code / IF / tool
+  problems with verified answers -> RL tasks + chat rows). Each takes
   ``(teacher, aux_teacher, items, n=, seed=, skip=, concurrency=, on_record=, **config)`` and returns records
   (:func:`.common.record`).
 """
@@ -25,4 +27,5 @@ def _lazy(mod: str, fn: str = "run"):
 
 GENERATORS = {name: _lazy(mod) for name, mod in [
     ("levels", "levels"), ("nothink", "nothink"), ("bridge", "bridge"), ("mtif", "mtif"), ("safety", "safety"),
-    ("identity", "identity"), ("longctx", "longctx"), ("chat", "chat")]}
+    ("identity", "identity"), ("longctx", "longctx"), ("chat", "chat"), ("regen", "regen"),
+    ("problems", "problemgen")]}

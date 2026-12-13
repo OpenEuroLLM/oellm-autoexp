@@ -65,9 +65,17 @@ def _messages(prompt: str, steer: str | None) -> list[dict]:
 
 
 async def probe(teacher: Teacher, items: Sequence[Mapping], efforts: Sequence[str | None] = (None, "low", "medium",
-                "high", "max"), samples: int = 2, steer: bool = False, concurrency: int = 8) -> list[dict]:
-    """Effort / steering probe: one row per (item, arm, sample) with reasoning length, tokens and correctness."""
+                "high", "max"), samples: int = 2, steer: bool = False, concurrency: int = 8,
+                on_row=None) -> list[dict]:
+    """Effort / steering probe: one row per (item, arm, sample) with reasoning length, tokens and correctness
+    (``on_row(row)`` as each finishes)."""
     async def one(it, eff, s, st):
+        row = await _one(it, eff, s, st)
+        if on_row:
+            on_row(row)
+        return row
+
+    async def _one(it, eff, s, st):
         u = Usage()
         note = STEER.get(eff) if st and eff in STEER else None
         rep = await teacher.ask(_messages(it["prompt"], note), think=True, key=(it["id"], "probe", eff, st, s),
@@ -166,7 +174,8 @@ async def generate(teacher: Teacher, items: Sequence[Mapping], arms: Sequence[Le
             for lvl in LEVELS:
                 c = sel[lvl]
                 if c is not None:
-                    rows.append(conv_row(f"{it['id']}#{lvl}", source,
+                    rows.append(conv_row(f"{it['id']}#{lvl}", source, group_id=f"levels:{it['id']}",
+                                         messages=
                                          [message("user", it["prompt"]), c["msg"]],
                                          thinking_level=lvl, arm=c["arm"], reasoning_chars=c["len"],
                                          verify={"correct": True}, teacher=teacher.name, item_id=it["id"]))
@@ -178,6 +187,7 @@ async def generate(teacher: Teacher, items: Sequence[Mapping], arms: Sequence[Le
             nt = bool(nt_ok)
             if nt_ok:
                 rows.append(conv_row(f"{it['id']}#no_think", source, [message("user", it["prompt"]), m],
+                                     group_id=f"levels:{it['id']}",
                                      thinking_level="no_think", verify={"correct": True}, teacher=teacher.name,
                                      item_id=it["id"]))
         why = dict(sel["why"])
@@ -190,3 +200,20 @@ async def generate(teacher: Teacher, items: Sequence[Mapping], arms: Sequence[Le
         return rec
 
     return await gather_limited([one(it) for it in items], max(1, concurrency))
+
+
+async def run(teacher: Teacher, aux: Teacher, items: Sequence[Mapping], n: int | None = None, seed: int = 0,
+              skip: set = frozenset(), concurrency: int = 8, on_record=None, arms: Sequence | None = None,
+              **kw) -> list[dict]:
+    """CLI entry (synth_data.py run --gen levels): ``arms`` as dicts ({"name", "effort", "steer", "samples"})."""
+    arms = tuple(a if isinstance(a, LevelArm) else LevelArm(**a) for a in (arms or DEFAULT_ARMS))
+    todo = [it for it in items if it["id"] not in skip and (it.get("verifier") or {}).get("type") == "math"]
+    todo = todo[: n or None]
+    out = []
+    for k in range(0, len(todo), max(1, concurrency)):        # chunks so records stream to disk
+        recs = await generate(teacher, todo[k:k + concurrency], arms, concurrency=concurrency, **kw)
+        for r in recs:
+            if on_record:
+                on_record(r)
+        out += recs
+    return out

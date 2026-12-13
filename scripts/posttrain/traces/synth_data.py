@@ -88,7 +88,8 @@ def cmd_probe_levels(a):
     items = _items(a.items, a.n, a.seed, shuffle=True)
     efforts = [None if e == "default" else e for e in a.efforts]
     t0 = time.time()
-    rows = asyncio.run(levels.probe(t, items, efforts, a.samples, steer=a.steer, concurrency=a.concurrency))
+    rows = asyncio.run(levels.probe(t, items, efforts, a.samples, steer=a.steer, concurrency=a.concurrency,
+                                    on_row=lambda r: append_jsonl(a.out + ".partial", r)))
     write_jsonl(a.out, rows)
     summ = levels.summarize_probe(rows)
     summ["_wall_s"] = round(time.time() - t0)
@@ -159,6 +160,96 @@ def cmd_export(a):
     print(write_jsonl(a.out, rows), "rows ->", a.out)
 
 
+def cmd_regen_seeds(a):
+    from oellm_autoexp.traces.synth.regen import load_seeds
+
+    n = 0
+    for name in a.sources:
+        for s in load_seeds(name, a.n, a.seed):
+            append_jsonl(a.out, s)
+            n += 1
+    print(n, "seeds ->", a.out)
+
+
+def cmd_tasks(a):
+    """RL task rows (rl/tasks.py format) of the kept problem-synthesis records."""
+    rows = [r["meta"]["task"] for p in a.records for r in read_jsonl(p) if r.get("keep") and r["meta"].get("task")]
+    print(write_jsonl(a.out, rows), "tasks ->", a.out)
+
+
+def _text_of(rec):
+    t = rec["meta"].get("task")
+    if t:
+        return t["prompt"]
+    return "\n".join(m.get("content") or "" for row in rec.get("rows", []) for m in row["messages"]
+                     if m["role"] == "user")
+
+
+def cmd_decon(a):
+    """Decontamination of the kept records against the eval references, streamed: the index is built from the
+    (few) generated texts and every reference row is matched against it (a hit = a reference that shares a
+    >= --min-run word run, or >= --min-fraction of its n-grams, with a generated text). --refs-cmd streams the
+    refs from MN5 without storing them (the workstation disk is tight)."""
+    import subprocess
+
+    from oellm_autoexp.traces.decontam import NgramIndex
+
+    recs = [r for p in a.records for r in read_jsonl(p)]
+    texts = [(r["id"], _text_of(r)) for r in recs if r.get("keep")]
+    idx = NgramIndex.from_texts(texts, n=a.n, min_words=a.n)
+    proc = subprocess.Popen(a.refs_cmd, shell=True, stdout=subprocess.PIPE, text=True, bufsize=1 << 20)
+    hits, n_refs, t0 = {}, 0, time.time()
+    for line in proc.stdout:
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        text = row.get("text") or row.get("prompt") or row.get("question") or row.get("problem")
+        if not text:
+            continue
+        n_refs += 1
+        m = idx.match(str(text))
+        if m["ref"] is not None and (m["run"] >= a.min_run or (m["frac"] >= a.min_fraction and
+                                                               len(str(text).split()) >= 2 * a.n)):
+            hits.setdefault(m["ref"], {"ref_src": row.get("src"), "run": m["run"], "frac": round(m["frac"], 3)})
+    proc.wait()
+    for r in recs:
+        if r["id"] in hits:
+            r["keep"] = False
+            r["drop"] = sorted(set(r["drop"]) | {"decontam"})
+            r["meta"]["decontam"] = hits[r["id"]]
+    out = a.out or a.records[0]
+    write_jsonl(out, recs)
+    print(json.dumps({"checked": len(texts), "refs": n_refs, "hits": len(hits), "by_id": hits,
+                      "wall_s": round(time.time() - t0)}, indent=1))
+
+
+def cmd_dedup(a):
+    """Near-dup (MinHash, dedup.py) of the kept records against each other and against existing pools."""
+    from oellm_autoexp.traces import dedup as dd
+    from oellm_autoexp.traces.schema import PoolItem
+
+    recs = [r for p in a.records for r in read_jsonl(p)]
+    items = [PoolItem(id=r["id"], source="synth", domain="x", prompt=_text_of(r)) for r in recs if r.get("keep")]
+    pool = []
+    for p in a.pool or []:
+        for k, row in enumerate(read_jsonl(p)):
+            text = row.get("prompt") or next((m.get("content") for m in row.get("messages") or []
+                                              if m.get("role") == "user"), None)
+            if text:
+                pool.append(PoolItem(id=f"pool{k}:{row.get('id')}", source="pool", domain="x", prompt=str(text)))
+    kept, st = dd.dedup(items + pool, threshold=a.threshold,
+                        priority=lambda it: 1.0 if it.source == "pool" else 0.0)
+    keep_ids = {it.id for it in kept}
+    dropped = [it.id for it in items if it.id not in keep_ids]
+    for r in recs:
+        if r["id"] in dropped:
+            r["keep"] = False
+            r["drop"] = sorted(set(r["drop"]) | {"near_dup"})
+    write_jsonl(a.out or a.records[0], recs)
+    print(json.dumps({"checked": len(items), "pool": len(pool), "near_dups": len(dropped), "ids": dropped[:20]}))
+
+
 def cmd_lc_docs(a):
     from oellm_autoexp.traces.synth.longctx import fetch_finepdfs_docs
 
@@ -213,6 +304,36 @@ def main(argv=None):
     p.add_argument("--records", nargs="+", required=True)
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_export)
+
+    p = sub.add_parser("regen-seeds")
+    p.add_argument("--sources", nargs="+", default=["dolci_instruct", "dolci_think_safety", "silo_en",
+                                                    "silo_bridge", "euromultisynth", "smoltalk2_mtif"])
+    p.add_argument("--n", type=int, default=12, help="seeds per source")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_regen_seeds)
+
+    p = sub.add_parser("tasks")
+    p.add_argument("--records", nargs="+", required=True)
+    p.add_argument("--out", required=True)
+    p.set_defaults(fn=cmd_tasks)
+
+    p = sub.add_parser("decon")
+    p.add_argument("--records", nargs="+", required=True)
+    p.add_argument("--refs-cmd", default="ssh marenostrum_new zcat /gpfs/projects/ehpc533/users/korbip/data/"
+                                         "posttrain/decon_refs/posttrain_refs_v6sub.jsonl.gz")
+    p.add_argument("--n", type=int, default=13)
+    p.add_argument("--min-run", type=int, default=25)
+    p.add_argument("--min-fraction", type=float, default=0.5)
+    p.add_argument("--out", default=None, help="default: rewrite the (first) records file")
+    p.set_defaults(fn=cmd_decon)
+
+    p = sub.add_parser("dedup")
+    p.add_argument("--records", nargs="+", required=True)
+    p.add_argument("--pool", nargs="*", default=[], help="existing pools (jsonl with prompt / messages)")
+    p.add_argument("--threshold", type=float, default=0.8)
+    p.add_argument("--out", default=None)
+    p.set_defaults(fn=cmd_dedup)
 
     p = sub.add_parser("lc-docs")
     p.add_argument("--langs", nargs="+", default=["eng_Latn"])

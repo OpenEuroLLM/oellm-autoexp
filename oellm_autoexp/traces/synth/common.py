@@ -197,13 +197,19 @@ def record(gen: str, rid: str, rows: Sequence[dict] | dict | None, drop: Sequenc
     generator); dropped records keep no rows but keep their usage (it counts in the cost)."""
     drop = sorted(set(drop))
     rows = [rows] if isinstance(rows, dict) else list(rows or [])
-    keep = bool(rows) and not drop
+    keep = (bool(rows) or meta.get("task") is not None) and not drop   # problem synthesis: RL task, maybe no row
     return {"id": rid, "gen": gen, "keep": keep, "drop": drop, "rows": rows if keep else [],
             "usage": usage.to_dict(), "meta": meta}
 
 
-def conv_row(rid: str, source: str, messages: list[dict], **meta) -> dict:
-    return {"id": rid, "source": source, "messages": messages, "meta": meta}
+def conv_row(rid: str, source: str, messages: list[dict], group_id: str | None = None, **meta) -> dict:
+    """A conversation row. ``group_id`` (top level): related conversations (the level variants of one prompt, the
+    sessions of one persona / document) -- for packing with attention across documents of a group (the packing
+    track's anneal_packing.md defines the field; rename here if it differs)."""
+    row = {"id": rid, "source": source, "messages": messages, "meta": meta}
+    if group_id is not None:
+        row["group_id"] = group_id
+    return row
 
 
 # ------------------------------------------------------------------------------------------------ filters
@@ -329,7 +335,11 @@ async def run_items(items: Sequence[Mapping], n: int | None, skip: set, concurre
     todo = [it for it in items if id_of(it) not in skip][: n or None]
 
     async def one(it):
-        rec = await fn(it)
+        try:
+            rec = await fn(it)
+        except Exception as e:  # noqa: BLE001 - one broken item (a checker crash) must not lose the run
+            rec = record("error", str(id_of(it)), None, [f"exception:{type(e).__name__}"], Usage(),
+                         error=str(e)[:300])
         if on_record and rec is not None:
             on_record(rec)
         return rec
