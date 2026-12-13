@@ -1081,6 +1081,7 @@ rl_vllm_enable_thinking: true  # Pass enable_thinking to the chat template.
 rl_vllm_endpoints: null  # Comma-separated base URLs of the vLLM servers (http://host:port), or @<file> with one URL per line (read at first use, so a launcher can write it after the servers are up).
 rl_vllm_expert_dtype: bf16  # choices: ['bf16', 'fp8'] | Routed experts on the wire: bf16, or fp8 E4M3 tiles + scales (servers running OELLM_MOE_FP8=w8a16).
 rl_vllm_max_concurrency: 256  # Maximum in-flight requests per vLLM server.
+rl_vllm_mode_flag: false  # Render rollout prompts with the chat template mode flag ("/think" or "/no_think" in the system turn, matching --rl-vllm-enable-thinking). Env OELLM_RL_VLLM_MODE_FLAG.
 rl_vllm_model_name: null  # The served model name (default: the first entry of /v1/models).
 rl_vllm_packed_buffer_mb: 1024  # Packed NCCL broadcast buffer (MiB); must match the servers (sent at init).
 rl_vllm_pause_mode: wait  # choices: ['wait', 'keep', 'abort'] | vLLM pause mode around a synchronous weight push (async RL always uses keep). Env OELLM_RL_VLLM_PAUSE_MODE.

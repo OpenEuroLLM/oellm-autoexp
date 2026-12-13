@@ -8677,6 +8677,14 @@ MEGATRON_ARG_METADATA: Mapping[str, MegatronArgMetadata] = {
         nargs=None,
         element_type=None,
     ),
+    "rl_vllm_mode_flag": MegatronArgMetadata(
+        arg_type=None,
+        default=False,
+        help='Render rollout prompts with the chat template mode flag ("/think" or "/no_think" in the system turn, matching --rl-vllm-enable-thinking). Env OELLM_RL_VLLM_MODE_FLAG.',
+        choices=None,
+        nargs=0,
+        element_type=None,
+    ),
     "rl_vllm_model_name": MegatronArgMetadata(
         arg_type=str,
         default=None,
@@ -17455,6 +17463,13 @@ MEGATRON_ACTION_SPECS: Mapping[str, MegatronActionSpec] = {
         nargs=None,
         const=None,
         default=256,
+    ),
+    "rl_vllm_mode_flag": MegatronActionSpec(
+        option_strings=("--rl-vllm-mode-flag", "--no-rl-vllm-mode-flag"),
+        action_type="store",
+        nargs=0,
+        const=None,
+        default=False,
     ),
     "rl_vllm_model_name": MegatronActionSpec(
         option_strings=("--rl-vllm-model-name",),

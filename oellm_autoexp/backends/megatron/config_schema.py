@@ -3439,6 +3439,10 @@ class MegatronConfig(ConfigInterface):
     # Env OELLM_RL_VLLM_AFFINITY (0 = off).
     rl_vllm_prefix_affinity: bool = True
 
+    # Render rollout prompts with the chat template mode flag ("/think" or "/no_think" in the
+    # system turn, matching --rl-vllm-enable-thinking). Env OELLM_RL_VLLM_MODE_FLAG.
+    rl_vllm_mode_flag: bool = False
+
     # Log the RL state digest before every collection (resume tests). Env
     # OELLM_RL_STATE_DIGEST.
     rl_state_digest: bool = False
