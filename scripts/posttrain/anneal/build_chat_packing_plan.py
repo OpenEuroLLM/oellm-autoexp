@@ -701,6 +701,12 @@ def main(argv=None) -> int:
         if a.max_cpu_s is not None and cpu_seconds() - cpu0 > a.max_cpu_s and w1 < t0:
             print(f"CPU budget {a.max_cpu_s} s used: rerun to continue", flush=True)
             return 3
+    if all(os.path.isdir(window_dir(a.out, x, y)) for x, y in windows):
+        tmp = os.path.join(a.out, f"complete.json.tmp.{os.getpid()}")
+        with open(tmp, "w") as f:  # the anneal configs' start condition waits for this file
+            json.dump({"blend_md5": entry.blend_md5, "windows": len(windows), "from_ckpt": f0, "to_ckpt": t0,
+                       "params": params}, f, indent=1)
+        os.replace(tmp, os.path.join(a.out, "complete.json"))
     print(f"done: {len(windows)} windows in {a.out} ({time.time() - t_start:.0f} s, {cpu_seconds() - cpu0:.0f} s CPU)",
           flush=True)
     return 0

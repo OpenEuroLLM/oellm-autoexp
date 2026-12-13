@@ -44,6 +44,8 @@ def main(argv=None) -> int:
     ap.add_argument("--eod-id", type=int, default=None)
     ap.add_argument("--vocab-size", type=int, default=262144)
     ap.add_argument("--samples", type=int, default=64, help="planned samples served through Megatron per window")
+    ap.add_argument("--boundaries", choices=("doc", "group"), default="group",
+                    help="--packing-plan-boundaries of the run (group: related-document groups share a segment)")
     a = ap.parse_args(argv)
 
     from cds_megatron import MegatronBlend
@@ -80,7 +82,7 @@ def main(argv=None) -> int:
     phases = [g["phase_start"]] + ([g["next_phase"]] if g.get("next_phase") else [])
     start = min(m["from_ckpt"] for m in metas)
     args = SimpleNamespace(
-        packing_plan_path=[a.plan], packing_plan_boundaries="doc", packing_plan_at_end="exit",
+        packing_plan_path=[a.plan], packing_plan_boundaries=a.boundaries, packing_plan_at_end="exit",
         global_batch_size=g["global_batch_size"], data_sampler_reference_dp_size=g["ref_dp"],
         data_sampler_reference_micro_batch_size=g["ref_mbs"], data_sampler_reference_global_batch_size=g["ref_gbs"],
         train_iters=g["train_iters"], phase_transition_iterations=phases, iteration=start)
@@ -101,7 +103,10 @@ def main(argv=None) -> int:
     for p, m in zip(plans, metas):
         name = os.path.basename(p)
         z = {k: np.load(os.path.join(p, k + ".npy")) for k in
-             ("slot_bidx", "slot_seq", "seq_ptr", "seg_ds", "seg_doc", "seg_off", "seg_len")}
+             ("slot_bidx", "slot_seq", "seq_ptr", "seg_ds", "seg_doc", "seg_off", "seg_len", "seg_group")}
+        n_joined = int((np.diff(z["seg_group"]) == 0).sum())
+        if n_joined:
+            print(f"     {name}: {n_joined} conversations joined to the previous one (related-document groups)")
         want = []
         for ck in range(m["from_ckpt"], m["to_ckpt"]):
             b = sampler.step_after(ck)
@@ -134,7 +139,10 @@ def main(argv=None) -> int:
             good &= bool(np.allclose(got["loss_mask"].numpy(), w[1:]))
             tid = np.repeat([x[0] for x in segs], [x[3] for x in segs])[1:]
             good &= got["token_dataset_id"].tolist() == tid.tolist()
-            parts = np.array([x[3] for x in segs])
+            parts = np.array([x[3] for x in segs], np.int64)
+            if a.boundaries == "group":
+                sg = z["seg_group"][lo:hi]
+                parts = np.add.reduceat(parts, np.nonzero(np.r_[True, sg[1:] != sg[:-1]])[0])
             parts[-1] -= 1
             parts = parts[parts > 0]
             cu = got["cu_seqlens"].numpy()
@@ -145,13 +153,13 @@ def main(argv=None) -> int:
             loss_plain += float(blended[b]["loss_mask"].numpy().sum())
             n_served += 1
     planned = set(np.concatenate([np.load(os.path.join(p, "slot_bidx.npy")) for p in plans]).tolist())
-    lo = (start - g["phase_start"]) * g["global_batch_size"]
+    first = (start - g["phase_start"]) * g["global_batch_size"]
     others = []
     for ck in range(start, min(end, start + 4)):
         others += [int(i) for i in sampler.step_after(ck) if int(i) not in planned]
     same = all(all(np.array_equal(np.asarray(ds[i][k]), np.asarray(blended[i][k])) for k in blended[i])
                for i in others[: a.samples])
-    check(same and bool(others), f"{min(len(others), a.samples)} text samples served unchanged (from sample {lo})")
+    check(same and bool(others), f"{min(len(others), a.samples)} text samples served unchanged (from sample {first})")
     check(n_served > 0 and not [f for f in fails if "served" in f],
           f"{n_served} planned samples served == the plan (tokens, labels, cu_seqlens, weights, token ids)")
     print(f"loss tokens on {n_served} sampled chat slots: plain packing {loss_plain:.0f}, plan {loss_plan:.0f} "

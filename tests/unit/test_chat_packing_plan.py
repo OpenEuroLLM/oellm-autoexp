@@ -441,3 +441,13 @@ def test_text_stream_skips_chat_slots(blend, tmp_path):
     keep = ~chat[np.asarray(stream.dataset_index[np.asarray(full["slot_bidx"])])]
     assert 0 < keep.sum() < len(keep)
     assert np.array_equal(np.asarray(text["slot_bidx"]), np.asarray(full["slot_bidx"])[keep])
+
+
+def test_check_script_passes_with_groups(blend_g, capsys):
+    import check_chat_packing_plan as ccp
+
+    rc = ccp.main(["--plan", str(blend_g["plan"]), "--data-args-path", blend_g["mix"], "--data-cache-path",
+                   blend_g["cache"], "--bos-id", str(BOS), "--eod-id", str(EOD), "--vocab-size", str(VOCAB),
+                   "--samples", "40", "--boundaries", "group"])
+    out = capsys.readouterr().out
+    assert rc == 0 and "CHECK_CHAT_PACKING_PLAN PASS" in out and "joined to the previous one" in out, out

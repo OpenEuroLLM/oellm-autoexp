@@ -9,9 +9,11 @@
 #    added at load time), plain text documents; one --data-args-path mix 50 % plain + 50 % chat
 # 2. arm "base": the anneal's data path without plans (sidecar, document masking + BOS, --loss-token-floor 1,
 #    per-group losses chat / plain), reference-layout sampler 2 x 1, 12 steps -> builds the blend's index cache
-# 3. build_chat_packing_plan.py on base's cache (windows of 4 steps) + an offline check through Megatron's datasets
-#    (check_chat_packing_plan.py): text samples identical, every conversation whole, loss tokens recovered
-# 4. arm "plan": base + --packing-plan-path (boundaries doc) on the same cache
+# 3. related-document groups on the first chat shard (consecutive conversations in threes, .docgroup.npz), then
+#    build_chat_packing_plan.py on base's cache (windows of 4 steps) + an offline check through Megatron's datasets
+#    (check_chat_packing_plan.py, group boundaries): text samples identical, every conversation whole, groups in one
+#    attention segment, loss tokens recovered
+# 4. arm "plan": base + --packing-plan-path (boundaries group, the anneal default) on the same cache
 # 5. CHAT_PACKING_SMOKE PASS / FAIL: both arms 12 finite steps, decreasing loss; plan arm prints its plan line;
 #    "lm loss [chat]" / "[plain]" finite (per-token dataset ids); step-1 "lm loss [plain]" within 5 % of base (the
 #    text samples are the same; the plan adds filler text to chat sequences); offline check PASS with more chat
@@ -93,16 +95,25 @@ run base "$PORT"
 
 # ---- 3. plan + offline check ----
 rm -rf "$WORK/plan"
+FIRST_CHAT=$(sed -n 2p "$MIX" | cut -d" " -f2)
+"$PY" - "$FIRST_CHAT" <<'EOF' || fail "doc groups"
+import sys
+sys.path.insert(0, "scripts/posttrain/anneal")
+import build_chat_packing_plan as bcp
+from cds_data import IndexedTokens
+n = len(IndexedTokens(sys.argv[1]).lengths)
+print("grouped documents:", bcp.write_doc_groups(sys.argv[1], [f"g{i // 3}" for i in range(n)]))
+EOF
 "$PY" scripts/posttrain/anneal/build_chat_packing_plan.py --data-args-path "$MIX" --data-cache-path "$WORK/cache" \
   --seq-length $SEQ --global-batch-size $GBS --train-iters $ITERS --phase-start 0 --ref-dp 2 --ref-mbs 1 \
   --out "$WORK/plan" --window 4 --lookahead 8 > "$WORK/plan_build.log" 2>&1 \
   || fail "build_chat_packing_plan ($(tail -3 "$WORK/plan_build.log"))"
 "$PY" scripts/posttrain/anneal/check_chat_packing_plan.py --plan "$WORK/plan" --data-args-path "$MIX" \
-  --data-cache-path "$WORK/cache" --tokenizer "$TOK" > "$WORK/plan_check.log" 2>&1
+  --data-cache-path "$WORK/cache" --tokenizer "$TOK" --boundaries group > "$WORK/plan_check.log" 2>&1
 CHECK_RC=$?
 
 # ---- 4. arm plan ----
-run plan "$((PORT + 1))" --packing-plan-path "$WORK/plan" --packing-plan-boundaries doc
+run plan "$((PORT + 1))" --packing-plan-path "$WORK/plan" --packing-plan-boundaries group
 
 # ---- 5. verdict ----
 "$PY" - "$WORK/base/train.log" "$WORK/plan/train.log" "$WORK/plan_check.log" "$CHECK_RC" <<'EOF'
@@ -128,7 +139,8 @@ for name, path in (("base", sys.argv[1]), ("plan", sys.argv[2])):
         if sum(x is not None and math.isfinite(x) for x in v) < 6:
             problems.append(f"{name}: lm loss [{g}] {v}")
     text = open(path, errors="replace").read()
-    if "[after training is done]" not in text:
+    # the plan arm stops at the end of its plans (--packing-plan-at-end exit) = the last step
+    if "[after training is done]" not in text and "[exiting program at iteration 12]" not in text:
         problems.append(f"{name}: did not finish")
     print(name, "lm loss", [round(x, 3) for x in lm if x is not None])
     for g in ("chat", "plain"):
@@ -137,14 +149,16 @@ for name, path in (("base", sys.argv[1]), ("plan", sys.argv[2])):
 plan_text = open(sys.argv[2], errors="replace").read()
 m = re.search(r"> packing plans: .*", plan_text)
 print(m.group(0) if m else "no packing plan line")
-if not m or "planned from 0 to 12" not in m.group(0):
+if not m or "planned from 0 to 12" not in m.group(0) or "boundaries=group" not in m.group(0):
     problems.append("plan arm: packing plan line missing / wrong range")
 if arms["base"] and arms["plan"]:
     pb, pp = field(arms["base"][0], "lm loss [plain]"), field(arms["plan"][0], "lm loss [plain]")
     if pb is None or pp is None or abs(pp - pb) > 0.05 * abs(pb):
         problems.append(f"step-1 lm loss [plain] plan {pp} vs base {pb}")
 check = open(sys.argv[3], errors="replace").read()
-print("".join(l for l in check.splitlines(True) if l.startswith(("ok", "FAIL", "loss tokens", "check_chat"))))
+print("".join(l for l in check.splitlines(True) if l.startswith(("ok", "FAIL", "loss tokens", "check_chat", "     "))))
+if "joined to the previous one" not in check:
+    problems.append("no related-document group in the plan")
 if sys.argv[4] != "0" or "CHECK_CHAT_PACKING_PLAN PASS" not in check:
     problems.append("offline plan check failed")
 print("CHAT_PACKING_SMOKE FAIL: " + "; ".join(problems) if problems else "CHAT_PACKING_SMOKE PASS")
