@@ -181,10 +181,23 @@ Results (after the grader fixes below, re-graded). The 95 % CIs are binomial ove
 | no-think LiveCodeBench | 14.3 | ±5.2 | 11.6 (v5) | different window (our v6 2025-01..04 vs v5 2024-10..2025-02) |
 | thinking MATH-500 | 92.0 (91.4 before the fix) | ±2.4 | 93.4 | within CI |
 | thinking AIME24 (n 8) | 50.4 (pass@8 80.0) | ±~13 | 48.3 | yes |
-| thinking GPQA-D (n 2) | 39.1 | ±~6 | 40.1 | yes |
+| thinking GPQA-D (n 2) | 39.6 (39.1 before fix 2) | ±~6 | 40.1 | yes |
 | thinking IFEval | 71.2 (loose 74.1) | ±3.8 | 72.5 | yes |
+| thinking AIME25 (n 8) | 38.3 (pass@8 63.3, maj@8 43.3) | ±~13 | 36.8 | yes |
+| thinking LiveCodeBench | 32.6 (easy 83.7, medium 30.8, hard 6.2) | ±6.9 | 33.2 (v5) | yes (window differs, see no-think row) |
 
-Thinking AIME25 and LiveCodeBench were still generating when this was written (`$W/Qwen3-1.7B/qwen3report_thinking`, with `W=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/chat_evals/d1`). The Qwen3-4B runs were not started. To rerun or extend, use `bin2/d1_chain.sh` under `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/judges/` (needs a free login GPU for many hours).
+Thinking AIME25 / LiveCodeBench: 18.3k / 14.5k completion tokens on average, 2.9 % / 1.1 % truncated at the budget.
+All Qwen3-1.7B MATH-500 / GPQA / AIME rows were re-graded on 2026-12-13 with the fixed graders (snapshot
+`autoexp_smallfix`, commit 332a4cda; `metrics.json.pre_smallfix` keeps the old files): only thinking MATH-500
+(91.4 -> 92.0), thinking GPQA (39.1 -> 39.6) and no-think GPQA (30.6 -> 30.7) changed.
+
+**Qwen3-1.7B: all 12 rows match the report within the item-sampling CI** (largest gap: no-think AIME25 +3.1 and
+no-think MATH-500 +3.0, both inside). Results: `$W/Qwen3-1.7B/<profile>/<task>/metrics.json`,
+`W=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/chat_evals/d1`. Scripts: `bin2/d1_chain.sh` (1.7B) and
+`bin2/d1_chain_4b.sh` (4B, against the `autoexp_smallfix` snapshot) under `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/judges/`.
+
+**Qwen3-4B** (both modes, same reduced sample counts): started 2026-12-13 03:34 on alogin2 GPU 2; results follow
+below when done.
 
 **Grader bugs found and fixed** (`audit_grades.py RUN TASK --data-dir DATA` lists the failures and flags suspicious ones):
 1. **GPQA letter extraction** used case-insensitive letters, so "the answer is a bit ..." extracted `A`. Option letters are now upper case only; a lower-case letter is accepted only alone on an `Answer:` line.
