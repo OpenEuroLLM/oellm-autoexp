@@ -13,24 +13,35 @@ servers + `oellm_autoexp.rl` environments).
 | rebuilding carried prompts from a checkpoint | `params_for_task` in Megatron `reward_only_agent.py` and `oellm_autoexp/rl/agents.py`; `TaskSet.state_dict` in `oellm_autoexp/rl/tasks.py` |
 | full async RL (producer thread, bounded staleness, in-flight weight updates) | Megatron `megatron/rl/async_rollouts.py`, `rl_utils.py` (`_async_rollouts`, `_vllm_inference_mode`) |
 | restart of a dead vLLM server on a rollout node | `scripts/posttrain/rl/rl_node.sh` |
-| frozen routed experts for small-scale runs (`OELLM_RL_FREEZE=experts`) | Megatron `train_rl.py` |
+| frozen routed experts for small-scale runs (`--rl-freeze experts`) | Megatron `train_rl.py` |
+| the RL switches as flags, env-var overrides | Megatron `megatron/rl/settings.py`, `arguments.py` |
 | GPU suites `allon`, `robust`, `resume`, `async` | `scripts/posttrain/gpu_tests/rl_validation_suite.sh` (suite `rlval` of `run_gpu_tests.sh`) |
 | real-model pass-rate probe, GSM8K tasks, s3 GRPO run | `scripts/posttrain/rl/signal/{probe_pass_rate.py,probe_login.sh,make_gsm8k_tasks.py,s3_grpo.sh}` |
 | CPU tests | `tests/unit/rl_vllm/test_rl_robustness.py` (11) |
 
-New knobs are environment variables, not Megatron flags, because `arguments.py` and its generated mirror files are
-edited by other tracks at the same time. Promote them to flags once those settle.
+The RL switches are Megatron flags since 2026-12-13 (Megatron `c546f2fe2`). The older `OELLM_RL_*` environment
+variables still work: a set, non-empty variable overrides its flag (`megatron/rl/settings.py`), so the GPU test
+suites and job scripts keep running unchanged.
 
-| variable | default | meaning |
-|---|---|---|
-| `OELLM_RL_ASYNC_MAX_AHEAD` | 0 | > 0: full async RL with at most that many collections in flight |
-| `OELLM_RL_VLLM_SERVER_WAIT_S` | 600 | how long a push waits for at least one reachable server before failing |
-| `OELLM_RL_VLLM_PROBE_TIMEOUT` | 10 | per-server `/weight_info` probe timeout before a push (s) |
-| `OELLM_RL_VLLM_PAUSE_MODE` | wait | pause mode around a synchronous push (`keep` is used automatically in async mode) |
-| `OELLM_RL_STATE_DIGEST` | 0 | 1: log the RL state digest before every collection (resume tests) |
-| `OELLM_RL_TEST_FAIL_PUSH` | – | tests only: `"<version>:<server>,..."`, each entry fails one push attempt |
-| `OELLM_RL_FREEZE` | – | `experts`: routed experts get no gradient (small-scale validation only) |
-| `RL_VLLM_RESTARTS` (rl_node.sh) | 3 | restarts of a dead vLLM server per node |
+| flag | env override | default | `rl_ambitious_mn5` | meaning |
+|---|---|---|---|---|
+| `--rl-async-max-ahead` | `OELLM_RL_ASYNC_MAX_AHEAD` | 0 | **1** (`aux.async_max_ahead`) | > 0: full async RL with at most that many collections in flight |
+| `--rl-vllm-server-wait-s` | `OELLM_RL_VLLM_SERVER_WAIT_S` | 600 | 600 | how long a push waits for at least one reachable server before failing |
+| `--rl-vllm-probe-timeout` | `OELLM_RL_VLLM_PROBE_TIMEOUT` | 10 | 10 | per-server `/weight_info` probe timeout before a push (s) |
+| `--rl-vllm-pause-mode` | `OELLM_RL_VLLM_PAUSE_MODE` | wait | wait | pause mode around a synchronous push (`keep` is used automatically in async mode) |
+| `--rl-vllm-dp-ranks` | `OELLM_RL_VLLM_DP_RANKS` | from the endpoints | – | DP engines per server for the prefix-cache affinity header |
+| `--[no-]rl-vllm-prefix-affinity` | `OELLM_RL_VLLM_AFFINITY` (0 = off) | on | on | one prompt group → one DP engine (prefix-cache reuse) |
+| `--rl-state-digest` | `OELLM_RL_STATE_DIGEST` | off | off | log the RL state digest before every collection (resume tests) |
+| `--rl-freeze {none,experts}` | `OELLM_RL_FREEZE` | none | none | `experts`: routed experts get no gradient (small-scale validation only) |
+| `--rl-push-mtp` | `OELLM_RL_PUSH_MTP` | off | off (`aux.push_mtp`) | push `mtp.*`; the servers refit their MTP drafter (§5) |
+| `--rl-infra-recollect` | `OELLM_RL_INFRA_RECOLLECT` | 3 | 3 | re-collections of a collection lost entirely to infra errors |
+| `--rl-infra-wait-s` | `OELLM_RL_INFRA_WAIT_S` | 30 | 30 | wait before such a re-collection (s) |
+| – | `OELLM_RL_TEST_FAIL_PUSH` | – | – | tests only: `"<version>:<server>,..."`, each entry fails one push attempt |
+| – | `RL_VLLM_RESTARTS` (rl_node.sh) | 3 | 3 | restarts of a dead vLLM server per node |
+
+Defaults in `rl_ambitious_mn5`: async RL on with max-ahead 1 (recommended: ×1.29 per iteration on the tiny test,
+on the generation-bound 84B the training + push time is hidden; tokens at most one policy version stale); routing
+replay off until τ is measured on the 84B; MTP push off until the servers run MTP speculative decoding.
 
 ## 1. Real learning signal at small scale
 
@@ -264,18 +275,63 @@ for the GIL / CPU. On the 84B, generation dominates, so the gain is the hidden t
 
 ## 5. MTP drafter weights in the push
 
-The HF export now writes an MTP head (`mtp.*`). With `OELLM_RL_PUSH_MTP=1` the trainer gathers the `mtp.layers.*`
-tensors as one extra group after the decoder layers. They are converted by `export_ambitious.convert_mtp` (Engram
-tables skipped, `table=False`) to the drafter's names and pushed like the other groups.
+The HF export writes an MTP head (`mtp.*`). With `--rl-push-mtp` the trainer gathers the `mtp.layers.*` tensors as
+one extra group after the decoder layers. They are converted by `export_ambitious.convert_mtp` (Engram tables
+skipped, `table=False`) to the drafter's names and pushed like the other groups.
 
-Off by default because the server side is missing. Open (vLLM track): `OellmNCCLWeightTransferEngine` /
-`OellmDiskWeightTransferEngine` must route `mtp.*` names to the speculative drafter's model
-(`oellm_ambitious_mtp.py`, which needs the same `begin_refit` / `refit_weights` / `finish_refit` as the main model,
-incl. its derived copies under CUDA graphs) instead of refusing them. Until then the drafter keeps the export's
-weights: correctness is unaffected, acceptance drops as the policy moves.
+**Server side (vLLM `0660a874ee`).**
+- The worker hands the oellm engines (`oellm_nccl`, `oellm_disk`) a getter for the spec-decode drafter
+  (`attach_draft_model`). The getter is resolved at every `start_weight_update`.
+- Within the same update session, `mtp.*` tensors go to the drafter's in-place refit; the rest go to the target.
+  The drafter's own (unshared) copies of target tensors are refit from the target's names as well: the embedding
+  norm and the LDM boundary. The embedding and the output head are shared with the target by the proposer.
+- `OellmAmbitiousMTP` has `begin_refit` / `refit_weights` / `finish_refit`: the target's code over the drafter's
+  parameters. Tensors are copied into the existing storage (pointer check), and the derived copies are refreshed in
+  place for CUDA graphs. Its `load_weights` now also loads the LDM boundary (an LDM export would have failed
+  before).
+- A server without a drafter skips `mtp.*` with a warning (`mtp_skipped` in the refit summary). The stock separate
+  draft session (`/start_draft_weight_update`) is disabled for these engines.
 
-Tested: CPU only (grouping, routing to `convert_mtp`, table skip). Not tested on GPU (no tiny MTP export in the RL
-suite).
+**Switch.** `aux.spec_mtp_k` in `rl_ambitious_mn5` (default 0). k > 0 starts the rollout servers with MTP
+speculative decoding (`RL_VLLM_SPEC_MTP=k` → `--speculative-config {"method":"mtp","num_speculative_tokens":k}` in
+`vllm_server.sh`) and turns on `--rl-push-mtp`. It stays off until the policy checkpoint has a trained MTP head.
+
+**GPU test** (alogin2, suite `refit_mtp` of `run_gpu_tests.sh`, `rl_mtp_refit_1213b`). The drafter track's tiny MTP
+export (`posttrain_gpu_tests/drafter/mtp2/export`: hidden 256, 1 MTP depth [attention, moe], 34 `mtp.*` tensors)
+was served with MTP k = 2, CUDA graphs (FULL_DECODE_ONLY), bf16 experts and no prefix caching. `refit_check.py
+--mtp` then ran these steps:
+1. Push the perturbed weights (scale 0.05) without `mtp.*`. This is the control: a stale drafter.
+2. Push them with `mtp.*`.
+3. Start a fresh server on the perturbed export.
+
+Measurement: 16 real-text prompts × 64 greedy tokens, one request at a time.
+
+| server | drafts | accepted | mean accepted length | per position |
+|---|---|---|---|---|
+| before the push | 392 | 632 | 2.6122 | 0.8546, 0.7577 |
+| control: target pushed, drafter stale | 399 | 627 | 2.5714 | 0.8546, 0.7168 |
+| refit: target + drafter pushed (NCCL) | 396 | 631 | **2.5934** | 0.8535, 0.7399 |
+| refit: target + drafter pushed (disk) | 396 | 631 | **2.5934** | 0.8535, 0.7399 |
+| fresh server on the perturbed export | 396 | 631 | **2.5934** | 0.8535, 0.7399 |
+
+All checks passed (`REFIT_CHECK ALL PASS`) for both NCCL and disk:
+- target prefill / decode logprobs refit vs fresh: max |Δ| 0.0000;
+- greedy tokens identical: 16/16 prompts;
+- spec-decode counters identical to the fresh server, so the refitted drafter proposes the same drafts;
+- the control's counters differ from the fresh server's, so the pushed drafter weights matter. Its greedy output
+  is still 16/16 identical, because verification is exact.
+
+Command (from the snapshot root):
+
+```
+flock gpulocks/gpu0.lock flock gpulocks/gpu1.lock flock gpulocks/gpu3.lock env GPU_TESTS_ALLOW_BUSY=1 \
+  GPU_TESTS_FOREGROUND=1 REFIT_MTP_EXPORT=<export with mtp.*> REFIT_MTP_SERVER_GPU=0 REFIT_MTP_FRESH_GPU=1 \
+  REFIT_MTP_CHECK_GPU=3 REFIT_MTP_GPU_MEM=0.15 bash scripts/posttrain/gpu_tests/login_node.sh <workdir> refit_mtp
+```
+
+Not tested: EP > 1 drafter MoE refit (DP2 + EP), fp8 (w8a16) drafter experts, an LDM export with MTP, and the
+trainer-side end to end (`train_rl.py --rl-push-mtp` → server). The trainer grouping is covered only by the CPU
+test.
 
 ## 6. Tests
 
