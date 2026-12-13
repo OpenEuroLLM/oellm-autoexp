@@ -87,6 +87,7 @@ class PiConfig:
     @classmethod
     def from_dict(cls, d: Mapping | None) -> "PiConfig":
         d = dict(d or {})
+        d.pop("per_teacher", None)  # resolved by the CLI (tool_traces.py run) per teacher
         base = cls()
         f = dataclasses.replace(base.filters, **(d.pop("filters", None) or {}))
         return cls(filters=f, **d)

@@ -151,6 +151,19 @@ _ASSISTANT_LIKE = re.compile(
     re.I)
 
 
+# in a live conversation users legitimately say "let me confirm", "I'll check the library": only phrases that serve
+# the other side count there
+_ROLE_FLIP = re.compile(
+    r"\bfor you right away\b|\bone moment,? please\b|\b(?:let me|i'll|i will) [^.?!\n]{0,50}\bfor you\b|"
+    r"\bhow (?:can|may) i (?:help|assist)\b|\b(?:the user|the assistant) (?:wants|asked|needs)\b|"
+    r"^(?:sure|okay|ok|got it|alright)[,!.]? (?:let me|so,? i need to)\b", re.I)
+
+
+def role_flip(text: str) -> bool:
+    """A simulated user turn that serves instead of asks ("Let me check the availability for you right away!")."""
+    return bool(_ROLE_FLIP.search(text))
+
+
 def key_strings(request: str) -> list[str]:
     """File names / paths and numbers of a templated request (must survive a rephrase verbatim)."""
     return sorted({m.group(0).rstrip(".") for m in _KEY.finditer(request)})
@@ -169,7 +182,7 @@ def user_message_problems(text: str, previous: Sequence[str]) -> list[str]:
     low = text.lower()
     if "<tool_call>" in low or "<tool_response>" in low or low.startswith("{"):
         p.append("user_tool_syntax")
-    if re.search(r"\b(as an ai|i am an ai|i'm an ai|how can i (?:help|assist) you)\b", low) or assistant_like(text):
+    if re.search(r"\b(as an ai|i am an ai|i'm an ai|how can i (?:help|assist) you)\b", low) or role_flip(text):
         p.append("user_role_flip")
     if previous and text.strip() == previous[-1].strip():
         p.append("user_repeated")

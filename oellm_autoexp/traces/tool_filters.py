@@ -32,7 +32,7 @@ from typing import Any, Mapping, Sequence
 from oellm_autoexp.rl.episode import parse_tool_calls
 from oellm_autoexp.rl.tools import validate_arguments
 
-from .user_sim import assistant_like as _assistant_like
+from .user_sim import role_flip as _assistant_like
 
 _TOOLS_BLOCK = re.compile(r"<tools>\n(.*?)\n</tools>", re.S)
 _CALL_BLOCK = re.compile(r"<tool_call>.*?</tool_call>", re.S)

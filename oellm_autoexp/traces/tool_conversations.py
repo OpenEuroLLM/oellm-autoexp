@@ -361,6 +361,7 @@ async def converse(iface: TeacherInterface, user: UserSimulator, user_system: st
         probs = user_message_problems(ut.text, users)
         if probs:
             info["user_problems"] += probs
+            info["rejected_user_text"] = ut.text[:300]
             info["end"] = "user_invalid"
             break
         users.append(ut.text)
@@ -466,6 +467,8 @@ async def run_fc_item(item: Mapping[str, Any], teacher: TeacherConfig, client: O
     elif verify["ok"] is None and not (kind == "sim" and cfg.keep_unverified_sim):
         reasons.append("unverified")
     stats["user_turns_sim_end"] = info["end"]
+    if info["user_problems"]:
+        stats["user_problems"] = info["user_problems"]
     rec.update(conversation=conv, tools=schemas, verify={**verify, "segments": info["segments"]},
                stats=stats, usage=usage, keep=not reasons, drop_reasons=reasons,
                filter={"ok": not reasons, "reasons": reasons})
