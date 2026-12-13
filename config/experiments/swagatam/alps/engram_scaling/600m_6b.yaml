@@ -1,9 +1,10 @@
 # @package _global_
 #
 # Third Engram allocation scale, from the isoflop sketch: hidden 1280, 48 layers.
-# Same family as 100M / 230M (pretrain_hybrid.py). One node, 4 GH200s.
-# Expert parallel is 4 here: the ladder is multiples of 4 for that reason, and the
-# 6B of routed experts do not fit replicated on one GPU. Data parallel is 1.
+# Same family as 100M / 230M (pretrain_hybrid.py). Four nodes, 16 GH200s.
+# Expert parallel is 4 and stays inside each node: the ladder is multiples of 4 for
+# that reason, and the 6B of routed experts do not fit replicated on one GPU.
+# Four nodes is four expert replicas. MoonEP moves the tokens; it is NVLink only.
 #
 # Pure MoE baseline (this file). 48 layers, pattern (LELELE*E) x 6:
 # 18 Gated DeltaNet, 6 attention, 24 MoE. Hidden 1280, expert hidden 640, 96 experts,
@@ -31,12 +32,14 @@
 #    55%  56        1152422             2,360,534,272       6,365,288,912
 #    40%  40        1613510             3,304,730,368       6,365,275,088
 #
-# 14259 steps x global batch 256 x sequence 4096 = 14,951,645,184 tokens.
-# That is 25.00 tokens per the 598,093,520 active parameters, and 5.365e19 FLOPs
-# at 6 x active x tokens (the 15B / 5.4e19 cell of the 25-token curve).
-# Global batch 256 is the batch the sketch uses at this scale. Micro-batch is 2.
+# 7130 steps x global batch 1024 x sequence 4096 = 29,905,387,520 tokens.
+# That is 50.00 tokens per the 598,093,520 active parameters, and 1.073e20 FLOPs
+# at 6 x active x tokens. Twice the sketch's 25-token cell at this width
+# (14,951,645,184 tokens, 5.365e19 FLOPs).
+# The sketch's batch at this scale is 256. Global batch 1024 keeps that micro-batch
+# of 2 on four nodes: the 4-node MoonEP probe held about 12.2 s and 130 TFLOP/s per GPU.
 #
-# A 12 h allocation does not cover 14259 steps. load = save, so resubmitting the same
+# A 12 h allocation does not cover 7130 steps. load = save, so resubmitting the same
 # command resumes from the last checkpoint.
 #
 #   uv run python scripts/run_autoexp.py --config-name experiments/swagatam/alps/engram_scaling/600m_6b --dry-run
@@ -54,8 +57,8 @@ index: 0
 stage: rho100
 
 aux:
-  tokens: 14951645184
-  gbs: 256
+  tokens: 29905387520
+  gbs: 1024
   seq: 4096
   train_iters: ${oc.eval:'${aux.tokens} // (${aux.gbs} * ${aux.seq})'}
   # Same placeholder as the 100M and 230M runs. hybrid_main_mn5 uses 8.5e-4 at 3B active.
@@ -126,7 +129,12 @@ backend:
     moe_router_force_load_balancing: false
     mtp_num_layers: null
 
-    moe_token_dispatcher_type: alltoall
+    # MoonEP: dispatch writes tokens into expert order and the grouped GEMM runs there.
+    # NVLink only, so expert parallel stays 4. A 4-GPU GH200 node has no multicast.
+    moe_token_dispatcher_type: flex
+    moe_flex_dispatcher_backend: moonep
+    moe_flex_dispatcher_num_sms: 64
+    moe_shared_expert_overlap: true
     expert_model_parallel_size: 4
     tensor_model_parallel_size: 1
     pipeline_model_parallel_size: 1
@@ -212,6 +220,13 @@ backend:
     eval_interval: 500
     eval_iters: 20
 
+    # Same diagnostics as 230m_2b3. Interval 50 logs Engram gate mean, the fraction
+    # below 0.05, and the fraction above 0.95. The default interval is 0, which logs none.
+    arch_metrics_interval: 50
+    moe_per_layer_logging: true
+    moe_expert_viability_metrics: true
+    moe_masked_layer_validation: true
+
     wandb_project: engram_scaling_clariden
     wandb_exp_name: ${job.name}
     wandb_entity: openeurollm-project
@@ -230,16 +245,19 @@ backend:
     TOKENIZERS_PARALLELISM: "false"
     WANDB_MODE: online
     WANDB_BASE_URL: https://api.forge.coreweave.com
-    PYTHONPATH: ".:submodules/Megatron-LM"
+    PYTHONPATH: "/capstor/store/cscs/swissai/a0248/users/swagatam/pylibs_moonep_pkg:.:submodules/Megatron-LM"
     PATH: "/opt/venv/bin:/usr/local/cuda/bin:/usr/local/bin:/usr/bin:/bin"
     OMP_NUM_THREADS: "1"
     CUDA_DEVICE_MAX_CONNECTIONS: "8"
     FLA_TENSOR_CACHE_SIZE: "64"
-    WANDB_TAGS: "clariden,engram,600M,6B,hybrid,GDN,muown,tokenmap"
+    MOONEP_MULTICAST: "0"
+    WANDB_TAGS: "clariden,engram,600M,6B,hybrid,GDN,muown,tokenmap,moonep"
 
 slurm:
+  env:
+    MOONEP_MULTICAST: "0"
   sbatch:
-    nodes: 1
+    nodes: 4
     partition: ${oc.env:SLURM_PARTITION,normal}
     time: "12:00:00"
     output: "${job.base_output_dir}/logs/stdout-%j.log"

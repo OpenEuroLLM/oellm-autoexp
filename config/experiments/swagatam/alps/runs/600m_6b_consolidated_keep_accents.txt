@@ -1,0 +1,16 @@
+# Run from oellm-autoexp. One leading Engram layer on
+# 600m_6b_consolidated_keep_accents, keep-accents token map, table size 1152420.
+# That one layer holds the parameters of both banks in 600m_6b at rho 80.
+# MoonEP, 4 nodes, micro-batch 2, global batch 1024, 7130 steps.
+# A 12 h allocation does not cover 7130 steps. Resubmit the same command to resume.
+
+export PROJECT_DIR=$PWD
+
+CFG=experiments/swagatam/alps/engram_scaling/600m_6b_consolidated_keep_accents
+PATTERN='LENLELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*E'
+
+uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+  stage=rho80 \
+  backend.megatron.num_experts=76 \
+  backend.megatron.engram_table_size=1152420 \
+  "backend.megatron.hybrid_layer_pattern=${PATTERN}"

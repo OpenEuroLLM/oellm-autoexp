@@ -1,0 +1,54 @@
+# @package _global_
+#
+# Consolidated Engram variant of 600m_6b with accents kept in the token map.
+# Same backbone, MoonEP, four nodes, global batch 1024, and 7130-step budget as
+# 600m_6b. One leading N instead of two banks. Orders, heads, and embed dim are
+# unchanged. engram_table_size is raised so that one layer's 16 tables hold the
+# same number of parameters as both banks in 600m_6b. The grand total is short by
+# 2,630,400, the projections, norms, and convolution of the removed layer, and by
+# the few thousand parameters the prime window misses.
+#
+# The N layer applies engram_token_map_256k_keep_accents.npy (NFKC and lowercase,
+# accents kept) instead of engram_token_map_256k.npy.
+#
+# Pure MoE baseline (this file). 48 layers, pattern (LELELE*E) x 6:
+# 18 Gated DeltaNet, 6 attention, 24 MoE. Hidden 1280, expert hidden 640, 96 experts,
+# top-4, one shared expert of the same width. Tied embedding, vocab 262144.
+#
+# Counted parameters, tied embedding included once:
+#   active backbone 598,093,520
+#   backbone total  6,024,474,320
+#   tied embedding    335,544,320
+#   grand total    6,360,018,640
+#
+# The other five arms keep this backbone and only change num_experts, the pattern, and
+# engram_table_size. One N layer adds 2,630,400 active parameters. The pattern with it is
+# LENLELE*ELELELE*ELELELE*ELELELE*ELELELE*ELELELE*E
+# engram_table_size is the minimum; the N layer builds 16 tables at the next distinct primes.
+#
+#   rho   experts   engram_table_size   table params        grand total
+#   100%  96        none                0                   6,360,018,640
+#    90%  88        460970              472,109,696         6,362,653,776
+#    80%  76        1152420             1,180,248,832       6,362,635,472
+#    70%  68        1613510             1,652,365,184       6,362,646,864
+#    55%  56        2305050             2,360,541,312       6,362,665,552
+#    40%  40        3227172             3,304,733,056       6,362,647,376
+#
+# 7130 steps x global batch 1024 x sequence 4096 = 29,905,387,520 tokens.
+# That is 50.00 tokens per the 598,093,520 active parameters.
+# Same batch, dispatcher, and logging as 600m_6b. load = save.
+#
+#   uv run python scripts/run_autoexp.py --config-name experiments/swagatam/alps/engram_scaling/600m_6b_consolidated_keep_accents --dry-run
+
+defaults:
+  - 600m_6b
+  - _self_
+
+job:
+  name: "engram_600m_6b_cons_acc_E${backend.megatron.num_experts}_${stage}_N${slurm.sbatch.nodes}_clariden"
+
+backend:
+  megatron:
+    engram_token_map: /capstor/scratch/cscs/swagatam/engram_token_map_256k_keep_accents.npy
+  env:
+    WANDB_TAGS: "clariden,engram,600M,6B,hybrid,GDN,muown,consolidated,tokenmap,keep_accents,moonep"

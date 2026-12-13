@@ -1,0 +1,186 @@
+# Run from oellm-autoexp. Throughput probes for 600m_6b, two-bank config,
+# English-dominant datamix4. 50 iterations on the normal partition, 1 hour wall.
+# The first two steps are the Gated DeltaNet autotune. Read TFLOP/s per GPU
+# from the flat steps after that.
+#
+# Logs land in output/tflopstest/<job name>/.
+#
+#   name                              nodes  mbs  gbs   dispatch
+#   tflops_600m_moe_N1_mbs2_nccl      1      2    256   NCCL all-to-all (the file as it is)
+#   tflops_600m_moe_N1_mbs4_nccl      1      4    256   NCCL all-to-all
+#   tflops_600m_moe_N1_mbs4_moonep    1      4    256   MoonEP
+#   tflops_600m_moe_N2_mbs4_moonep    2      4    512   MoonEP
+#   tflops_600m_moe_N4_mbs4_moonep    4      4    1024  MoonEP
+#   tflops_600m_rho80_N1_mbs4_moonep  1      4    256   MoonEP, 76 experts, two N layers
+#   tflops_600m_rho80_N2_mbs4_moonep  2      4    512   MoonEP, 76 experts, two N layers
+#   tflops_600m_rho80_N4_mbs4_moonep  4      4    1024  MoonEP, 76 experts, two N layers
+#
+# That batch is done. Micro-batch 4 ran out of memory on every job. The follow-up
+# below is micro-batch 2 only: MoonEP on 1 node, NCCL at 2 and 4 nodes, and rho 80
+# on 1 node. Pass "all" to resubmit the first batch as well.
+#
+#   tflops_600m_moe_N1_mbs2_moonep    1      2    256   MoonEP
+#   tflops_600m_moe_N2_mbs2_nccl      2      2    512   NCCL all-to-all
+#   tflops_600m_moe_N4_mbs2_nccl      4      2    1024  NCCL all-to-all
+#   tflops_600m_rho80_N1_mbs2_nccl    1      2    256   NCCL, 76 experts, two N layers
+#   tflops_600m_moe_N1_mbs2_gbs128_nccl 1   2    128   NCCL, same model as the 256-batch run
+#   tflops_600m_moe_N4_mbs2_moonep    4      2    1024  MoonEP
+#   tflops_600m_rho80_N4_mbs2_moonep  4      2    1024  MoonEP, 76 experts, two N layers
+
+set -euo pipefail
+
+export PROJECT_DIR=$PWD
+
+CFG=experiments/swagatam/alps/engram_scaling/600m_6b
+CACHE=/capstor/scratch/cscs/swagatam/cache/MEGATRON_262k/tflops_600m_datamix4
+RHO80_PATTERN='LENLELE*ELELELE*ELELELE*ENLELELE*ELELELE*ELELELE*E'
+MOONPATH="/capstor/store/cscs/swissai/a0248/users/swagatam/pylibs_moonep_pkg:.:submodules/Megatron-LM"
+
+if [ "${1:-followup}" = all ]; then
+for spec in \
+  "tflops_600m_moe_N1_mbs2_nccl 1 2 256 moe nccl" \
+  "tflops_600m_moe_N1_mbs4_nccl 1 4 256 moe nccl" \
+  "tflops_600m_moe_N1_mbs4_moonep 1 4 256 moe moonep" \
+  "tflops_600m_moe_N2_mbs4_moonep 2 4 512 moe moonep" \
+  "tflops_600m_moe_N4_mbs4_moonep 4 4 1024 moe moonep" \
+  "tflops_600m_rho80_N1_mbs4_moonep 1 4 256 rho80 moonep" \
+  "tflops_600m_rho80_N2_mbs4_moonep 2 4 512 rho80 moonep" \
+  "tflops_600m_rho80_N4_mbs4_moonep 4 4 1024 rho80 moonep"
+do
+  set -- $spec
+  name=$1 nodes=$2 mbs=$3 gbs=$4 model=$5 disp=$6
+  extra=()
+  if [ "$model" = rho80 ]; then
+    extra+=(
+      stage=rho80
+      backend.megatron.num_experts=76
+      backend.megatron.engram_table_size=576194
+      "backend.megatron.hybrid_layer_pattern=${RHO80_PATTERN}"
+    )
+  fi
+  if [ "$disp" = moonep ]; then
+    extra+=(
+      backend.megatron.moe_token_dispatcher_type=flex
+      backend.megatron.moe_flex_dispatcher_backend=moonep
+      backend.megatron.moe_flex_dispatcher_num_sms=64
+      backend.megatron.moe_shared_expert_overlap=true
+      "backend.env.PYTHONPATH=${MOONPATH}"
+      +backend.env.MOONEP_MULTICAST=0
+      +slurm.env.MOONEP_MULTICAST=0
+    )
+  fi
+  uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+    "job.name=${name}" \
+    "job.base_output_dir=output/tflopstest/${name}" \
+    slurm.sbatch.partition=normal \
+    slurm.sbatch.time=01:00:00 \
+    "slurm.sbatch.nodes=${nodes}" \
+    "backend.megatron.micro_batch_size=${mbs}" \
+    "backend.megatron.global_batch_size=${gbs}" \
+    backend.megatron.train_iters=50 \
+    "backend.megatron.data_cache_path=${CACHE}" \
+    "backend.env.WANDB_TAGS='clariden,engram,600M,6B,hybrid,GDN,muown,tflopstest,${model},${disp}'" \
+    "${extra[@]}"
+done
+fi
+
+if [ "${1:-followup}" = followup ]; then
+for spec in \
+  "tflops_600m_moe_N1_mbs2_moonep 1 2 256 moe moonep" \
+  "tflops_600m_moe_N2_mbs2_nccl 2 2 512 moe nccl" \
+  "tflops_600m_moe_N4_mbs2_nccl 4 2 1024 moe nccl" \
+  "tflops_600m_rho80_N1_mbs2_nccl 1 2 256 rho80 nccl"
+do
+  set -- $spec
+  name=$1 nodes=$2 mbs=$3 gbs=$4 model=$5 disp=$6
+  extra=()
+  if [ "$model" = rho80 ]; then
+    extra+=(
+      stage=rho80
+      backend.megatron.num_experts=76
+      backend.megatron.engram_table_size=576194
+      "backend.megatron.hybrid_layer_pattern=${RHO80_PATTERN}"
+    )
+  fi
+  if [ "$disp" = moonep ]; then
+    extra+=(
+      backend.megatron.moe_token_dispatcher_type=flex
+      backend.megatron.moe_flex_dispatcher_backend=moonep
+      backend.megatron.moe_flex_dispatcher_num_sms=64
+      backend.megatron.moe_shared_expert_overlap=true
+      "backend.env.PYTHONPATH=${MOONPATH}"
+      +backend.env.MOONEP_MULTICAST=0
+      +slurm.env.MOONEP_MULTICAST=0
+    )
+  fi
+  uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+    "job.name=${name}" \
+    "job.base_output_dir=output/tflopstest/${name}" \
+    slurm.sbatch.partition=normal \
+    slurm.sbatch.time=01:00:00 \
+    "slurm.sbatch.nodes=${nodes}" \
+    "backend.megatron.micro_batch_size=${mbs}" \
+    "backend.megatron.global_batch_size=${gbs}" \
+    backend.megatron.train_iters=50 \
+    "backend.megatron.data_cache_path=${CACHE}" \
+    "backend.env.WANDB_TAGS='clariden,engram,600M,6B,hybrid,GDN,muown,tflopstest,${model},${disp}'" \
+    "${extra[@]}"
+done
+fi
+
+# Pure MoE, NCCL, 1 node, micro-batch 2, global batch 128. Run with: bash this_file gbs128
+if [ "${1:-}" = gbs128 ]; then
+  name=tflops_600m_moe_N1_mbs2_gbs128_nccl
+  uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+    "job.name=${name}" \
+    "job.base_output_dir=output/tflopstest/${name}" \
+    slurm.sbatch.partition=normal \
+    slurm.sbatch.time=01:00:00 \
+    slurm.sbatch.nodes=1 \
+    backend.megatron.micro_batch_size=2 \
+    backend.megatron.global_batch_size=128 \
+    backend.megatron.train_iters=50 \
+    "backend.megatron.data_cache_path=${CACHE}" \
+    "backend.env.WANDB_TAGS='clariden,engram,600M,6B,hybrid,GDN,muown,tflopstest,moe,nccl,gbs128'"
+fi
+
+# MoonEP, micro-batch 2, 4 nodes, global batch 1024. Run with: bash this_file moon4
+if [ "${1:-}" = moon4 ]; then
+for spec in \
+  "tflops_600m_moe_N4_mbs2_moonep 4 2 1024 moe moonep" \
+  "tflops_600m_rho80_N4_mbs2_moonep 4 2 1024 rho80 moonep"
+do
+  set -- $spec
+  name=$1 nodes=$2 mbs=$3 gbs=$4 model=$5 disp=$6
+  extra=()
+  if [ "$model" = rho80 ]; then
+    extra+=(
+      stage=rho80
+      backend.megatron.num_experts=76
+      backend.megatron.engram_table_size=576194
+      "backend.megatron.hybrid_layer_pattern=${RHO80_PATTERN}"
+    )
+  fi
+  extra+=(
+    backend.megatron.moe_token_dispatcher_type=flex
+    backend.megatron.moe_flex_dispatcher_backend=moonep
+    backend.megatron.moe_flex_dispatcher_num_sms=64
+    backend.megatron.moe_shared_expert_overlap=true
+    "backend.env.PYTHONPATH=${MOONPATH}"
+    +backend.env.MOONEP_MULTICAST=0
+    +slurm.env.MOONEP_MULTICAST=0
+  )
+  uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+    "job.name=${name}" \
+    "job.base_output_dir=output/tflopstest/${name}" \
+    slurm.sbatch.partition=normal \
+    slurm.sbatch.time=01:00:00 \
+    "slurm.sbatch.nodes=${nodes}" \
+    "backend.megatron.micro_batch_size=${mbs}" \
+    "backend.megatron.global_batch_size=${gbs}" \
+    backend.megatron.train_iters=50 \
+    "backend.megatron.data_cache_path=${CACHE}" \
+    "backend.env.WANDB_TAGS='clariden,engram,600M,6B,hybrid,GDN,muown,tflopstest,${model},${disp}'" \
+    "${extra[@]}"
+done
+fi

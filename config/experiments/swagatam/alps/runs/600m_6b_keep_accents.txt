@@ -1,0 +1,34 @@
+# Run from oellm-autoexp. Two Engram banks on 600m_6b, keep-accents token map.
+# The config already sets MoonEP, 4 nodes, micro-batch 2, global batch 1024,
+# and 7130 steps (50 tokens per active parameter). Only pure MoE and rho 80 for now,
+# to check the upper Engram layer before adding rho 70.
+# Pure MoE is the pattern in the config: no N, 96 experts.
+# A 12 h allocation does not cover 7130 steps. Resubmit the same command to resume.
+
+export PROJECT_DIR=$PWD
+
+CFG=experiments/swagatam/alps/engram_scaling/600m_6b
+PATTERN='LENLELE*ELELELE*ELELELE*ENLELELE*ELELELE*ELELELE*E'
+TOKEN_MAP=/capstor/scratch/cscs/swagatam/engram_token_map_256k_keep_accents.npy
+
+uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+  stage=rho100 \
+  backend.megatron.num_experts=96 \
+  backend.megatron.engram_token_map="$TOKEN_MAP" \
+  job.name=engram_600m_6b_acc_E96_rho100_N4_clariden \
+  "backend.env.WANDB_TAGS='clariden,engram,600M,6B,hybrid,GDN,muown,tokenmap,keep_accents,moonep'"
+
+for spec in \
+  "rho80 76 576194"
+do
+  set -- $spec
+  stage=$1 experts=$2 table=$3
+  uv run python scripts/run_autoexp.py --config-name "$CFG" --submit-and-exit -y \
+    stage=$stage \
+    backend.megatron.num_experts=$experts \
+    backend.megatron.engram_table_size=$table \
+    "backend.megatron.hybrid_layer_pattern=${PATTERN}" \
+    backend.megatron.engram_token_map="$TOKEN_MAP" \
+    "job.name=engram_600m_6b_acc_E${experts}_${stage}_N4_clariden" \
+    "backend.env.WANDB_TAGS='clariden,engram,600M,6B,hybrid,GDN,muown,tokenmap,keep_accents,moonep'"
+done
