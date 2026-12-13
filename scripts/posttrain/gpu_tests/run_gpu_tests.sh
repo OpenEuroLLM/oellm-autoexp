@@ -10,6 +10,11 @@
 #        a server on GPU 1 (DP1, CUDA graphs on) / GPUs 2-3 (DP2 + EP), refit_check.py on GPU 0 pushes perturbed
 #        weights over NCCL and from disk; the refitted server must score like a fresh server started on the
 #        perturbed weights (same kernels): prefill / decode logprobs and greedy tokens.
+# refit_mtp  the MTP drafter refit (not in the default list): REFIT_MTP_EXPORT=<an export with mtp.*> (the drafter
+#        track's tiny MTP export) served with MTP speculative decoding (k = REFIT_MTP_K, default 2) on
+#        REFIT_MTP_SERVER_GPU (1); refit_check.py --mtp on REFIT_MTP_CHECK_GPU (0) pushes perturbed weights incl.
+#        mtp.* (NCCL, then disk) and compares greedy tokens + spec-decode counters with a fresh server on
+#        REFIT_MTP_FRESH_GPU (3). REFIT_MTP_GPU_MEM (0.5) for both servers (shared login GPUs: e.g. 0.08).
 # rl     end to end: a tiny Megatron model with every layer kind of the main run (tiny_ambitious_args.sh) is
 #        pretrained 4 steps on mock data (pretrain_hybrid.py, GPUs 0-1), exported (export_ambitious), served (GPUs 2-3, DP2 + EP);
 #        train_rl.py with --rl-inference-backend vllm then (a) pushes once by disk -- the pushed tensors must
@@ -76,6 +81,37 @@ report_check() {  # log tag: its REFIT_CHECK lines, or a FAIL with the log's tai
     note "REFIT FAIL $2: no result ($1)"; tail -25 "$1"
   fi
 }
+
+# ------------------------------------------------------------------ refit_mtp
+if [[ ",$SUITES," == *",refit_mtp,"* ]]; then
+  note "== refit_mtp"
+  ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null; echo "$INFER_PY" > "$WORK/infer_py" )
+  INFER_PY=$(cat "$WORK/infer_py")
+  EXP=${REFIT_MTP_EXPORT:?REFIT_MTP_EXPORT}
+  MTP_PROMPTS=()
+  [ -f "$(dirname "$EXP")/prompts.json" ] && MTP_PROMPTS=(--mtp-prompts "$(dirname "$EXP")/prompts.json")
+  # both servers (the check's fresh one inherits this environment): MTP spec decode, no prefix caching, bf16 experts
+  MENVS=(OELLM_MOE_FP8= RL_VLLM_PREFIX_CACHING=0 RL_VLLM_MAX_MODEL_LEN=1024 RL_VLLM_GPU_MEM=${REFIT_MTP_GPU_MEM:-0.5}
+         REFIT_FRESH_GPU_MEM=${REFIT_MTP_GPU_MEM:-0.5} REFIT_FRESH_MAX_MODEL_LEN=1024
+         "RL_VLLM_EXTRA_ARGS=--max-num-seqs 16 --speculative-config {\"method\":\"mtp\",\"num_speculative_tokens\":${REFIT_MTP_K:-2}}")
+  for mode in nccl disk; do
+    PORT=8312; [ $mode = disk ] && PORT=8313
+    LOG=$WORK/vllm_mtp_$mode.log
+    PID=$(start_server "$EXP" "${REFIT_MTP_SERVER_GPU:-1}" $PORT 1 "$LOG" "${MENVS[@]}" RL_VLLM_TRANSFER=oellm_$mode)
+    if wait_health http://127.0.0.1:$PORT "$PID" "$LOG"; then
+      CHK=$WORK/refit_mtp_$mode.log
+      ( source scripts/korbi/vllm/setup_vllm_uv.sh > /dev/null
+        env "${MENVS[@]}" CUDA_VISIBLE_DEVICES=${REFIT_MTP_CHECK_GPU:-0} "$INFER_PY" scripts/posttrain/rl/gpu_tests/refit_check.py \
+          --export "$EXP" --server http://127.0.0.1:$PORT --mode $mode --workers 1 --fresh-gpu "${REFIT_MTP_FRESH_GPU:-3}" \
+          --fresh-port 8397 --sync-dir "$WORK/refit_sync_mtp" --mtp "${MTP_PROMPTS[@]}" ) > "$CHK" 2>&1
+      grep REFIT_INFO "$CHK" | tee -a "$RESULTS"
+      report_check "$CHK" "mtp $mode"
+    else
+      note "REFIT FAIL mtp $mode: server did not start ($LOG)"
+    fi
+    stop_server "$PID"
+  done
+fi
 
 # ------------------------------------------------------------------ sandbox probe (MN5 compute node)
 # which isolation the RL tool sandbox gets here (user / net / pid namespaces, Landlock, bwrap, apptainer)

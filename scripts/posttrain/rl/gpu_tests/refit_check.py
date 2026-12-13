@@ -16,6 +16,13 @@ GPU, plays the trainer:
 
     python refit_check.py --export <dir> --server http://127.0.0.1:8300 --mode nccl --workers 2 --fresh-gpu 3
 
+MTP drafter (``--mtp``, an export with ``mtp.*`` served with ``--speculative-config '{"method":"mtp",...}'`` in
+RL_VLLM_EXTRA_ARGS, so the fresh server runs it too): the server is first pushed the perturbed weights WITHOUT
+``mtp.*`` (control: a stale drafter), then with them. Over --mtp-prompts greedy requests (one at a time) the
+refitted server must match the fresh one in greedy tokens and in the speculative-decoding counters (drafts,
+accepted tokens per position) exactly -- the drafter proposes the same tokens -- and the control's acceptance
+should differ (the pushed drafter weights matter).
+
 Prints REFIT_CHECK PASS / FAIL lines; exit status 1 on any failure.
 """
 
@@ -64,6 +71,45 @@ def vllm_score(server: str, prompt: list[int], max_tokens: int) -> tuple[list[in
         v = entry[tid] if tid in entry else entry[int(tid)]
         pro.append(float(v["logprob"] if isinstance(v, dict) else v))
     return gen, dec, pro
+
+
+def spec_counters(server: str) -> dict[str, float]:
+    """The speculative-decoding counters of a server's Prometheus /metrics (summed over engines)."""
+    import re
+
+    with urllib.request.urlopen(f"{server}/metrics", timeout=60) as r:
+        text = r.read().decode()
+    out: dict[str, float] = {}
+    for line in text.splitlines():
+        m = re.match(r"(vllm:spec_decode_num_(?:draft_tokens|accepted_tokens|accepted_tokens_per_pos|drafts))"
+                     r"(?:_total)?(\{[^}]*\})? ([0-9.eE+-]+)$", line)
+        if not m:
+            continue
+        pos = re.search(r'position="(\d+)"', m.group(2) or "")
+        key = m.group(1) + (f"[{pos.group(1)}]" if pos else "")
+        out[key] = out.get(key, 0.0) + float(m.group(3))
+    return out
+
+
+def spec_run(server: str, prompts: list[list[int]], max_tokens: int) -> tuple[list[list[int]], dict[str, float]]:
+    """Greedy continuations of ``prompts`` (one request at a time) and the spec-decode counter deltas."""
+    c0 = spec_counters(server)
+    gens = []
+    for pr in prompts:
+        out = post_json(f"{server}/v1/completions", {
+            "model": "policy", "prompt": pr, "max_tokens": max_tokens, "temperature": 0.0, "ignore_eos": True,
+            "return_token_ids": True, "skip_special_tokens": False})
+        gens.append(list(out["choices"][0]["token_ids"]))
+    c1 = spec_counters(server)
+    return gens, {k: c1[k] - c0.get(k, 0.0) for k in sorted(c1)}
+
+
+def acceptance(d: dict[str, float]) -> str:
+    drafts = d.get("vllm:spec_decode_num_drafts", 0.0) or 1.0
+    per = [round(v / drafts, 4) for k, v in sorted(d.items()) if "per_pos[" in k]
+    return (f"drafts {d.get('vllm:spec_decode_num_drafts', 0):.0f}, accepted "
+            f"{d.get('vllm:spec_decode_num_accepted_tokens', 0):.0f}, mean accepted length "
+            f"{1 + d.get('vllm:spec_decode_num_accepted_tokens', 0) / drafts:.4f}, per position {per}")
 
 
 @torch.no_grad()
@@ -156,16 +202,27 @@ def write_export(src: Path, tensors: dict[str, torch.Tensor], out: Path) -> Path
 def start_fresh_server(export: Path, gpu: int, port: int, log: Path):
     import subprocess
 
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), RL_VLLM_DP="1", RL_VLLM_MAX_MODEL_LEN="4096",
-               RL_VLLM_GPU_MEM="0.5")
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu), RL_VLLM_DP="1",
+               RL_VLLM_MAX_MODEL_LEN=os.environ.get("REFIT_FRESH_MAX_MODEL_LEN", "4096"),
+               RL_VLLM_GPU_MEM=os.environ.get("REFIT_FRESH_GPU_MEM", "0.5"))
     script = Path.cwd() / "scripts/posttrain/rl/vllm_server.sh"  # run from the repo / snapshot root
     if not script.exists():
         script = ROOT / "scripts/posttrain/rl/vllm_server.sh"
     proc = subprocess.Popen(["bash", str(script), str(export), str(port)],
                             stdout=open(log, "w"), stderr=subprocess.STDOUT, env=env, start_new_session=True)
-    ctl = VLLMServerControl(f"http://127.0.0.1:{port}")
-    ctl.wait_healthy(deadline_s=900, poll_s=5)
-    return proc
+    import time
+
+    url = f"http://127.0.0.1:{port}/health"
+    for _ in range(180):  # 900 s; a server that exited fails at once (e.g. not enough free GPU memory)
+        if proc.poll() is not None:
+            raise RuntimeError(f"the fresh server exited ({proc.returncode}); see {log}")
+        try:
+            with urllib.request.urlopen(url, timeout=5):
+                return proc
+        except Exception:  # noqa: BLE001
+            time.sleep(5)
+    stop_server(proc)
+    raise RuntimeError(f"the fresh server did not become healthy in 900 s; see {log}")
 
 
 def stop_server(proc) -> None:
@@ -199,6 +256,11 @@ def main() -> int:
     p.add_argument("--fresh-gpu", type=int, default=3, help="GPU for the fresh server on the perturbed export")
     p.add_argument("--fresh-port", type=int, default=8399)
     p.add_argument("--hf", action="store_true", help="also score with the HF model (information only)")
+    p.add_argument("--mtp", action="store_true", help="also check the MTP drafter refit (see the docstring)")
+    p.add_argument("--mtp-prompts", type=Path, default=None,
+                   help="JSON list of token-id prompts for the drafter check (default: 16 random-id prompts)")
+    p.add_argument("--mtp-n", type=int, default=16)
+    p.add_argument("--mtp-max-tokens", type=int, default=64)
     p.add_argument("--reset", action="store_true",
                    help="push the export's own weights first (a server an earlier check already refitted)")
     a = p.parse_args()
@@ -238,8 +300,27 @@ def main() -> int:
     gen0, dec0, pro0 = vllm_score(a.server, prompt, a.max_tokens)
 
     tensors = perturb(load_export(a.export, dev), a.scale)
+    if a.mtp:
+        if a.mtp_prompts:
+            mprompts = [list(map(int, x)) for x in json.loads(a.mtp_prompts.read_text())][: a.mtp_n]
+        else:
+            g = torch.Generator().manual_seed(11)
+            mprompts = [torch.randint(3, vocab, (48,), generator=g).tolist() for _ in range(a.mtp_n)]
+        n_mtp = sum(k.startswith("mtp.") for k in tensors)
+        print(f"REFIT_INFO mtp: {n_mtp} mtp.* tensors, {len(mprompts)} prompts x {a.mtp_max_tokens} tokens")
+        if n_mtp == 0:
+            print("REFIT_CHECK FAIL mtp: the export has no mtp.* tensors")
+            ok = False
+        _, acc0 = spec_run(a.server, mprompts, a.mtp_max_tokens)
+        print(f"REFIT_INFO mtp/before push: {acceptance(acc0)}")
+        push({k: v for k, v in tensors.items() if not k.startswith("mtp.")}, "1c")  # control: stale drafter
+        genc, accc = spec_run(a.server, mprompts, a.mtp_max_tokens)
+        print(f"REFIT_INFO mtp/control (target pushed, drafter stale): {acceptance(accc)}")
     push(tensors, "1")
     gen1, dec1, pro1 = vllm_score(a.server, prompt, a.max_tokens)
+    if a.mtp:
+        genm1, accm1 = spec_run(a.server, mprompts, a.mtp_max_tokens)
+        print(f"REFIT_INFO mtp/refit (target + drafter pushed): {acceptance(accm1)}")
 
     work = (a.sync_dir or a.export.parent / "refit_sync") / f"fresh_{a.mode}_{a.export.name}"
     fresh_export = write_export(a.export, tensors, work / "export")
@@ -248,6 +329,9 @@ def main() -> int:
         genf, decf, prof = vllm_score(f"http://127.0.0.1:{a.fresh_port}", prompt, a.max_tokens)
         # the fresh server's logprobs of the refitted server's continuation (teacher-forced)
         _, _, prof_on1 = vllm_score(f"http://127.0.0.1:{a.fresh_port}", prompt + gen1, 1)
+        if a.mtp:
+            genmf, accmf = spec_run(f"http://127.0.0.1:{a.fresh_port}", mprompts, a.mtp_max_tokens)
+            print(f"REFIT_INFO mtp/fresh server on the perturbed export: {acceptance(accmf)}")
     finally:
         stop_server(proc)
 
@@ -266,6 +350,22 @@ def main() -> int:
     changed = moved > 10 * a.tol
     print(f"REFIT_CHECK {'PASS' if changed else 'FAIL'} {a.mode}/changed: prompt logprobs moved {moved:.4f}")
     ok &= changed
+
+    if a.mtp:
+        same_g = sum(x == y for x, y in zip(genm1, genmf))
+        print(f"REFIT_CHECK {'PASS' if same_g == len(mprompts) else 'FAIL'} mtp/greedy refit == fresh: "
+              f"{same_g}/{len(mprompts)} identical")
+        ok &= same_g == len(mprompts)
+        same_acc = accm1 == accmf
+        print(f"REFIT_CHECK {'PASS' if same_acc else 'FAIL'} mtp/drafter refit == fresh (spec-decode counters "
+              f"identical): refit {acceptance(accm1)} | fresh {acceptance(accmf)}")
+        ok &= same_acc
+        # the control (stale drafter) on the same target weights: other drafts -> other counters
+        stale_differs = accc != accmf
+        print(f"REFIT_CHECK {'PASS' if stale_differs else 'FAIL'} mtp/drafter weights matter: control "
+              f"{acceptance(accc)} vs fresh {acceptance(accmf)}; control greedy == fresh "
+              f"{sum(x == y for x, y in zip(genc, genmf))}/{len(mprompts)}")
+        ok &= stale_differs
 
     if a.hf:  # information only (routing flips on random tiny models)
         model = AutoModelForCausalLM.from_pretrained(fresh_export, trust_remote_code=True,
