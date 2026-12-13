@@ -49,7 +49,8 @@ def eu_items(items: Sequence[Mapping], langs: Sequence[str] = EU_LANGS) -> list[
     out = []
     for it in items:
         p = prompt_of(it).strip()
-        lang = prompt_lang(p, allowed=langs, min_conf=0.4) if p else None
+        # 0.6: at 0.4 fastText put a Somali Aya prompt into Estonian (and the teacher answered in Estonian)
+        lang = prompt_lang(p, allowed=langs, min_conf=0.6) if p else None
         if lang:
             out.append({"id": str(it["id"]), "prompt": p, "lang": lang, "source": it.get("source", "")})
     return out
