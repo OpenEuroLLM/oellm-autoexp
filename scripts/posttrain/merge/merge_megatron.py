@@ -307,7 +307,7 @@ class _MergeSavePlanner(DefaultSavePlanner):
         super().__init__(flatten_state_dict=False, flatten_sharded_tensors=False)
         self.merger, self.batch_bytes = merger, batch_bytes
         self.extra_tensors, self.extra_bytes = extra_tensors, extra_bytes  # fqn -> tensor / raw bytes
-        self.order, self.cache, self.done = [], {}, 0
+        self.order, self.cache, self.done, self.emitted = [], {}, 0, set()
 
     def set_up_planner(self, state_dict, storage_meta=None, is_coordinator=False):
         self.state_dict, self.is_coordinator = {}, is_coordinator
@@ -333,8 +333,20 @@ class _MergeSavePlanner(DefaultSavePlanner):
         self.plan = SavePlan(items)
         return self.plan
 
+    def finish_plan(self, new_plan):
+        # the order the writer resolves the items in (the final plan's): batches follow it
+        plan = super().finish_plan(new_plan)
+        sizes = {r[:2]: r for r in self.order}
+        order = [sizes[k] for k in ((i.index.fqn, tuple(i.index.offset)) for i in plan.items
+                                    if i.type != WriteItemType.BYTE_IO) if k in sizes]
+        if len(order) == len(self.order):
+            self.order = order
+            self.pos = {r[:2]: i for i, r in enumerate(self.order)}
+        return plan
+
     def _fill(self, start):
-        regs = next(batches(self.order[start:], lambda r: _nbytes(r[2]), self.batch_bytes))
+        todo = [r for r in self.order[start:] if r[:2] not in self.cache and r[:2] not in self.emitted]
+        regs = next(batches(todo, lambda r: _nbytes(r[2]), self.batch_bytes))
         t0 = time.time()
         for r, t in zip(regs, self.merger.merge(regs)):
             self.cache[r[:2]] = t
@@ -350,6 +362,7 @@ class _MergeSavePlanner(DefaultSavePlanner):
         key = (fqn, tuple(write_item.index.offset))
         if key not in self.cache:
             self._fill(self.pos[key])
+        self.emitted.add(key)
         return self.cache.pop(key)
 
 
