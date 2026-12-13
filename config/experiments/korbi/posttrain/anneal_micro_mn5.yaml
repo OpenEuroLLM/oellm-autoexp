@@ -26,15 +26,12 @@
 #   position would be (111,899 - 23,691) x 256 = 22.6M samples into a (end - 23,691) x 256 dataset: an index ~150x
 #   larger than needed.) The variable-batch flag stays on: it is what re-expresses the scheduler's progress as
 #   iteration x 256 on load, so lr_decay_iters / lr_wsd_decay_iters stay in iterations (anneal_base_mn5 header).
-# - Packing plans OFF (packing_plan_path null): a plan names blended sample indices of the main run's blend
-#   (09a2a1c4); on any other blend PackingPlanDataset would serve the planned (wrong) documents in place of those
-#   indices. --packing-plan-boundaries only shapes the cu_seqlens OF PLAN SEQUENCES, so with no plan the arms train
-#   with plain document masking (--dataloader-inter-document-masking: every document its own attention / CKDA /
-#   Engram segment, no attention across documents). Why not new plans: they need the arm's sample stream extracted,
-#   new sources embedded and a plan built and checked per arm (README §3.1) -- a day of work per mix for a 10B
-#   probe -- and masking is identical across arms, so the RANKING of mixes is unaffected. The model trained with
-#   masking for 51k of its 112k steps; plain masking costs ~10-15 % step time at 64k (attention straggler).
-#   The final anneal can bring back group packing for web / code / math (README §3.1).
+# - Packing: the arm's chat-aware plan (aux.chat_plans, anneal_packing.md): masked chat samples as whole
+#   conversations (plain packing cuts 14 % of the reasoning loss tokens), text samples untouched with plain document
+#   masking (--dataloader-inter-document-masking: every document its own attention / CKDA / Engram segment). No
+#   semantic text plans (they need the arm's stream extracted + embedded per mix; identical masking across arms keeps
+#   the RANKING of mixes). Build the plan per arm before enqueueing (start condition: its complete.json):
+#   prepare_anneal_chat_plan.py cache / plan / check --sbatch <the arm's rendered sbatch>. NC (no chat): none.
 # - Reference-layout sampler: 512 x 1 (the main run's layout) does not divide gbs 256 (the sampler asserts
 #   gbs % (ref_dp x ref_mbs) == 0); the arms have their own data stream anyway, so the layout is 256 x 1 = the
 #   actual 64-node layout: a restart on another node count (e.g. 32 nodes, mbs 1 x 2 accumulation) keeps the order.

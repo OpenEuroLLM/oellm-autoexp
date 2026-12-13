@@ -9,11 +9,12 @@
 # Data: like anneal_micro_mn5, a new blend entered as a new phase at the branch iteration ("23691,111899",
 # train_iters = aux.end: the phase's dataset is exactly steps x 1024 samples, data position from 0). The reference
 # layout stays the main run's 512 x 1 (divides gbs 1024): any node count reads the same samples per step.
-# Packing: OFF by default (plain document masking; the main run's plans name samples of its own blend and are invalid
-# here). The README's target (§3.1) is group packing for web / code / math and document boundaries for chat / SFT-shaped
-# data: build plans for THIS blend first (docs/cross_doc_seqs: extract_doc_stream -> embed new sources ->
-# build_plan_global -> check_plan, plus an index bundle), then pass
-#   aux.packing_plans=[<plan dir>,...] aux.packing_boundaries=group aux.index_bundle=<bundle prefix>
+# Packing: chat-aware plans ON (aux.chat_plans, docs/nucleus_hybrid_posttraining/anneal_packing.md): every masked chat
+# sample is served as whole conversations (+ related-document groups with attention across them), text samples are
+# untouched (document masking). Build the plan of THIS blend + phase before enqueueing (the start condition waits for
+# its complete.json): render with --dry-run, then scripts/posttrain/anneal/prepare_anneal_chat_plan.py cache / plan /
+# check --sbatch <rendered sbatch>. Optional semantic text plans (cross_doc_seqs with extract_doc_stream --skip-chat):
+#   aux.text_plans=[<plan dir>,...] aux.index_bundle=<bundle prefix>; aux.chat_plans=[] switches the chat plan off.
 #
 # Single training phase: the mix carries the masked chat group CH (build_anneal_mix.py default_shares; the sidecar
 # flag + per-group losses come from anneal_base_mn5). More chat late in the decay = a TWO-PHASE anneal:
