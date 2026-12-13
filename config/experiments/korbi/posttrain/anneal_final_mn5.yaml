@@ -54,8 +54,10 @@ aux:
   stage_datamix: "${oc.eval:'\"${aux.late_mix}\" if ${aux.two_phase} and int(${aux.phase}) == 2 else \"${aux.anneal_mix}\"'}"
   save_every: 500
   eval_every: 500
-  packing_plans: null
-  packing_boundaries: doc
+  # chat-aware packing plan of this blend + phase (anneal_base_mn5 aux.chat_plans; build it first, anneal_packing.md)
+  chat_plan: "${aux.plan_root}/${aux.suite}/${aux.arm}${oc.eval:'\"_p\" + str(${aux.phase}) if ${aux.two_phase} else \"\"'}"
+  packing_plans: ${oc.concat:${aux.chat_plans},${aux.text_plans}}
+  packing_boundaries: group
   index_bundle: null
   # two-phase option (header): null = one phase over the whole decay
   late_mix: null

@@ -91,6 +91,18 @@ aux:
   # up to ~1000x); a dataset's gradient share = blend weight x its loss fraction. 0.0 = the main run's
   # per-micro-batch mean (identical for unmasked text). MoE aux / z-loss scaling unchanged.
   loss_token_floor: 1.0
+  # chat-aware packing (scripts/posttrain/anneal/build_chat_packing_plan.py, docs/nucleus_hybrid_posttraining/
+  # anneal_packing.md): a packing plan per blend (arm / phase) serves every masked chat sample as WHOLE conversations
+  # (plain packing cuts them: -14 % of the reasoning loss tokens, -72 % of the 32-60k long-context answers), text
+  # samples untouched, related-document groups (.docgroup.npz) with attention across their conversations
+  # (--packing-plan-boundaries group; = document masking for everything else). Built BEFORE the launch (the run
+  # waits for <chat_plan>/complete.json); anneal_final_mn5 / anneal_micro_mn5 load aux.chat_plans + aux.text_plans,
+  # aux.chat_plans=[] switches it off (the decay probes; the micro arm NC without chat).
+  plan_root: ${aux.posttrain_root}/packing_plans
+  chat_plan: ${aux.plan_root}/${aux.suite}/${aux.arm}
+  chat_plans: ["${aux.chat_plan}"]
+  # optional semantic text plans of the same blend (cross_doc_seqs pipeline with extract_doc_stream --skip-chat)
+  text_plans: []
 
 backend:
   megatron:
@@ -135,6 +147,9 @@ job:
     conditions:
       - class_name: FileExistsCondition
         path: ${job.base_output_dir}/ckpt/latest_checkpointed_iteration.txt
+      # the chat-aware packing plan (aux.chat_plans): build_chat_packing_plan.py writes complete.json last
+      - class_name: FileExistsCondition
+        path: "${oc.eval:'\"${aux.chat_plan}/complete.json\" if len(${aux.chat_plans}) else \"${job.base_output_dir}/ckpt/latest_checkpointed_iteration.txt\"'}"
   metadata:
     # NOT the main run: side by side with other arms, below the main run (150) and above evals (60) / exports (50)
     pool_singleton: null

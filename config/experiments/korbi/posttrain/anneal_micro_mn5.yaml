@@ -78,8 +78,8 @@ backend:
     phase_transition_iterations: "23691,${aux.branch_it}"
     phase_transition_variable_batch: true
     moe_router_bias_update_rate: ${aux.bias_rate}
-    packing_plan_path: null
-    packing_plan_boundaries: doc
+    packing_plan_path: ${oc.concat:${aux.chat_plans},${aux.text_plans}}
+    packing_plan_boundaries: group
     dataloader_inter_document_masking: true
     dataloader_index_bundle: null
     # fixed (not aux.nodes x 4): the order must not change when an arm restarts on another node count
@@ -104,6 +104,7 @@ sweep:
         - aux.arm: G6
         # ---- chat share (single phase): no chat / 5 % / 20 % (M0 = 10 %) ----
         - aux.arm: NC
+          aux.chat_plans: []  # no chat in its mix: no plan
         - aux.arm: CH05
         - aux.arm: CH20
         # ---- D2: Dirichlet arms around the D1 winners (mix files from mix_law_fit.py --propose-dirichlet) ----
