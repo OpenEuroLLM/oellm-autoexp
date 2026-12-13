@@ -1,0 +1,68 @@
+# @package _global_
+# The final anneal as a TRUNK + TAILS (docs/nucleus_hybrid_posttraining/cooldown_schedule.md §4.3): the variant of
+# anneal_final_mn5 that Tier 1 picks if constant lr + merging holds up.
+#
+# trunk (default): the final mix at CONSTANT lr from the protected branch point, persistent saves every 500 steps (all
+#   kept: branch points for tails), an online EMA of the weights (aux.wavg_*: every 50 steps, beta 0.9 ~ the last
+#   ~500 steps; anytime, so the trunk can stop wherever the hours run out) and rolling saves every 100. train_iters
+#   = aux.end of the planned trunk length (aux.anneal_tokens): it sizes the phase's dataset, so the trunk and EVERY
+#   tail read the same sample stream (as the decay probes keep the main run's; anneal_decay_probe_mn5 header).
+# tail (aux.tail_at=<a trunk save iteration>): branched from that save, 1-sqrt decay to aux.tail_floor x lr (every
+#   param group's own peak) over aux.tail_tokens, exits at tail_at + tail_steps; train_iters unchanged, only
+#   lr_decay_iters / lr_wsd_decay_iters differ (decay_end = tail_end, decay_steps = tail_steps). Its online average
+#   is 1-sqrt over its last 25 % (merge it: merge_megatron.py --from-weight-avg). Same data stream as the trunk,
+#   unless aux.tail_mix is set: then the tail is a new phase at tail_at on that mix (the late mix: chat / rc /
+#   long-context up-weighted; its own packing plan <plan_root>/anneal/<trunk arm>_tail_mix).
+#   Output: <posttrain>/anneal/<trunk arm>_t<tail_at>_f<floor x 100>; job anneal_tail_...
+#
+#   # trunk (seed from the protected branch copy, as anneal_final_mn5):
+#   scripts/posttrain/anneal/protect_branch_ckpt.sh seed /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/anneal/a500b_trunk/ckpt
+#   ... --config-name experiments/korbi/posttrain/anneal_trunk_mn5 --yes aux.anneal_mix=<final mix>
+#   # a tail from the trunk's save 118000 (hard links of that save into the tail's own ckpt dir; never load the trunk's):
+#   T=/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/anneal; A=$T/a500b_trunk_t118000_f20/ckpt; mkdir -p $A
+#   cp -al $T/a500b_trunk/ckpt/iter_0118000 $A/ && echo 118000 > $A/latest_checkpointed_iteration.txt
+#   ... --config-name experiments/korbi/posttrain/anneal_trunk_mn5 --yes aux.anneal_mix=<final mix> \
+#       aux.tail_at=118000 aux.tail_tokens=75e9 aux.tail_floor=0.2 [aux.tail_mix=<late mix>]
+#   (a second tail to 0 for a base release: aux.tail_floor=0.0)
+# Megatron loads the trunk's constant-lr save with --override-opt-param-scheduler: every group's bounds come from
+# the arguments (2c8a1a0f4); check "lr groups" on the first iteration lines (all groups at the same fraction of their
+# own max_lr, min = tail_floor x max).
+defaults:
+  - anneal_final_mn5
+  - _self_
+
+aux:
+  trunk_arm: "a${oc.eval:'int(float(${aux.anneal_tokens}) / 1e9)'}b_trunk"
+  # null = the trunk; an iteration (a trunk save) = a tail from there
+  tail_at: null
+  is_tail: "${oc.eval:'\"${aux.tail_at}\" not in (\"None\", \"null\", \"\")'}"
+  tail_tokens: 75e9
+  tail_floor: 0.2
+  tail_mix: null
+  tail_steps: "${oc.eval:'int(float(${aux.tail_tokens}) // ${aux.tokens_per_step})'}"
+  tail_end: "${oc.eval:'int(${aux.tail_at}) + ${aux.tail_steps} if ${aux.is_tail} else ${aux.end}'}"
+  arm: "${oc.eval:'\"${aux.trunk_arm}_t${aux.tail_at}_f\" + str(int(round(100 * ${aux.tail_floor}))) if ${aux.is_tail} else \"${aux.trunk_arm}\"'}"
+  # the schedule (anneal_base_mn5 aux.lr_style / min_lr_frac / decay_*)
+  lr_style: "${oc.eval:'\"WSD\" if ${aux.is_tail} else \"constant\"'}"
+  min_lr_frac: "${oc.eval:'${aux.tail_floor} if ${aux.is_tail} else 0.0'}"
+  decay_steps: "${oc.eval:'${aux.tail_steps} if ${aux.is_tail} else ${aux.steps}'}"
+  decay_end: ${aux.tail_end}
+  # a tail on another mix = anneal_final's two-phase machinery with the transition at tail_at (phase 2)
+  late_mix: ${aux.tail_mix}
+  late_start: "${oc.eval:'int(${aux.tail_at}) if ${aux.is_tail} else ${aux.end}'}"
+  phase: "${oc.eval:'2 if ${aux.is_tail} else 1'}"
+  chat_plan: "${aux.plan_root}/anneal/${aux.trunk_arm}${oc.eval:'\"_tail_mix\" if ${aux.two_phase} else \"\"'}"
+  # online averaging: trunk = EMA (anytime), tail = 1-sqrt over its last 25 %
+  wavg_shape: "${oc.eval:'\"1-sqrt\" if ${aux.is_tail} else \"ema\"'}"
+  wavg_interval: "${oc.eval:'25 if ${aux.is_tail} else 50'}"
+  wavg_beta: 0.9
+  wavg_end: ${aux.tail_end}
+  wavg_start: "${oc.eval:'${aux.tail_end} - ${aux.wavg_interval} * int(${aux.tail_steps} * 0.25 / ${aux.wavg_interval}) if ${aux.is_tail} else ${aux.branch_it} + ${aux.wavg_interval}'}"
+
+backend:
+  megatron:
+    exit_interval: ${aux.tail_end}
+    save_extra_steps: ["${aux.tail_end}"]
+
+job:
+  name: "${oc.eval:'\"anneal_tail_\" if ${aux.is_tail} else \"anneal_\"'}${aux.arm}"
