@@ -55,6 +55,8 @@ def fam_move_file(rng):
         "verifier": {"type": "fs_state", "files": {f"archive/{year}/{name}_{year}.txt": content,
                                                    "notes/todo.txt": "nothing\n"},
                      "absent": [f"notes/{name}.txt"]},
+        # the fs tools cannot delete a file: a move needs the shell
+        "tools": ["fs", "exec"],
     }
 
 
