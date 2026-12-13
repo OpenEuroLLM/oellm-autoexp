@@ -184,6 +184,7 @@ The cache only helps if a request reaches the engine that holds its prefix. `VLL
 - **Rank:** the slot's DP rank is sent as `X-data-parallel-rank`.
 - **Fallback:** if the preferred slot has more than `affinity_slack` (16) requests above the least-loaded
   slot, the request goes to the least-loaded slot.
-- **Knobs:** `OELLM_RL_VLLM_AFFINITY=0` turns it off. `OELLM_RL_VLLM_DP_RANKS` overrides the number of
-  DP engines per server; the default is `--rl-vllm-workers-per-server`, since TP is 1.
+- **Knobs:** `--no-rl-vllm-prefix-affinity` (env `OELLM_RL_VLLM_AFFINITY=0`) turns it off.
+  `--rl-vllm-dp-ranks` (env `OELLM_RL_VLLM_DP_RANKS`) overrides the number of DP engines per server; the default
+  is the smallest worker count of the `--rl-vllm-endpoints` entries, since TP is 1.
 - **Test:** `tests/unit/rl_vllm/test_vllm_rollouts.py::test_vllm_remote_prefix_affinity`.
