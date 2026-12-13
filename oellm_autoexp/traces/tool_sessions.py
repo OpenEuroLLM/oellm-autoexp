@@ -224,7 +224,8 @@ def fs_chain(rng: random.Random, n: int = 3) -> dict | None:
         files.update(t["workspace"]["files"])
     segs = [{"prompt": chosen[0]["prompt"], "verifier": chosen[0]["verifier"]}]
     segs += [{"prompt": _follow(rng, t["prompt"]), "verifier": t["verifier"], "must_keep": []} for t in chosen[1:]]
-    tools = sorted({x for t in chosen for x in t.get("tools", ["fs"])})
+    # fs + exec always: synth_fs's move tasks require deleting the source (no fs tool deletes; bash does)
+    tools = sorted({x for t in chosen for x in t.get("tools", ["fs"])} | {"fs", "exec"})
     return {"family": "fs_chain", "tools": tools, "workspace": {"files": files}, "segments": segs,
             "meta": {"families": [t["family"] for t in chosen]}}
 
