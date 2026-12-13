@@ -8,8 +8,9 @@
 #
 # $WORK holds the items (make them once on a login node, CPU only):
 #   python3 scripts/posttrain/traces/tool_traces.py fc-pool --n 60000 --sim 40000 --seed 0 --out $WORK/fc_items.jsonl
-#   python3 scripts/posttrain/traces/tool_traces.py sessions --n 40000 --seed 0 --out $WORK/sessions.jsonl \
+#   python3 scripts/posttrain/traces/tool_traces.py sessions --n 30000 --seed 0 --out $WORK/sessions_env.jsonl \
 #       [--web-tasks $OELLM_RL_DATA/tool_envs/web_multihop_train.jsonl]
+#   python3 scripts/posttrain/traces/tool_traces.py sessions --n 20000 --seed 1 --out $WORK/sessions_pi.jsonl
 # Outputs: $WORK/<gen>_<teacher>_s<k>.jsonl (append-only, resumable: re-submit to continue), logs in $WORK/logs.
 # GENS (default "fc env pi"), SHARDS per generator (default 2), CONC per process (default 96).
 # pi needs node + the pi package on GPFS (no node on MN5): OELLM_PI_NODE / OELLM_PI_ROOT, default
@@ -83,7 +84,7 @@ echo "server up at $URL after $((i * 5)) s"
 
 PIDS=()
 for gen in $GENS; do
-  items=$WORK/fc_items.jsonl; [ "$gen" = fc ] || items=$WORK/sessions.jsonl
+  items=$WORK/fc_items.jsonl; [ "$gen" = fc ] || items=$WORK/sessions_$gen.jsonl
   extra=(); [ "$gen" = env ] && [ -n "${WEB_STORE:-}" ] && extra+=(--web-store "$WEB_STORE")
   for k in $(seq 0 $((SHARDS - 1))); do
     # node-local workspaces (sandbox), the training image's python (pandas etc. for the data tasks)

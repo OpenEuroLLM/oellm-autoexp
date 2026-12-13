@@ -43,7 +43,7 @@ from oellm_autoexp.rl.sandbox import Sandbox, Workspace
 
 from .agentic import render_assistant
 from .generate import TeacherConfig
-from .tool_common import teacher_meta
+from .tool_common import add_usage, teacher_meta
 from .tool_domains import PERSONAS
 from .tool_filters import FilterConfig, check_conversation
 from .user_sim import UserSimulator
@@ -416,7 +416,8 @@ async def run_pi_session(session: Mapping[str, Any], teacher: TeacherConfig, cfg
         for i, seg in enumerate(session["segments"]):
             prompt, rephrased = seg["prompt"], False
             if i > 0 and user is not None and cfg.rephrase:
-                prompt, rephrased = await user.rephrase(persona, prompt, seg.get("must_keep") or [])
+                prompt, rephrased, u = await user.rephrase_u(persona, prompt, seg.get("must_keep") or [])
+                add_usage(usage.setdefault("user_sim", {}), u)
             res = await sandbox.run(pi_argv(cfg, in_sb, prompt, cont=i > 0), ws, timeout=cfg.invoke_timeout_s)
             entries = read_session(root / "sessions")
             row = {"rc": res.returncode, "timed_out": res.timed_out, "wall_s": round(res.duration_s, 1),

@@ -130,6 +130,12 @@ class UserSimulator:
 
     async def rephrase(self, persona: str, request: str, must_keep: Sequence[str] = ()) -> tuple[str, bool]:
         """(message, rephrased?) -- the template itself when the rewrite drops a must-keep string."""
+        text, ok, _usage = await self.rephrase_u(persona, request, must_keep)
+        return text, ok
+
+    async def rephrase_u(self, persona: str, request: str, must_keep: Sequence[str] = ()
+                         ) -> tuple[str, bool, dict]:
+        """rephrase() + the request's token usage."""
         res = await self.client.chat([{"role": "user", "content": REPHRASE.format(persona=persona, request=request)}],
                                      n=1, sampling=self.sampling, extra_body=self.extra_body)
         ch = res.choices[0]
@@ -140,8 +146,8 @@ class UserSimulator:
         keep = list(must_keep) + key_strings(request)
         if not text or DONE in text or len(text) > 1.3 * len(request) + 150 or any(k not in text for k in keep) \
                 or assistant_like(text):
-            return request, False
-        return text, True
+            return request, False, res.usage
+        return text, True, res.usage
 
 
 _KEY = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)*[\w-]+\.[A-Za-z]{1,5}(?![\w/])|(?<![\w.])\d+(?:\.\d+)?(?![\w.])")

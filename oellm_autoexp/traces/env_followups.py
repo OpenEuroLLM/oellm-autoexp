@@ -110,7 +110,8 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
             prompt = seg["prompt"]
             rephrased = False
             if i > 0 and user is not None and cfg.rephrase:
-                prompt, rephrased = await user.rephrase(persona, prompt, seg.get("must_keep") or [])
+                prompt, rephrased, u = await user.rephrase_u(persona, prompt, seg.get("must_keep") or [])
+                add_usage(usage.setdefault("user_sim", {}), u)
             conv = conv + [{"role": "user", "content": prompt}]
             n0 = len(iface.calls)
             conv, s = await assistant_segment(iface, conv, toolset, ctx, ep)
@@ -154,9 +155,6 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
         rec.update(error=repr(exc)[:500], keep=False, usage=usage)
         ws.cleanup()
         return rec
-    finally:
-        if user is not None:
-            usage.setdefault("user_sim", {})
     ws.cleanup()
     filt, stats = check_conversation(conv, schemas, cfg.filters)
     n_invalid = sum(s.get("invalid_calls", 0) for s in segs)
