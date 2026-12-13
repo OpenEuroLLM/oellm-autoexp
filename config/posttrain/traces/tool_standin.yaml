@@ -3,7 +3,7 @@
 # ssh tunnel. Same keys as teachers.yaml (generate.TeacherConfig).
 teachers:
   - name: qwen3_8b
-    model: teacher
+    model: Qwen3-8B
     base_urls: [http://127.0.0.1:8431/v1]
     repo: Qwen/Qwen3-8B
     engine: vllm (our fork v0.32, hermes tool parser, qwen3 reasoning parser)
@@ -12,7 +12,7 @@ teachers:
     send_reasoning: false             # Qwen3's template drops earlier-turn reasoning anyway
     max_concurrency: 64
   - name: qwen3_8b_nothink            # cheap user / tool simulator
-    model: teacher
+    model: Qwen3-8B
     base_urls: [http://127.0.0.1:8431/v1]
     repo: Qwen/Qwen3-8B
     sampling: {temperature: 0.7, top_p: 0.9, max_tokens: 2048}

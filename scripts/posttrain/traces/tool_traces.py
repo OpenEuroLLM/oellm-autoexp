@@ -106,8 +106,13 @@ async def _run(a):
     if Path(a.out).exists():
         for r in read_jsonl(a.out):
             if not r.get("error") or not a.retry_errors:
-                done.add(r["item_id"] if a.gen != "pi" and a.gen != "env" else r["item_id"])
+                done.add(r["item_id"])
     items = [it for it in read_jsonl(a.items) if it["id"] not in done]
+    if a.shard:
+        from oellm_autoexp.traces.schema import stable_hash
+
+        k, n = map(int, a.shard.split("/"))
+        items = [it for it in items if stable_hash(it["id"]) % n == k]
     if a.limit:
         items = items[: a.limit]
     print(f"[tool_traces] {a.gen}: {len(items)} items to run ({len(done)} done)", flush=True)
@@ -267,6 +272,7 @@ def main(argv=None):
     p.add_argument("--concurrency", type=int, default=64)
     p.add_argument("--max-retries", type=int, default=10)
     p.add_argument("--limit", type=int, default=None)
+    p.add_argument("--shard", default=None, help="k/n: only items with stable_hash(id) %% n == k (one --out each)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--retry-errors", action="store_true")
     p.add_argument("--log-every", type=int, default=10)
