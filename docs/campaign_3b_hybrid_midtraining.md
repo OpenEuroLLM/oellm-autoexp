@@ -1830,6 +1830,44 @@ The handoff patch needs either the recompute-compatible redesign (§3.1) or reco
       above (host008): page-sparse CP 4 / 2 90 + 90 passed; whole model 6 / 7, the known expert-gradient case
       (1.705e-01, unchanged) the only miss.
 
+- **2026-12-13, Q1: int4 storage of the experts and the Engram tables on v4b 105000** (user: test int4 now, to decide
+  on QAT; on the MN5 login node's four H100s because ehpc533's ACC budget is used up (103 %); `quant_probe_login.py`
+  as a chain of < 300 s-CPU processes around CUDA-IPC owners; results in
+  `docs/campaign_3b_hybrid_midtraining_results/q1_int4_v4b_105000/`):
+  - **Setup:**
+    - export `ambitious_v4b_fork_bg_fp8_105000`;
+    - every arm is stored exactly in the export's FP8 container (int4 levels are E4M3 integers, groups of 128 = the
+      FP8 scale blocks), so the forward is the export's own FP8 grouped GEMM;
+    - Engram reference = the FP8 table (one scale per row), compact: only the ~11.8M of 623M rows per table the
+      batches hash to;
+    - evaluation: 4 batches per domain from the tail (16 x 2k; long_64k 1 x 64k), paired by token;
+    - calibration: 1 batch of 16 x 2k per short domain from the head (164k tokens, ~2.3k per expert).
+  - **Validation NLL change vs FP8 (mean over the six domains; multilingual in brackets):**
+
+    | arm | experts GB | mean ΔNLL |
+    |---|---:|---:|
+    | FP8 (ref) | 84.1 | 0 |
+    | int4 sym g128 RTN (kernel format) | 43.3 | +0.0089 (+0.0196) |
+    | int4 asym g128 RTN + clip search | 43.6 | **+0.0055** (+0.0124) |
+    | GPTQ sym g128 | 43.3 | +0.0115 (+0.0262) |
+    | GPTQ asym g128 | 43.6 | +0.0081 (+0.0190) |
+    | GPTQ asym + MoE layers 0-2 and the 1 % most damaged experts at FP8 | 46.6 | +0.0080 |
+    | Engram int4 asym per row (experts FP8) | Engram 85 -> 45 | **+0.0009** (math +0.0029) |
+    | Engram int4 sym per row | Engram 85 -> 42 | +0.0012 |
+    | GPTQ asym keep + Engram int4 asym | 46.6 + 45 | +0.0090 |
+
+  - **Readings:**
+    - Expert int4 is not free on v4b: the best arm (+0.0055) is at the 0.005 bar; multilingual pays twice the mean.
+      The s3 PTQ cost (+0.0023, 24 MoE layers) understated it.
+    - GPTQ is worse than RTN here: calibration overfit (a 2048 x 2048 Hessian per expert from ~2.3k tokens at 1 %
+      damping) and no clip search in GPTQ. Not a verdict on calibrated quantization yet.
+    - Depth decides: per layer group (GPTQ asym on that group only) 0-2 +0.0001, 0-7 +0.0005, 8-15 +0.0009, 16-23
+      +0.0014, 24-31 +0.0017, 32-39 +0.0016, 40-47 +0.0017; the groups add up to the whole (+0.0079 vs +0.0081). The
+      first three layers cost nothing; keeping them (and a damage-ranked 1 %) at FP8 does not help.
+    - Engram int4 (per row, scale + zero) is nearly free: 40 GB less host memory / NVMe for +0.0009.
+  - **Next:** GPTQ with 10x damping, clip search and ~4x the calibration tokens; keep / sensitivity on the RTN asym
+    clip base; then the QAT decision (int4 fake-quant in BF16 at the end of the main run, recovers ~40 % at s3).
+
 ## References
 
 - Soft-MTP: https://arxiv.org/abs/2610.38331 (code: github.com/JaydenTeoh/Soft-MTP)
