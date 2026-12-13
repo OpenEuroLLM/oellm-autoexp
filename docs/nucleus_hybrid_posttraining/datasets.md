@@ -256,8 +256,10 @@ Built 2026-12-11 on the workstation, shipped by rsync, and size-verified. The lo
   per file, the verifier self-check passes for 300 / 300 rows: math with the reference answer, code tasks
   have cases, ifeval runs. Prompts are rendered at rollout time, so the RL files stay jsonl (not tokenized).
 - Chat, normalized conversations: `data/posttrain/chat_sft/<name>.jsonl.gz`.
-- Chat, **masked and tokenized**: `data/anneal_sources/chat_sft/<block>/<name>/`. This is where the anneal
-  group CH (`config/posttrain/anneal_groups_v1.yaml`) globs. The shards were made with the anneal track's
+- Chat, **masked and tokenized**: `data/anneal_sources/chat_sft_v1/<block>/<name>/` (since 2026-12-13, §6.1: mode
+  flag, bad targets dropped). This is where the anneal group CH (`config/posttrain/anneal_groups_v1.yaml`) globs.
+  The v0 build stays in `data/anneal_sources/chat_sft/` for reference (no mode flag, truncated traces kept, tool
+  schemas missing). Both were made with the anneal track's
   `scripts/posttrain/anneal/build_chat_mask_data.py`: tokenizer-256k-agent, valid fraction 0.002 (≤ 500
   per source), max 65,536 tokens, think weight 1.0. Blocks:
   - B1_general: oasst2, smoltalk2_tablegpt_qwen3;
@@ -274,16 +276,16 @@ Built 2026-12-11 on the workstation, shipped by rsync, and size-verified. The lo
   Toolathlon is filtered out locally before indexing (§3).
 - Official IF checker deps: `hybrid_v019/posttrain_ifdeps/`.
 
-| dir / source | rows read | kept | exact dups | decon dropped (top benchmark) | file MB | tokens (train) | loss tokens |
+| dir / source | rows read | kept | exact dups | decon dropped (top benchmark) | file MB | tokens (train, v1) | loss tokens (v1) |
 |---|---|---|---|---|---|---|---|
-| chat_sft/aya | 202,362 | 185,089 | 15690 | 1573 (CohereLabs/aya_evaluation_suite 690) | 75.8 | 133.6M | 99.5M |
-| chat_sft/nemo_v1_code | 82,904 | 82,791 | 0 | 113 (codeparrot/apps 36) | 790.2 | 1,057.0M | 1,056.2M |
-| chat_sft/nemo_v1_math | 102,864 | 102,354 | 21 | 489 (di-zhang-fdu/AIME_1983_2024 221) | 1,000.8 | 1,593.8M | 1,586.8M |
-| chat_sft/nemo_v1_stem | 125,228 | 124,782 | 446 | 0 | 392.2 | 523.9M | 507.1M |
-| chat_sft/nemo_v1_tool | 143,101 | 137,271 | 4309 | 95 (codeparrot/apps 38) | 742.5 | 603.0M | 491.5M |
+| chat_sft/aya | 202,362 | 185,089 | 15690 | 1573 (CohereLabs/aya_evaluation_suite 690) | 75.8 | 134.4M | 99.4M |
+| chat_sft/nemo_v1_code | 82,904 | 82,791 | 0 | 113 (codeparrot/apps 36) | 790.2 | 1,057.1M | 1,056.1M |
+| chat_sft/nemo_v1_math | 102,864 | 102,354 | 21 | 489 (di-zhang-fdu/AIME_1983_2024 221) | 1,000.8 | 1,593.2M | 1,585.8M |
+| chat_sft/nemo_v1_stem | 125,228 | 124,782 | 446 | 0 | 392.2 | 524.3M | 507.1M |
+| chat_sft/nemo_v1_tool | 143,101 | 137,271 | 4309 | 95 (codeparrot/apps 38) | 742.5 | 705.9M | 488.3M |
 | chat_sft/oasst2 | 13,160 | 13,121 | 10 | 28 (evalchemy/BigCodeBench 3) | 9.6 | 5.7M | 4.9M |
-| chat_sft/openthoughts3 | 100,000 | 84,629 | 61 | 15310 (codeparrot/apps 13144) | 1,512.6 | 1,510.8M | 1,445.5M |
-| chat_sft/smoltalk2_aya_qwen3 | 15,222 | 14,978 | 31 | 213 (CohereLabs/aya_evaluation_suite 81) | 20.3 | 14.8M | 14.2M |
+| chat_sft/openthoughts3 | 100,000 | 84,629 | 61 | 15310 (codeparrot/apps 13144) | 1,512.6 | 465.6M | 446.4M |
+| chat_sft/smoltalk2_aya_qwen3 | 15,222 | 14,978 | 31 | 213 (CohereLabs/aya_evaluation_suite 81) | 20.3 | 14.2M | 13.5M |
 | chat_sft/smoltalk2_s1k | 835 | 399 | 0 | 436 (di-zhang-fdu/AIME_1983_2024 185) | 3.8 | 4.5M | 4.4M |
 | chat_sft/smoltalk2_tablegpt_qwen3 | 13,201 | 13,154 | 45 | 2 (facebook/anli 2) | 21.0 | 24.4M | 14.2M |
 | identity_safety/aegis2_prompts | 25,007 | 20,770 | 2203 | 2033 (OpenSafetyLab/Salad-Data 1126) | 3.5 |  |  |
@@ -300,7 +302,7 @@ Built 2026-12-11 on the workstation, shipped by rsync, and size-verified. The lo
 | rl_tasks/numina15 | 896,215 | 228,183 | 22025 | 616 (di-zhang-fdu/AIME_1983_2024 195) | 24.9 |  |  |
 | rl_tasks/taco_verified | 12,898 | 4,691 | 98 | 4552 (codeparrot/apps 3899) | 9.4 |  |  |
 
-chat total: 5.47B tokens, 5.22B loss tokens
+chat total (masked v1, `chat_sft_v1`, §6.1): 4.53B tokens, 4.22B loss tokens (v0: 5.47B / 5.22B)
 
 **Notes on the numbers:**
 - DAPO's 1.79M rows are its 17.9k problems repeated (dedup leaves 13k after decon).
@@ -311,18 +313,81 @@ chat total: 5.47B tokens, 5.22B loss tokens
   eval, the refs can be narrowed and these rows recovered.
 - OpenThoughts3 loses 15 % for the same reason.
 
-**Chat tokens: 5.47B total, 5.22B loss tokens** (train split; v0 takes only the first shards of
+**Chat tokens (v1): 4.53B total, 4.22B loss tokens** (train split; v0 had 5.47B / 5.22B before the drops of
+§6.1; both take only the first shards of
 Nemotron v1 and OpenThoughts3). For scale: a 10 % chat share of a 500B anneal needs ~50B tokens, and the
 planned pool is 10–20B. The clean, already-licensed headroom:
 - **Nemotron-Post-Training v1:** v0 used 8 / 8 / 4 / 6 of the 159 / 183 / 660 / 13 shards of math / code /
   stem / tool. The rest is ~200 GB parquet, i.e. roughly 15–25B more tokens of R1-0528 / Qwen3-235B
   reasoning (estimate from the v0 tokens per shard). It needs only a `max_files` change and transfer time.
-- **OpenThoughts3:** 10 of 120 shards used. ~12 × 1.5B ≈ 18B tokens more, but long-trace heavy and
-  code-dominated, and APPS drops apply.
+- **OpenThoughts3:** 10 of 120 shards used. ~12 × 0.47B ≈ 5.6B tokens more after the unclosed-`<think>` drop
+  (65 % of its rows, §6.1; ~18B before), long-trace heavy and code-dominated, and APPS drops apply.
 - Nemotron v2 and the Dolci-Think clean subsets after legal (§7).
 
 These are reasoning-heavy and mostly English. General chat (B1) and multilingual (B6) stay small (0.18B)
 without teacher generation (traces track) or the legal items.
+
+### 6.1 Masked chat shards v1 (`anneal_sources/chat_sft_v1/`, 2026-12-13)
+
+Rebuilt from the normalized files of §6 with `build_chat_mask_data.py` at git `c820a69e`, its current defaults:
+- mode flag `system` with 50 % omitted (`/think` or `/no_think` as the system turn's last line; hash of the
+  conversation id);
+- targets with an unclosed `<think>` or a stray control token dropped (anneal_hub_actions.md §4);
+- group ids → `.docgroup.npz` (none of these sources has a `group_id`, so no group files);
+- otherwise as v0: tokenizer-256k-agent, ChatML via Megatron's SFT renderer, valid fraction 0.002 (≤ 500 per
+  source), max 65,536 tokens, think weight 1.0, one shard per source.
+
+Built on the workstation (12 workers, 9-378 s per source), shipped by rsync; `datamix.txt` paths are rewritten
+to MN5. Script: `downloads/posttrain_stream/mask_v1.sh` (gitignored), i.e.
+`build_chat_mask_data.py --input <name>.jsonl.gz --out-dir masked_v1/<block>/<name> --valid-fraction 0.002 --valid-max 500`.
+
+| block / source | train convs | tokens | loss tokens | dropped: unclosed think | control token | other | mode flag: think / no_think / unflagged |
+|---|---:|---:|---:|---:|---:|---:|---|
+| B1_general/oasst2 | 13,084 | 5.7M | 4.9M | 0 | 1 | 0 | 0.0 % / 50.2 % / 49.8 % |
+| B1_general/smoltalk2_tablegpt_qwen3 | 13,122 | 24.4M | 14.2M | 3 | 0 | 0 | 50.0 % / 0.0 % / 50.0 % |
+| B2_reasoning/nemo_v1_code | 82,632 | 1,057.1M | 1,056.1M | 5 | 0 | 0 | 49.9 % / 0.0 % / 50.1 % |
+| B2_reasoning/nemo_v1_math | 102,082 | 1,593.2M | 1,585.8M | 51 | 0 | 0 | 50.0 % / 0.0 % / 50.0 % |
+| B2_reasoning/nemo_v1_stem | 124,530 | 524.3M | 507.1M | 0 | 2 | 0 | 49.9 % / 0.0 % / 50.1 % |
+| B2_reasoning/openthoughts3 | 29,867 | 465.6M | 446.4M | 54,702 | 3 | 2 (too long) | 50.4 % / 0.0 % / 49.6 % |
+| B2_reasoning/smoltalk2_s1k | 399 | 4.5M | 4.4M | 0 | 0 | 0 | 49.4 % / 0.0 % / 50.6 % |
+| B5_tools/nemo_v1_tool | 136,486 | 705.9M | 488.3M | 262 | 251 | 0 | 49.8 % / 0.0 % / 50.2 % |
+| B6_multilingual/aya | 184,654 | 134.4M | 99.4M | 0 | 34 | 45 (too long) | 0.0 % / 49.9 % / 50.1 % |
+| B6_multilingual/smoltalk2_aya_qwen3 | 14,930 | 14.2M | 13.5M | 18 | 1 | 0 | 49.9 % / 0.0 % / 50.1 % |
+| **B1_general** | 26,206 | 30.2M | 19.0M | 3 | 1 | 0 | 25.0 % / 25.1 % / 49.9 % |
+| **B2_reasoning** | 339,510 | 3,644.8M | 3,599.9M | 54,758 | 5 | 2 | 50.0 % / 0.0 % / 50.0 % |
+| **B5_tools** | 136,486 | 705.9M | 488.3M | 262 | 251 | 0 | 49.8 % / 0.0 % / 50.2 % |
+| **B6_multilingual** | 199,584 | 148.6M | 113.0M | 18 | 35 | 45 | 3.7 % / 46.2 % / 50.1 % |
+| **total** | 701,786 (+1,402 valid) | 4,529.4M | 4,220.2M | 55,041 | 292 | 47 | |
+
+Changes against v0 (5.47B tokens, 5.22B loss tokens, 757k conversations):
+- **OpenThoughts3 loses 65 %** (54,702 of 84,629 conversations: truncated QwQ traces, unclosed `<think>`):
+  1,510.8M → 465.6M tokens. This is nearly the whole drop of the total.
+- **nemo_v1_tool grows** 603.0M → 705.9M tokens with fewer loss tokens (491.5M → 488.3M): the v0 shards were
+  built before commit `6c195450` and lacked the tool schemas in the system turn; v1 has them (checked by decoding
+  a document: `<|im_start|>system\n/think\n\n<tools>\n{"type": "function", ...`). Its 251 control-token drops are
+  answers containing an added-vocabulary token other than the allowed ones (which ones was not broken down).
+- The mode flag adds the system line (and a system turn where there was none): +0.8M tokens on aya, < 0.5M elsewhere.
+- **No-think data is scarce:** only oasst2 and aya (human answers, short) are no-think. They are 49.9 % of B1's and
+  92.5 % of B6's conversations but 104M of 4,220M loss tokens (2.5 %); every B2 / B5 conversation reasons.
+
+**Hygiene check** (`chat_shard_check.py scan` + `report` on the new shards, workstation, 241 s CPU): unclosed
+`<think>` 0, stray-token documents 0, documents not ending in `<eos>` 0, inner `<eos>` 0, ≤ 8-loss-token targets 0,
+empty answers 15 (openthoughts3, 0.05 %). Per block:
+
+| block | convs | loss fraction | loss tokens / conv p5 / p50 / p95 | no-think share | 64k samples (plain packing) | loss tokens / sample p1 / p5 / p50 | token up-weight mean / max |
+|---|---:|---:|---|---:|---:|---|---|
+| B1_general | 26,206 | 0.631 | 68 / 502 / 2,099 | 0.499 | 460 | 29.5k / 32.1k / 37.8k | 1.63 / 2.8 |
+| B2_reasoning | 339,510 | 0.988 | 1,045 / 8,539 / 27,044 | 0.000 | 55,617 | 35.1k / 42.3k / 57.6k | 1.17 / 3.7 |
+| B5_tools | 136,486 | 0.692 | 986 / 3,121 / 7,766 | 0.000 | 10,772 | 31.5k / 35.2k / 42.8k | 1.55 / 2.8 |
+| B6_multilingual | 199,584 | 0.760 | 15 / 99 / 2,336 | 0.925 | 2,270 | 26.7k / 35.5k / 47.3k | 1.38 / 5.4 |
+
+**Packing simulation** (`chat_packing_sim.py scan` + `simulate` on the new shards, same setup as
+anneal_packing.md §3: 10 % chat, gbs 1024 × 64k, phase from 111,899; 830 steps, 84,993 chat slots, 742k
+conversations): the chat-aware plan keeps 100.0 % of the loss tokens in every real block (B7 synthetic 99.9 %),
+plain packing B1 97.9 %, B2 86.3 %, B5 94.0 %, B6 95.3 %; by length plain 96.2 / 90.3 / 82.7 / 71.0 % for
+0-8k / 8-16k / 16-32k / 32-64k. Filler 0.019 % of the chat-sequence tokens (p99 190 per sequence, max 30,022:
+one sequence), padding 0, 33 conversations left at the phase end, per-sample loss tokens p1 / p5 / p50 plain
+0 / 0 / 51.7k vs plan 1.5k / 7.6k / 63.4k, chat tokens placed / owned ≥ 0.9988 per dataset, build 5.5 s CPU.
 
 **Deficiencies of the chat pool and the synthetic data that compensates them** (no-think, EU bridge, multi-turn IF,
 safety, identity, long context, general chat, thinking levels; seed-only regeneration of the licence-blocked sets;
@@ -351,3 +416,9 @@ problem synthesis for RL): [`synthetic_data.md`](synthetic_data.md).
    - OpenCodeReasoning with the site filter.
 6. Multilingual chat beyond Aya / OASST / smoltalk2-Aya waits on Nemotron v2 (legal) or our own translations
    (traces track `translate`).
+7. **Masked shards v1 (§6.1):**
+   - no-think conversations are only 2.5 % of the chat loss tokens (oasst2 + aya, short human answers); B2 / B5
+     have none. No-think on reasoning / tool prompts needs synthetic data (synthetic_data.md) or answer-only
+     views of the reasoning sets;
+   - the v0 shards (`anneal_sources/chat_sft/`, 26 GB) can be deleted once nothing reads them;
+   - new chat sources (identity, B3 / B4 / B7 / B8, tool traces) go to `chat_sft_v1/<block>/<name>/`.
