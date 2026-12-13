@@ -65,6 +65,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[3]
 SIDECAR_PY = ROOT / "submodules/Megatron-LM/megatron/core/datasets/loss_mask_sidecar.py"
 sys.path.insert(0, str(ROOT / "scripts/posttrain/sft"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))      # build_chat_packing_plan (doc groups)
 sys.path.insert(0, str(ROOT))
 import build_sft_jsonl as sft_build  # noqa: E402
 from oellm_autoexp.hf_export import chat_template as chat_tpl  # noqa: E402
@@ -186,24 +187,25 @@ def encode(conv: list[dict]):
 
 
 def work(batch: list):
-    """[(row, fmt-args)] -> [(key, tokens, levels, mode tag) | (key, None, reason, None)]."""
+    """[(row, fmt-args)] -> [(key, tokens, levels, mode tag, group id) | (key, None, reason, None, None)]."""
     a = _W["a"]
     out = []
     for row in batch:
         try:
             convs = conversations(row, a["format"], a["system"])
         except (ValueError, TypeError, KeyError, AttributeError) as e:
-            out.append((None, None, "unusable:" + str(e)[:40].split(":")[0], None))
+            out.append((None, None, "unusable:" + str(e)[:40].split(":")[0], None, None))
             continue
+        gid = row.get("group_id") or None       # related conversations (anneal_packing.md §5)
         for k, conv in enumerate(convs):
             key = conv_key(row, conv, k)
             if a["max_answer_chars"] and answer_chars(conv) > a["max_answer_chars"]:
-                out.append((key, None, "long_answer", None))
+                out.append((key, None, "long_answer", None, None))
                 continue
             meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
             conv, tag = mode_flagged(conv, key, a["mode_flag"], a["mode_flag_omit"], meta.get("thinking_level"))
             enc, why = encode(conv)
-            out.append((key, enc, why, None) if enc is None else (key, enc[0], enc[1], tag))
+            out.append((key, enc, why, None, None) if enc is None else (key, enc[0], enc[1], tag, gid))
     return out
 
 
@@ -215,19 +217,21 @@ class ShardWriter:
     def __init__(self, prefix: str, weights: list[float]):
         self.prefix = prefix
         os.makedirs(os.path.dirname(prefix), exist_ok=True)
-        for ext in (".bin", ".idx", sidecar.SUFFIX, sidecar.META_SUFFIX):
+        for ext in (".bin", ".idx", sidecar.SUFFIX, sidecar.META_SUFFIX, ".docgroup.npz"):
             if os.path.exists(prefix + ext):
                 os.remove(prefix + ext)
         self.fb = open(prefix + ".bin", "wb")
         self.mask = sidecar.LossMaskWriter(prefix, weights, bos_stored=False, drop_continued=True)
         self.lengths: list[int] = []
+        self.groups: list = []
         self.loss_tokens = 0
 
-    def add(self, tokens: np.ndarray, levels: np.ndarray) -> None:
+    def add(self, tokens: np.ndarray, levels: np.ndarray, group=None) -> None:
         assert len(tokens) == len(levels)
         self.fb.write(tokens.astype(np.int32).tobytes())
         self.mask.add_document(levels)
         self.lengths.append(len(tokens))
+        self.groups.append(group)
         self.loss_tokens += int((levels > 0).sum())
 
     def finalize(self, provenance: dict) -> dict:
@@ -246,6 +250,10 @@ class ShardWriter:
             f.write(pointers.tobytes())
             f.write(np.arange(len(lengths) + 1, dtype=np.int64).tobytes())
         stats = {"docs": len(lengths), "tokens": int(lengths.sum()), "loss_tokens": self.loss_tokens}
+        if any(self.groups):                                     # <prefix>.docgroup.npz (chat packing plan)
+            from build_chat_packing_plan import write_doc_groups
+
+            stats["grouped_docs"] = write_doc_groups(self.prefix, self.groups, pointers)
         self.mask.finalize(**provenance, **stats)                # last: marks the shard complete
         return stats
 
@@ -361,18 +369,19 @@ def main(argv=None) -> dict:
                 batches = [rows[i:i + a.batch_rows] for i in range(0, len(rows), a.batch_rows)]
                 results = pool.imap(work, batches) if pool else map(work, batches)
                 for res in results:
-                    for key, tokens, levels, tag in res:
+                    for key, tokens, levels, tag, gid in res:
                         if tokens is None:
                             drops[levels] = drops.get(levels, 0) + 1
                             continue
                         modes[tag] = modes.get(tag, 0) + 1
                         hist[min(7, max(0, int(np.ceil(np.log2(max(len(tokens), 1) / 1024.0)))))] += 1
-                        if wv is not None and is_valid(key, a.valid_fraction) and \
+                        # a group stays in one split (its members attend to each other)
+                        if wv is not None and is_valid(gid or key, a.valid_fraction) and \
                                 (a.valid_max <= 0 or n_valid < a.valid_max):
-                            wv.add(tokens, levels)
+                            wv.add(tokens, levels, gid)
                             n_valid += 1
                         else:
-                            w.add(tokens, levels)
+                            w.add(tokens, levels, gid)
                 src = {"input": path, "shard": k, "rows": len(rows)}
                 if wv is not None:
                     valid_shards.append((vprefix, wv.finalize({**prov, **src, "split": "valid"})))

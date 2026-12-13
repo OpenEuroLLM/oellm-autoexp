@@ -212,7 +212,9 @@ model would need its own anneal without chat (the NC mix) [open].
 - **Packing:**
   - web / code / math documents keep cross-document group packing. Embeddings exist for the opt81 sources;
     only new sources need embedding (~790 docs/s/GPU).
-  - Chat / SFT-shaped documents use document boundaries (`--packing-plan-boundaries doc`).
+  - Chat / SFT-shaped documents come from the chat-aware packing plan (`anneal_packing.md`): conversations are never
+    cut, with `group` boundaries (`--packing-plan-boundaries group`): attention stays within a conversation, or
+    within a group of related conversations sharing a `group_id`.
   - New plans are needed for the anneal blend (new dataset index), built ahead on one node, with an index
     bundle.
 - **Saves:**

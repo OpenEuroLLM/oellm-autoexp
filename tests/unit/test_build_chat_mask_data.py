@@ -290,3 +290,15 @@ def test_bad_targets_dropped(tmp_path):
     (tmp_path / "keep").mkdir()
     _, m = _run(tmp_path / "keep", "--keep-bad-targets", rows=rows)
     assert m["train"]["docs"] == 8
+
+
+def test_group_ids_written(tmp_path):
+    """Rows with a group_id get a <prefix>.docgroup.npz (anneal_packing.md §5); a group stays in one split."""
+    rows = [{"id": f"g{i}", "group_id": "sess-1" if i < 3 else None, "messages": CONV_THINK} for i in range(4)]
+    out, m = _run(tmp_path, "--valid-fraction", "0.5", rows=rows)
+    pre = str(out / "in_0000_text_document")
+    vpre = str(out / "valid" / "in_0000_text_document")
+    grouped = [os.path.exists(p + ".docgroup.npz") for p in (pre, vpre)]
+    assert sum(grouped) == 1                                  # the 3 members landed together in one split
+    z = np.load((pre if grouped[0] else vpre) + ".docgroup.npz")
+    assert sum(len(v) for v in z.values() if v.ndim == 1) >= 3
