@@ -86,6 +86,7 @@ The tiny model's α_res is 0.01, so its mixing is near uniform. That makes the l
 | Q4_K_M + Engram F16 | 2.56 | 32.8 % |
 | Q4_K_M + Engram Q4_0 | 2.82 | 30.1 % |
 | Q4_0 | 3.84 | 23.7 % |
+| **release recipe** (`quantize_ship.sh`: experts Q4_K_M, other matrices Q8_0, Engram Q4_0; 2026-12-13) | 1.16 | 52.2 % |
 | KV f16 | ≈0 | 100 % |
 | KV q8_0 (flash attention) | 0.11 | 93.3 % |
 
@@ -96,13 +97,42 @@ How to read these numbers:
 - Engram rows are 64 wide, so they cannot take K-quants (256 blocks). The choices are Q8_0, Q5_0 (Q4_K_M's own fallback) and Q4_0.
 - The quantizer keeps the mHC projection, the Engram norms / conv and the ±1 sign rows unquantized. Q4_0 cannot represent -1.
 
+**Release recipe** (`scripts/llamacpp/quantize_ship.sh`; why: `int4_qat.md` §2/§5, measured on the 84B +0.0033 nats
+vs +0.0073 for stock Q4_K_M). The exact invocation (the fork's `llama-quantize` takes regexes, `std::regex_search` on
+the tensor name, first matching `--tensor-type` wins, in CLI order; a matched tensor skips the Q4_K_M rules):
+
+```bash
+llama-quantize \
+  --tensor-type 'engram_table\.=q4_0' \
+  --tensor-type '^(?!.*_exps\.).*=q8_0' \
+  --token-embedding-type q8_0 --output-tensor-type q8_0 \
+  amb-bf16.gguf amb-ship.gguf Q4_K_M
+```
+
+- Routed experts (`blk.N.ffn_{gate,up,down}_exps`) match no pattern and keep Q4_K_M's own rules: Q4_K, and Q6_K for
+  `ffn_down_exps` of the `use_more_bits` layers (25 of the 48 MoE layers in the 84B; the layer index is parsed from
+  the name, so overriding the shared-expert `ffn_down` does not shift it).
+- Engram lookup tables (`blk.N.engram_table.<l>`, 24 per layer): Q4_0.
+- Everything else that the quantizer quantizes at all goes to Q8_0: attention / V layers (`attn_q/k/v/output/gate`),
+  CKDA (`attn_*`, `ssm_beta`, `ssm_f_a/f_b`, `ssm_g_a/g_b`), shared experts (`ffn_*_shexp`), a dense MLP if present,
+  the Engram key / value projections, `token_embd`, `output`, and an MTP / nextn head if the converter ever emits one
+  (it does not today; the catch-all covers it). Norms, router, expert bias, mHC, Engram norms / conv / sign / gates,
+  CKDA conv1d and 1-D tensors stay as converted.
+
+Verified 2026-12-13 on `tiny_aligned_fp8` (CPU build of the fork at 998300d66; `/home/korbip/Work/llamacpp_ambitious_work/ship/check_types.py`
+reads both GGUFs with the fork's `gguf-py` and checks every tensor against the rule above): 229 tensors, all as
+intended (attention / CKDA / shared / Engram projections / embedding / head BF16->Q8_0, 12 Engram tables Q4_0,
+expert gate / up Q4_K, `ffn_down_exps` Q6_K in MoE layers 1, 4, 7, 15 and Q4_K in 9, 12, as `use_more_bits` predicts for 16 layers); the 18 expert
+tensors are byte-identical to the stock Q4_K_M file. The file loads and runs (`llama-perplexity --kl-divergence`, row
+above; `llama-completion`). On the tiny model the size is meaningless (the 262k-vocab embedding and head dominate).
+
 ## 4. Running it
 
 ```bash
 scripts/llamacpp/build.sh cpu            # or cuda; -> submodules/llama.cpp/build-<kind>/bin (+ llama_logits)
 python submodules/llama.cpp/convert_hf_to_gguf.py <hf export> --outtype bf16 --outfile amb.gguf
-submodules/llama.cpp/build-cpu/bin/llama-quantize --tensor-type engram_table=q8_0 amb.gguf amb-Q4_K_M.gguf Q4_K_M
-llama-cli -m amb-Q4_K_M.gguf -c 2048 -ngl 99 --n-cpu-moe 30 -ot "engram_table=CPU" --jinja
+scripts/llamacpp/quantize_ship.sh amb.gguf amb-ship.gguf          # the release Q4 recipe (§3)
+llama-cli -m amb-ship.gguf -c 2048 -ngl 99 --n-cpu-moe 30 -ot "engram_table=CPU" --jinja
 ```
 
 Notes:
@@ -120,7 +150,7 @@ Export: MN5 `/gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_
 
 Script: `scripts/llamacpp/run_84b.sh {build,convert,quantize,kld,hf_greedy}`. Run it on a node with ≥ 400 GB RAM: an MN5 ACC node (512 GB + 4 H100) or a JUPITER node.
 
-**Blocker: disk.** ehpc533 scratch is over quota (implementation.md). `OUT` needs about 1 TB.
+**Blocker: disk.** ehpc533 scratch is over quota (implementation.md). `OUT` needs about 750 GB (BF16 + Q8_0 + release recipe + stock Q4_K_M).
 
 The steps:
 - `kld` runs at ctx 2048, below the sparse threshold, so llama.cpp's dense attention is exact there.
@@ -149,18 +179,23 @@ GGUF sizes (estimates):
 | Q4_K_M (Engram Q5_0) | ~49 GB | ~1.6 GB | 54.9 GB | **~106 GB** |
 | Q4_K_M + Engram Q4_0 | ~49 GB | ~1.6 GB | 44.9 GB | **~96 GB** |
 | Q4_0 | 45.9 GB | 1.4 GB | 44.9 GB | **~92 GB** |
+| **release recipe** (experts Q4_K_M, dense Q8_0, Engram Q4_0) | 49.5 GB | 2.6 GB | 44.9 GB | **~97 GB (90 GiB)** |
 
-**Where it runs (Q4_K_M; estimates, nothing measured).**
+The expert column of the Q4_K_M rows: 81.5 B params, gate / up at Q4_K (4.5 bpw), `ffn_down_exps` at Q6_K
+(6.56 bpw) in 25 of the 48 MoE layers, Q4_K in 23: 4.86 bpw, 49.5 GB. The release recipe is ~1 GB over stock Q4_K_M
+with Engram Q4_0 and ~9 GB under stock Q4_K_M (whose Engram tables fall back to Q5_0).
+
+**Where it runs (release recipe; estimates, nothing measured).**
 
 *A 24 GB GPU.*
-- On the GPU: the dense part (~1.6 GB), KV cache (12 KB per token: 6 layers × 2 × 2 heads × 256 × f16), CKDA states (44 MB per sequence) and compute buffers. That is about 4–5 GB, leaving about 18 GB for ~17 MoE layers' experts (1.03 GB each).
-- In RAM: the other ~31 layers' experts, about 32 GB.
+- On the GPU: the dense part (~2.6 GB at Q8_0 in the release recipe), KV cache (12 KB per token: 6 layers × 2 × 2 heads × 256 × f16), CKDA states (44 MB per sequence) and compute buffers. That is about 5–6 GB, leaving about 17 GB for ~16 MoE layers' experts (1.03 GB each).
+- In RAM: the other ~32 layers' experts, about 33 GB.
 - Engram tables: mmap. Page cache if there is RAM, otherwise SSD.
 - So a 64 GB-RAM desktop with a 24 GB GPU runs it.
 
-*A Mac with 128 GB unified memory* holds everything at Q4_K_M + Engram Q4_0 (96 GB).
+*A Mac with 128 GB unified memory* holds everything with the release recipe (~97 GB).
 
-*Comparison:* Qwen3.5-35B-A3B at Q4 is ~20 GB and fits a 24 GB GPU whole. **Our expert pool alone is ~49 GB at Q4.** On 24 GB GPUs we depend on expert offload. This is a real disadvantage for the "beat Qwen3.5-35B-A3B on consumer hardware" goal.
+*Comparison:* Qwen3.5-35B-A3B at Q4 is ~20 GB and fits a 24 GB GPU whole. **Our expert pool alone is ~49.5 GB at Q4.** On 24 GB GPUs we depend on expert offload. This is a real disadvantage for the "beat Qwen3.5-35B-A3B on consumer hardware" goal.
 
 **Speed (24 GB GPU + DDR5).** Per decoded token:
 - about 0.69 GB of active expert weights (5 × 48 × 4.7M at 4.84 bpw);

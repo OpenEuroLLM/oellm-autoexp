@@ -12,7 +12,9 @@ the production target is to beat Qwen3.5-35B-A3B at Q4.
   +0.0028, dense alone +0.0048 (attention +0.0017 from only 0.31 B params, CKDA +0.0015, shared experts +0.0006,
   embedding + head +0.0005, Engram ±0).
 - **Cheapest fix, no training: ship experts Q4_K_M and every other matrix Q8_0** (`llama-quantize --tensor-type`):
-  +0.0033 instead of +0.0073 (55 % of the gap gone) for ~+1 GB on a ~106 GB GGUF. This should be the release recipe.
+  +0.0033 instead of +0.0073 (55 % of the gap gone) for ~+1 GB. This is the release recipe:
+  `scripts/llamacpp/quantize_ship.sh` (Engram Q4_0; ~97 GB / 90 GiB for the 84B; exact invocation and tiny-model
+  check in `llama_cpp.md` §3).
 - **QAT** (implemented and tested, §3) then only has the experts' +0.003 left to win. It halves a model's own Q4 gap
   (tiny test −53 %, s3 −40 %), but costs about as much bf16 quality: the deployed Q4 loss moved by −0.0005 (tiny,
   worse) to +0.0009 (s3, better). Expected value on the 84B ≲ 0.001 nats for ~1-4 % step time while active.
@@ -180,9 +182,14 @@ with bf16 weights and with the experts fake-quantized (PTQ = the same code path,
 
 ## 5. Recommendation
 
-1. **Release recipe (no training, do it regardless):** experts Q4_K_M, all other matrices Q8_0, Engram tables Q4_0
-   (or Q5_0): `llama-quantize --tensor-type "attn_.*=q8_0" --tensor-type "ssm_.*=q8_0" ...` (exact names per the
-   fork's converter), measured +0.0033 vs +0.0073 for default Q4_K_M, ~+1 GB.
+1. **Release recipe (no training, do it regardless):** experts Q4_K_M, all other matrices Q8_0, Engram tables Q4_0,
+   measured +0.0033 vs +0.0073 for default Q4_K_M. Implemented as `scripts/llamacpp/quantize_ship.sh`
+   (also the `ship` variant of `quant_eval.sh` and the default of `run_84b.sh`):
+   `llama-quantize --tensor-type 'engram_table\.=q4_0' --tensor-type '^(?!.*_exps\.).*=q8_0'
+   --token-embedding-type q8_0 --output-tensor-type q8_0 in.gguf out.gguf Q4_K_M` (first matching regex wins; the
+   routed experts match none and keep the stock Q4_K_M rules, byte-identical to a stock Q4_K_M file). 84B size
+   ~97 GB (experts 49.5 GB at 4.86 bpw, dense 2.6 GB, Engram 44.9 GB), ~9 GB less than stock Q4_K_M with its
+   Q5_0 Engram fallback (`llama_cpp.md` §5). Checked tensor by tensor on the tiny model (`llama_cpp.md` §3).
 2. **QAT in the single anneal phase: optional, off by default.** The remaining expert gap is +0.003; QAT halves a
    model's own gap but costs a similar amount of bf16 loss (§3: tiny −0.0005, s3 +0.0009 at Q4 vs PTQ). If tried:
    routed + shared experts, `--qat-format q4_k_m` (Q6_K tensors skipped), over the last ~10 % of the anneal (low lr),

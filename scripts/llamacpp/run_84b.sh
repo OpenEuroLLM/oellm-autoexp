@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # The 84B ambitious export through llama.cpp: convert -> quantize -> KL divergence / perplexity against BF16 ->
 # greedy generations against HF. PREPARED, NOT RUN: needs a node with >= 400 GB RAM (the BF16 base, 327 GB, is read
-# through mmap; the quantized files are 90-175 GB) and ~1 TB of free disk. See docs/nucleus_hybrid_posttraining/llama_cpp.md.
+# through mmap; the quantized files are 97-175 GB) and ~750 GB of free disk. See docs/nucleus_hybrid_posttraining/llama_cpp.md.
 #
 #   scripts/llamacpp/run_84b.sh <step> ...      steps: build | convert | quantize | kld | hf_greedy | all
 #
 # Env:
 #   EXPORT  HF export dir   (default: the 105000 export on MN5 scratch)
-#   OUT     output dir      (BF16 327 GB + Q8_0 174 GB + Q4_K_M variants 96-136 GB each)
+#   OUT     output dir      (BF16 327 GB + Q8_0 174 GB + ship ~97 GB + stock Q4_K_M ~106 GB)
 #   TEXT    evaluation text (plain text; default: the HF export's README-free valid subset passed by the caller)
 #   KIND    cpu | cuda      (llama.cpp build; cuda offloads the dense part with NGL, experts stay on CPU unless NCMOE=0)
 #   PY      python with torch, safetensors, sentencepiece, numpy (the training image's python works:
@@ -17,7 +17,7 @@ STEP=${1:-all}
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 LC=$ROOT/submodules/llama.cpp
 EXPORT=${EXPORT:-/gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_105000}
-OUT=${OUT:?set OUT to a directory with ~1 TB free}
+OUT=${OUT:?set OUT to a directory with ~750 GB free}
 KIND=${KIND:-cuda}
 BIN=$LC/build-$KIND/bin
 PY=${PY:-python}
@@ -48,13 +48,11 @@ convert() {
 
 quantize() {
   local q=$BIN/llama-quantize
-  # Q8_0 everywhere (reference quant); Q4_K_M with the Engram tables at Q8_0 (default pick: 136 GB), Q5_0 (Q4_K_M's own
-  # fallback for 64-wide rows) and Q4_0 (smallest); Q4_0 everywhere
+  # the release recipe 'ship' (quantize_ship.sh: experts Q4_K_M, every other matrix Q8_0, Engram tables Q4_0; ~97 GB),
+  # Q8_0 everywhere (reference quant, 174 GB) and stock Q4_K_M (Engram tables fall back to Q5_0; ~106 GB) to compare
+  [ -f "$OUT/amb84b-ship.gguf" ]          || LLAMA_BIN=$BIN "$ROOT/scripts/llamacpp/quantize_ship.sh" "$OUT/amb84b-bf16.gguf" "$OUT/amb84b-ship.gguf" "$T"
   [ -f "$OUT/amb84b-Q8_0.gguf" ]          || $q "$OUT/amb84b-bf16.gguf" "$OUT/amb84b-Q8_0.gguf" Q8_0 "$T"
-  [ -f "$OUT/amb84b-Q4_K_M-eq8.gguf" ]    || $q --tensor-type engram_table=q8_0 "$OUT/amb84b-bf16.gguf" "$OUT/amb84b-Q4_K_M-eq8.gguf" Q4_K_M "$T"
   [ -f "$OUT/amb84b-Q4_K_M.gguf" ]        || $q "$OUT/amb84b-bf16.gguf" "$OUT/amb84b-Q4_K_M.gguf" Q4_K_M "$T"
-  [ -f "$OUT/amb84b-Q4_K_M-eq4.gguf" ]    || $q --tensor-type engram_table=q4_0 "$OUT/amb84b-bf16.gguf" "$OUT/amb84b-Q4_K_M-eq4.gguf" Q4_K_M "$T"
-  [ -f "$OUT/amb84b-Q4_0.gguf" ]          || $q "$OUT/amb84b-bf16.gguf" "$OUT/amb84b-Q4_0.gguf" Q4_0 "$T"
   ls -la "$OUT"/*.gguf
 }
 
@@ -62,7 +60,7 @@ kld() {
   : "${TEXT:?set TEXT to a plain-text evaluation file}"
   local ppl=("$BIN/llama-perplexity" -f "$TEXT" -c "$CTX" -b "$CTX" --chunks "$CHUNKS" -t "$T" -ngl "$NGL" --n-cpu-moe "$NCMOE")
   [ -f "$OUT/base.kld" ] || "${ppl[@]}" -m "$OUT/amb84b-bf16.gguf" --kl-divergence-base "$OUT/base.kld" 2>&1 | tee "$OUT/bf16.ppl.log"
-  for v in Q8_0 Q4_K_M-eq8 Q4_K_M Q4_K_M-eq4 Q4_0; do
+  for v in ship Q8_0 Q4_K_M; do
     "${ppl[@]}" -m "$OUT/amb84b-$v.gguf" --kl-divergence-base "$OUT/base.kld" --kl-divergence 2>&1 | tee "$OUT/$v.kld.log" | grep -E "Mean PPL\(Q\)|Mean +KLD|Same top p"
   done
 }
@@ -71,7 +69,7 @@ hf_greedy() {
   # HF (BF16 on the node's GPUs, the export's own placement: Engram tables pinned in host memory, 160 GB) against the
   # llama.cpp Q8_0 / Q4 files on the CPU (mmap; the BF16 file next to HF's host tables would exceed 512 GB):
   # teacher-forced logits and greedy continuations of the parity prompts
-  for v in Q8_0 Q4_K_M-eq8; do
+  for v in ship Q8_0; do
     LLAMA_NGL=0 $PY "$ROOT/scripts/llamacpp/parity.py" "$EXPORT" "$OUT/amb84b-$v.gguf" --hf-dtype bfloat16 --device-map auto \
       --gen 32 --chunks 512 --bin "$BIN/llama_logits" --json "$OUT/hf_vs_$v.json"
   done
