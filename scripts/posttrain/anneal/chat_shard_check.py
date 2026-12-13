@@ -82,7 +82,7 @@ def doc_stats(tokens: np.ndarray, levels: np.ndarray, lengths: np.ndarray) -> di
     base = (cs - step)[starts]
     depth = cs - base[doc]
     inside = (depth > 0) | (tgt & (t == END_THINK))
-    reason = tgt & inside & (t != THINK) & (t != END_THINK)
+    reason = tgt & inside & (t != THINK) & (t != END_THINK) & (t != NL)   # the empty block's "\n\n" = no reasoning
     answer = tgt & ~inside & (t != IM_END) & (t != EOS) & (t != NL)
     is_special = (t <= SPECIAL_MAX) | (t >= 262144)
     allowed = np.isin(t, list(ALLOWED_IN_TARGET))

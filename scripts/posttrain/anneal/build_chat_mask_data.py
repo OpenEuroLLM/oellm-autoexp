@@ -32,7 +32,10 @@ LIST OF CONVERSATIONS (a packed SFT line): each conversation is its own document
 Dropped (counted in the manifest): unparsable rows, no / empty assistant turn, a token straddling a loss span,
 conversations longer than --max-tokens (incl. the <bos> added at load time; default 65536: a conversation that
 fits one 64k sequence), fewer than --min-loss-tokens loss tokens, an assistant answer (visible content, not the
-reasoning) longer than --max-answer-chars (the hub's document-echo trap; 0 = off).
+reasoning) longer than --max-answer-chars (the hub's document-echo trap; 0 = off); and (unless --keep-bad-targets)
+a target with an unclosed <think> (a truncated trace: 65 % of OpenThoughts3's rows, 2026-12-13) or a control token of
+the tokenizer's added vocabulary other than <eos> <tool_call> </tool_call> <think> </think> <|im_end|> (literal
+"<tools>", "<|im_start|>", "<unk>" in assistant text).
 Mode flag (--mode-flag system, the default): a conversation whose assistant turns all reason ("think") or all
 carry the empty think block ("no_think") gets "/think" / "/no_think" as the last line of its system turn
 (oellm_autoexp/hf_export/chat_template.py apply_mode_flag; the template renders the same with mode_flag=True),
@@ -135,6 +138,10 @@ def _init(tokenizer: str, a: dict) -> None:
     hf = tok._tokenizer
     _W.update(mod=mod, tok=tok, eos=hf.eos_token_id, bos=hf.bos_token_id, a=a,
               think=hf.convert_tokens_to_ids("<think>"), end_think=hf.convert_tokens_to_ids("</think>"))
+    # control tokens a target may not contain: the added vocabulary minus the ones assistant turns legitimately emit
+    ok = {hf.convert_tokens_to_ids(t) for t in ("<tool_call>", "</tool_call>", "<think>", "</think>", "<|im_end|>")}
+    ok.add(hf.eos_token_id)
+    _W["bad_ids"] = np.array(sorted(set(hf.get_added_vocab().values()) - ok), np.int64)
 
 
 def encode(conv: list[dict]):
@@ -156,6 +163,12 @@ def encode(conv: list[dict]):
         return None, "too_long"
     if int((levels > 0).sum()) < a["min_loss_tokens"]:
         return None, "few_loss_tokens"
+    if not a.get("keep_bad_targets"):
+        tgt = tokens[levels > 0]
+        if int((tgt == _W["think"]).sum()) != int((tgt == _W["end_think"]).sum()):
+            return None, "unclosed_think"
+        if np.isin(tgt, _W["bad_ids"]).any():
+            return None, "control_token_in_target"
     return (tokens, levels), None
 
 
@@ -281,6 +294,8 @@ def main(argv=None) -> dict:
     ap.add_argument("--max-answer-chars", type=int, default=0,
                     help="drop conversations with a visible assistant answer longer than this (0 = off; "
                          "8000 for long-context sets: whole-document echoes)")
+    ap.add_argument("--keep-bad-targets", action="store_true",
+                    help="keep conversations whose target has an unclosed <think> or a stray control token")
     ap.add_argument("--valid-fraction", type=float, default=0.0, help="held out by a hash of the conversation id")
     ap.add_argument("--valid-max", type=int, default=0, help="stop holding out after this many (0 = no cap)")
     ap.add_argument("--limit", type=int, default=None, help="stop after this many rows per input file (tests)")
@@ -294,7 +309,8 @@ def main(argv=None) -> dict:
     weights = [0.0, 1.0] + ([a.think_weight] if a.think_weight != 1.0 else [])
     wargs = {"format": a.format, "system": a.system, "max_tokens": a.max_tokens,
              "min_loss_tokens": a.min_loss_tokens, "think_weight": a.think_weight,
-             "mode_flag": a.mode_flag, "mode_flag_omit": a.mode_flag_omit, "max_answer_chars": a.max_answer_chars}
+             "mode_flag": a.mode_flag, "mode_flag_omit": a.mode_flag_omit, "max_answer_chars": a.max_answer_chars,
+             "keep_bad_targets": a.keep_bad_targets}
     renderer_sha = hashlib.sha1(open(sft_build.SFT_TOKENIZER_PY, "rb").read()).hexdigest()
     prov = {"tokenizer": a.tokenizer, "renderer": "megatron sft_tokenizer chatml", "renderer_sha1": renderer_sha,
             "git": git_rev(), "think_weight": a.think_weight, "max_tokens": a.max_tokens,

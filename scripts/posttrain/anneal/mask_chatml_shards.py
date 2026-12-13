@@ -17,7 +17,9 @@ The rule = the SFT renderer's (build_chat_mask_data.py, Megatron sft_tokenizer c
   the "\\n" between two turns -> 0; every other token (text outside turns, the final <eos>) -> 1
 so a document without ChatML turns keeps weight 1 everywhere (the sidecar is a no-op for it), and a conversation
 rendered by build_chat_mask_data.py gets exactly that tool's mask (tests/unit/test_build_chat_mask_data.py).
-A turn left open at the document end (truncated) is treated as running to the end. Resumable: a view whose
+A turn left open at the document end (truncated) is treated as running to the end. A conversation whose target
+has an unclosed <think> (a truncated trace) or a stray control token (chat_shard_check.py's rule) gets weight 0 in
+every token (--keep-bad-targets: unchanged); the counts go to the .lossmask.json / summary. Resumable: a view whose
 .lossmask.json exists is skipped. A summary (docs with turns, masked token fraction per view) goes to
 <out-root>/mask_chatml_summary.tsv.
 """
@@ -41,6 +43,20 @@ _spec = importlib.util.spec_from_file_location(
     "oellm_loss_mask_sidecar", ROOT / "submodules/Megatron-LM/megatron/core/datasets/loss_mask_sidecar.py")
 sidecar = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(sidecar)
+_spec2 = importlib.util.spec_from_file_location("oellm_chat_shard_check", ROOT / "scripts/posttrain/anneal/chat_shard_check.py")
+shard_check = importlib.util.module_from_spec(_spec2)
+_spec2.loader.exec_module(shard_check)
+
+
+def zero_bad_docs(tokens: np.ndarray, lv: np.ndarray, doc_starts: np.ndarray) -> int:
+    """Set every weight of conversations with an unclosed <think> / stray control token in the target to 0;
+    returns their number."""
+    lengths = np.diff(np.r_[doc_starts, len(tokens)]).astype(np.int64)
+    st = shard_check.doc_stats(tokens, lv != 0, lengths)
+    bad = (st["unclosed"] > 0) | (st["stray"] > 0)
+    if bad.any():
+        lv[np.repeat(bad, lengths)] = 0
+    return int(bad.sum())
 
 _DTYPES = {1: np.uint8, 2: np.int8, 3: np.int16, 4: np.int32, 5: np.int64, 6: np.float64, 7: np.float32,
            8: np.uint16}
@@ -121,7 +137,7 @@ def link(src: str, dst: str) -> None:
 
 def mask_shard(args) -> dict:
     """Write the masked view of one shard (the whole .bin, in document-aligned chunks)."""
-    src, dst, ids, chunk_tokens = args
+    src, dst, ids, chunk_tokens, keep_bad = args
     if os.path.exists(dst + sidecar.META_SUFFIX):
         meta = json.load(open(dst + sidecar.META_SUFFIX))
         return {"view": dst, "skipped": True, **{k: meta.get(k) for k in ("docs_with_turns", "masked_fraction")}}
@@ -135,7 +151,7 @@ def mask_shard(args) -> dict:
     order = np.argsort(pointers // itemsize, kind="stable")
     starts = (pointers // itemsize)[order]
     w = sidecar.LossMaskWriter(dst + ".tmpmask", weights=[0.0, 1.0], bos_stored=False, drop_continued=True)
-    pos, docs_with_turns, masked = 0, 0, 0
+    pos, docs_with_turns, masked, zeroed = 0, 0, 0, 0
     i = 0
     while pos < total:
         j = i
@@ -151,6 +167,8 @@ def mask_shard(args) -> dict:
         if len(ds) == 0 or ds[0] != 0:
             ds = np.r_[0, ds]
         lv = mask_levels(toks, ds.astype(np.int64), ids)
+        if not keep_bad:
+            zeroed += zero_bad_docs(toks, lv, ds.astype(np.int64))
         has = np.add.reduceat((toks == ids["im_start"]).astype(np.int64), ds) > 0
         docs_with_turns += int(has.sum())
         masked += int((lv == 0).sum())
@@ -164,12 +182,13 @@ def mask_shard(args) -> dict:
     meta = {"format": sidecar.FORMAT, "num_tokens": int(total), "num_docs": int(len(lengths)),
             "weights": [0.0, 1.0], "bos_stored": False, "drop_continued": True, "source": src,
             "rule": "chatml-from-tokens", "docs_with_turns": docs_with_turns,
-            "masked_fraction": round(masked / max(1, total), 5)}
+            "masked_fraction": round(masked / max(1, total), 5), "zeroed_bad_target_docs": zeroed}
     tmp = dst + sidecar.META_SUFFIX + ".tmp"
     with open(tmp, "w") as f:
         json.dump(meta, f, indent=1)
     os.replace(tmp, dst + sidecar.META_SUFFIX)
-    return {"view": dst, "skipped": False, "docs_with_turns": docs_with_turns, "masked_fraction": meta["masked_fraction"]}
+    return {"view": dst, "skipped": False, "docs_with_turns": docs_with_turns, "masked_fraction": meta["masked_fraction"],
+            "zeroed_bad_target_docs": zeroed}
 
 
 def main(argv=None) -> list:
@@ -181,6 +200,8 @@ def main(argv=None) -> list:
                     help="glob of prefixes below --src-root (no .idx; ** allowed), repeatable")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--chunk-tokens", type=int, default=1 << 26)
+    ap.add_argument("--keep-bad-targets", action="store_true",
+                    help="keep the weights of conversations with an unclosed <think> / a stray control token")
     a = ap.parse_args(argv)
     ids = chatml_ids(a.tokenizer)
     src_root, out_root = a.src_root.rstrip("/"), a.out_root.rstrip("/")
@@ -188,7 +209,7 @@ def main(argv=None) -> list:
                                                                          recursive=True)})
     if not prefixes:
         raise SystemExit(f"no shards for {a.prefix_glob} below {src_root}")
-    jobs = [(p, out_root + p[len(src_root):], ids, a.chunk_tokens) for p in prefixes]
+    jobs = [(p, out_root + p[len(src_root):], ids, a.chunk_tokens, a.keep_bad_targets) for p in prefixes]
     if a.workers > 1:
         with Pool(a.workers) as pool:
             rows = list(pool.imap(mask_shard, jobs))
@@ -197,10 +218,11 @@ def main(argv=None) -> list:
     os.makedirs(out_root, exist_ok=True)
     with open(os.path.join(out_root, "mask_chatml_summary.tsv"), "a") as f:
         for r in rows:
-            f.write(f"{r['view']}\t{r.get('docs_with_turns')}\t{r.get('masked_fraction')}\n")
+            f.write(f"{r['view']}\t{r.get('docs_with_turns')}\t{r.get('masked_fraction')}\t"
+                    f"{r.get('zeroed_bad_target_docs')}\n")
     for r in rows:
         print(("[skip] " if r["skipped"] else "[done] ") + f"{r['view']}: docs with turns {r.get('docs_with_turns')}, "
-              f"masked {r.get('masked_fraction')}")
+              f"masked {r.get('masked_fraction')}, zeroed bad-target docs {r.get('zeroed_bad_target_docs')}")
     return rows
 
 

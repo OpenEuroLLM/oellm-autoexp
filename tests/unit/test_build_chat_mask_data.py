@@ -239,7 +239,7 @@ def test_mask_from_tokens_equals_the_renderer_mask(tmp_path):
         np.testing.assert_array_equal(lv, np.concatenate([m for _, m in docs]))
         # as a view: .bin/.idx linked, sidecar written, the source untouched
         view = str(tmp_path / "view" / f"in_{k:04d}_text_document")
-        r = MASKER.mask_shard((src, view, ids, 64))           # tiny chunks: documents cut across chunks
+        r = MASKER.mask_shard((src, view, ids, 64, False))           # tiny chunks: documents cut across chunks
         assert r["docs_with_turns"] == len(docs)
         np.testing.assert_array_equal(np.fromfile(view + ".lossmask", np.uint8), lv)
         assert os.path.samefile(view + ".bin", src + ".bin")
@@ -273,3 +273,20 @@ def test_max_answer_chars(tmp_path):
     rows = _rows() + [{"id": "g", "prompt": "Echo the document.", "response": "x" * 9000}]
     _, m = _run(tmp_path, "--max-answer-chars", "8000", rows=rows)
     assert m["dropped (this run; skipped shards not recounted)"].get("long_answer") == 1
+
+
+def test_bad_targets_dropped(tmp_path):
+    """Unclosed <think> (a truncated trace) and literal control tokens in the answer are dropped by default."""
+    rows = _rows() + [
+        {"id": "u", "messages": [{"role": "user", "content": "q"},
+                                 {"role": "assistant", "content": "<think>\nreasoning that never ends"}]},
+        {"id": "s", "messages": [{"role": "user", "content": "q"},
+                                 {"role": "assistant", "content": "call it: <tools>\n{}"}]},
+    ]
+    _, m = _run(tmp_path, rows=rows)
+    drops = m["dropped (this run; skipped shards not recounted)"]
+    assert drops.get("unclosed_think") == 1 and drops.get("control_token_in_target") == 1
+    assert m["train"]["docs"] == 6
+    (tmp_path / "keep").mkdir()
+    _, m = _run(tmp_path / "keep", "--keep-bad-targets", rows=rows)
+    assert m["train"]["docs"] == 8
