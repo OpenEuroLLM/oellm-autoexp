@@ -139,8 +139,10 @@ def test_apply_layout_overrides():
     assert PT.apply_layout(DP_SERVE, "auto") is DP_SERVE
     tppp = PT.apply_layout(DP_SERVE, "tppp")
     assert (tppp["tp"], tppp["pp"], tppp["dp"], tppp["ep"]) == (4, 2, 1, False)
-    dp = PT.apply_layout(TPPP_SERVE, "dp")
-    assert (dp["tp"], dp["pp"], dp["dp"], dp["ep"]) == (1, 1, 8, True)
+    dp2 = PT.apply_layout(TPPP_SERVE, "dp", 2)
+    assert (dp2["tp"], dp2["pp"], dp2["dp"], dp2["ep"]) == (1, 1, 8, True)
+    dp3 = PT.apply_layout(TPPP_SERVE, "dp", 3)
+    assert dp3["dp"] == 12 and dp3["ep"] is True
     with pytest.raises(SystemExit):
         PT.apply_layout(DP_SERVE, "tp8")
 

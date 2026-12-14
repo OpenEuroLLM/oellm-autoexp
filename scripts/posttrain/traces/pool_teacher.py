@@ -123,14 +123,19 @@ def pool_nodes() -> tuple[list[str], int]:
     return nodes, rank
 
 
-def apply_layout(serve: dict, layout: str) -> dict:
-    """Override the teacher's layout: "dp" keeps DP x EP, "tppp" forces TP4 x PP2 (arm (a) of
-    deepinfer_hopper.md §5.2: no cross-node DP store, but DSpark is refused with pipeline parallelism)."""
+def apply_layout(serve: dict, layout: str, nnodes: int = 1) -> dict:
+    """Override the teacher's layout.
+
+    "dp": data parallel x expert parallel, one DP rank per GPU (4 per node). More nodes mean more DP ranks, which
+    is also how the 192 GB of Engram tables get split: 2 nodes put ~189 GB of pinned host memory on each node,
+    which does not fit the node's commit limit (255 GiB, 72 GiB already committed), while 3 nodes need ~126 GB.
+    "tppp": TP4 x PP2 (arm (a) of deepinfer_hopper.md §5.2), no cross-node DP store, but DSpark is refused.
+    """
     if layout in ("", "auto"):
         return serve
     out = dict(serve)
     if layout == "dp":
-        out.update(tp=1, pp=1, dp=8, ep=True)
+        out.update(tp=1, pp=1, dp=4 * max(1, nnodes), ep=True)
     elif layout == "tppp":
         out.update(tp=4, pp=2, dp=1, ep=False)
     else:
@@ -320,11 +325,12 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--work (or WORK) is required for bench/generate")
     if not a.tag:
         a.tag = f"{a.mode}_{a.teacher}"
-    a.serve = apply_layout(teacher_serve(a.teacher, Path(a.teachers_yaml)), a.layout)
+    _nodes, _rank = pool_nodes()
+    a.serve = apply_layout(teacher_serve(a.teacher, Path(a.teachers_yaml)), a.layout, len(_nodes))
     if a.layout == "tppp" and a.spec:
         print("[pool_teacher] TP x PP refuses speculative decoding; ignoring --spec", flush=True)
         a.spec = ""
-    nodes, rank = pool_nodes()
+    nodes, rank = _nodes, _rank
     print(f"[pool_teacher] {a.teacher} engine {a.engine} rank {rank}/{len(nodes)} nodes {nodes}", flush=True)
     extra = shlex.split(a.extra_args or "")
     if a.mode == "serve":
