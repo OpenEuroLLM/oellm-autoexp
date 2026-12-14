@@ -122,6 +122,21 @@ def pool_nodes() -> tuple[list[str], int]:
     return nodes, rank
 
 
+def apply_layout(serve: dict, layout: str) -> dict:
+    """Override the teacher's layout: "dp" keeps DP x EP, "tppp" forces TP4 x PP2 (arm (a) of
+    deepinfer_hopper.md §5.2: no cross-node DP store, but DSpark is refused with pipeline parallelism)."""
+    if layout in ("", "auto"):
+        return serve
+    out = dict(serve)
+    if layout == "dp":
+        out.update(tp=1, pp=1, dp=8, ep=True)
+    elif layout == "tppp":
+        out.update(tp=4, pp=2, dp=1, ep=False)
+    else:
+        raise SystemExit(f"unknown layout {layout!r} (auto|dp|tppp)")
+    return out
+
+
 def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:
     """The parallel-layout flags for this rank (DP x EP, else tensor x pipeline)."""
     head = nodes[0]
@@ -279,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--work", default=os.environ.get("WORK", ""), help="output dir (bench json / generator records)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8200")))
     ap.add_argument("--spec", default=os.environ.get("SPEC", ""), help='"" or dspark5')
+    ap.add_argument("--layout", default=os.environ.get("LAYOUT", "auto"), choices=("auto", "dp", "tppp"),
+                    help="override the teachers.yaml layout: dp (DP x EP) or tppp (TP4 x PP2)")
     ap.add_argument("--wait-s", type=int, default=int(os.environ.get("WAIT_S", "5400")))
     ap.add_argument("--teachers-yaml", default=str(TEACHERS_YAML))
     # bench
@@ -297,7 +314,10 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--work (or WORK) is required for bench/generate")
     if not a.tag:
         a.tag = f"{a.mode}_{a.teacher}"
-    a.serve = teacher_serve(a.teacher, Path(a.teachers_yaml))
+    a.serve = apply_layout(teacher_serve(a.teacher, Path(a.teachers_yaml)), a.layout)
+    if a.layout == "tppp" and a.spec:
+        print("[pool_teacher] TP x PP refuses speculative decoding; ignoring --spec", flush=True)
+        a.spec = ""
     nodes, rank = pool_nodes()
     print(f"[pool_teacher] {a.teacher} engine {a.engine} rank {rank}/{len(nodes)} nodes {nodes}", flush=True)
     if a.mode == "serve":

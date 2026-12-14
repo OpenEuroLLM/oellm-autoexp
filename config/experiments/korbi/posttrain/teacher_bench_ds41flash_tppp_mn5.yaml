@@ -1,0 +1,52 @@
+# @package _global_
+# Teacher decode benchmark for ds41flash_tppp (teachers.yaml serve:), as a POOL RUN on the main training's buffer nodes.
+# Arm (a) of deepinfer_hopper.md §5.2: TP4 x PP2 instead of DP8 x EP. No cross-node DP store (the DP bench died
+# with a DistNetworkError in the TCPStore at 12:46), and DSpark is refused with pipeline parallelism, so this arm
+# measures the no-speculation baseline that arm (b) has to beat.
+# ENGINE=teacher: the upstream vLLM 0.35 teacher env, which deepinfer_hopper.md §5.2 recommends for DeepSeek too
+# (Hopper Humming W4A8 experts + sparse-MLA kernels). The fork path failed to leave KV memory after the weights
+# ("No available memory for the cache blocks", 11:04). Reads the weights,
+# layout and engine flags from teachers.yaml, so only the node count and the run's wall clock live here.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  teacher: ds41flash
+  layout: tppp
+  engine: teacher
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/gen_v0
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces/scripts/posttrain/traces/pool_teacher.py
+  nodes: 2
+  time: "08:00:00"
+  levels: "8,32,64"
+  tokens: 512
+  tag: bench_ds41flash_tppp
+
+backend:
+  command: ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout} --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
+
+job:
+  name: teacher_bench_ds41flash_tppp
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 5400
+  metadata:
+    pool_priority: 500
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+
+stage: posttrain

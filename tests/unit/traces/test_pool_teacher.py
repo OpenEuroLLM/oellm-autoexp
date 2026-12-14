@@ -133,3 +133,13 @@ def test_pool_nodes_falls_back_to_the_hostname(monkeypatch):
     monkeypatch.setenv("HOSTNAME", "as07r5b11.local")
     nodes, rank = PT.pool_nodes()
     assert nodes == ["as07r5b11"] and rank == 0
+
+
+def test_apply_layout_overrides():
+    assert PT.apply_layout(DP_SERVE, "auto") is DP_SERVE
+    tppp = PT.apply_layout(DP_SERVE, "tppp")
+    assert (tppp["tp"], tppp["pp"], tppp["dp"], tppp["ep"]) == (4, 2, 1, False)
+    dp = PT.apply_layout(TPPP_SERVE, "dp")
+    assert (dp["tp"], dp["pp"], dp["dp"], dp["ep"]) == (1, 1, 8, True)
+    with pytest.raises(SystemExit):
+        PT.apply_layout(DP_SERVE, "tp8")
