@@ -1,5 +1,8 @@
 # @package _global_
 # Teacher decode benchmark for minimax_m31flash (teachers.yaml serve:), as a POOL RUN on the main training's buffer nodes.
+# Layout: DP x EP (one rank per GPU), NOT the teachers.yaml TP x PP: PP over NCCL hangs on MN5
+# (MiniMax TP4xPP2 produced nothing for 23 min after the weights loaded; the env reports
+# 'PP copy engines are not usable: no IMEX channel').
 # ENGINE=teacher (upstream vLLM 0.35 teacher env: these architectures need >= 0.34 / 0.35). Reads the weights,
 # layout and engine flags from teachers.yaml, so only the node count and the run's wall clock live here.
 defaults:
@@ -12,6 +15,7 @@ defaults:
 
 aux:
   teacher: minimax_m31flash
+  layout: dp
   engine: teacher
   work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/gen_v0
   port: 8200
@@ -25,7 +29,7 @@ aux:
   tag: bench_minimax_m31flash
 
 backend:
-  command: ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
+  command: ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout} --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
 
 job:
   name: teacher_bench_minimax_m31flash
