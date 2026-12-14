@@ -50,6 +50,10 @@ EOF
 
 if [ "$ENGINE" = teacher ]; then
   SETUP='source scripts/korbi/vllm/setup_vllm_teacher.sh'; PYVAR='$TEACHER_PY'
+  # 0.35 auto-enables NUMA binding on multi-NUMA nodes and then asserts that spawn's executable is its
+  # numa_wrapper.sh; with the uv venv (/usr/bin/python3 base) that assert fires ("Executable was changed during
+  # NUMA binding context"). NUMA binding buys nothing for a benchmark, so switch it off.
+  ENGINE_ARGS="$ENGINE_ARGS --no-numa-bind"
 else
   SETUP='source scripts/korbi/vllm/setup_vllm_uv.sh'; PYVAR='$INFER_PY'
 fi
