@@ -49,9 +49,9 @@ EOF
 )" || { echo "[bench] cannot read the teacher's serve block"; exit 2; }
 
 if [ "$ENGINE" = teacher ]; then
-  SETUP='source scripts/korbi/vllm/setup_vllm_teacher.sh'; PYVAR='\$TEACHER_PY'
+  SETUP='source scripts/korbi/vllm/setup_vllm_teacher.sh'; PYVAR='$TEACHER_PY'
 else
-  SETUP='source scripts/korbi/vllm/setup_vllm_uv.sh'; PYVAR='\$INFER_PY'
+  SETUP='source scripts/korbi/vllm/setup_vllm_uv.sh'; PYVAR='$INFER_PY'
 fi
 
 PAR=""
