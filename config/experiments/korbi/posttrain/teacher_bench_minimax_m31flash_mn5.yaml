@@ -1,0 +1,45 @@
+# @package _global_
+# Teacher decode benchmark for minimax_m31flash (teachers.yaml serve:), as a POOL RUN on the main training's buffer nodes.
+# ENGINE=teacher (upstream vLLM 0.35 teacher env: these architectures need >= 0.34 / 0.35). Reads the weights,
+# layout and engine flags from teachers.yaml, so only the node count and the run's wall clock live here.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  teacher: minimax_m31flash
+  engine: teacher
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/gen_v0
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces
+  script: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/teacher_bench_pool_mn5.sh
+  nodes: 2
+  time: "08:00:00"
+  levels: "8,32,64"
+  tokens: 512
+  tag: bench_minimax_m31flash
+
+backend:
+  command: TEACHER=${aux.teacher} ENGINE=${aux.engine} WORK=${aux.work} PORT=${aux.port} REPO=${aux.repo} LEVELS=${aux.levels} TOKENS=${aux.tokens} TAG=${aux.tag} bash ${aux.script}
+
+job:
+  name: teacher_bench_minimax_m31flash
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 5400
+  metadata:
+    pool_priority: 500
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+
+stage: posttrain
