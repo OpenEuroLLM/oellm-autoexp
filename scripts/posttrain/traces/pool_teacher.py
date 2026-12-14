@@ -34,6 +34,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import Sequence
 
 # REPO lets a staged copy (outside the checkout) still resolve config/ and scripts/ from a snapshot
 ROOT = Path(os.environ.get("REPO") or Path(__file__).resolve().parents[3])
@@ -160,7 +161,7 @@ def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:
 
 
 def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int,
-                spec: str = "") -> list[str]:
+                spec: str = "", extra: Sequence[str] = ()) -> list[str]:
     """The ``vllm serve`` argv (no container, no shell). JSON arguments stay single elements."""
     argv = ["-m", "vllm.entrypoints.cli.main", "serve", str(MODELS / serve["weights"]),
             "--served-model-name", "teacher", "--host", "0.0.0.0", "--port", str(port),
@@ -171,12 +172,13 @@ def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int
     elif spec:
         raise SystemExit(f"unknown spec {spec!r}")
     argv += serve["args"]
+    argv += list(extra)          # after the teacher's own flags, so a sweep can override them
     if engine == "teacher":
         argv.append("--no-numa-bind")
     return argv
 
 
-def container_argv(engine: str, serve_argv: list[str]) -> list[str]:
+def container_argv(engine: str, serve_argv: Sequence[str]) -> list[str]:
     """singularity exec ... bash -c 'source <setup> && exec "$@"' bash <serve_argv...>.
 
     bash only sources the setup script (it exports $INFER_PY / $TEACHER_PY and the vLLM paths); the command
@@ -216,19 +218,21 @@ def wait_models(url: str, timeout_s: int, proc: subprocess.Popen | None = None) 
     raise SystemExit(f"server did not answer on {url} within {timeout_s}s")
 
 
-def _serve_headless(serve: dict, nodes: list[str], rank: int, engine: str, port: int, spec: str) -> int:
+def _serve_headless(serve: dict, nodes: list[str], rank: int, engine: str, port: int, spec: str,
+                    extra: Sequence[str] = ()) -> int:
     """Rank > 0: run the headless engines in the foreground."""
-    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec))
+    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec, extra))
     print(f"[pool_teacher] rank {rank}: headless", flush=True)
     return subprocess.call(argv, env=_env(serve))
 
 
-def _serve_with(callback, serve: dict, nodes, rank, engine, port, spec, wait_s) -> int:
+def _serve_with(callback, serve: dict, nodes, rank, engine, port, spec, wait_s,
+                extra: Sequence[str] = ()) -> int:
     """Rank 0: serve in the background, run callback(url), then stop the server."""
     if rank > 0:
-        return _serve_headless(serve, nodes, rank, engine, port, spec)
+        return _serve_headless(serve, nodes, rank, engine, port, spec, extra)
     url = f"http://{nodes[0]}:{port}"
-    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec))
+    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec, extra))
     print(f"[pool_teacher] rank 0: serving {serve['weights']} on {url}", flush=True)
     proc = subprocess.Popen(argv, env=_env(serve))
     try:
@@ -296,6 +300,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--spec", default=os.environ.get("SPEC", ""), help='"" or dspark5')
     ap.add_argument("--layout", default=os.environ.get("LAYOUT", "auto"), choices=("auto", "dp", "tppp"),
                     help="override the teachers.yaml layout: dp (DP x EP) or tppp (TP4 x PP2)")
+    ap.add_argument("--extra-args", default=os.environ.get("EXTRA_ARGS", ""),
+                    help="extra vLLM flags, appended after the teacher's own (a sweep can override them)")
     ap.add_argument("--wait-s", type=int, default=int(os.environ.get("WAIT_S", "5400")))
     ap.add_argument("--teachers-yaml", default=str(TEACHERS_YAML))
     # bench
@@ -320,11 +326,12 @@ def main(argv: list[str] | None = None) -> int:
         a.spec = ""
     nodes, rank = pool_nodes()
     print(f"[pool_teacher] {a.teacher} engine {a.engine} rank {rank}/{len(nodes)} nodes {nodes}", flush=True)
+    extra = shlex.split(a.extra_args or "")
     if a.mode == "serve":
         if rank > 0:
-            return _serve_headless(a.serve, nodes, rank, a.engine, a.port, a.spec)
+            return _serve_headless(a.serve, nodes, rank, a.engine, a.port, a.spec, extra)
         url = f"http://{nodes[0]}:{a.port}"
-        argv = container_argv(a.engine, engine_argv(a.serve, nodes, rank, a.engine, a.port, a.spec))
+        argv = container_argv(a.engine, engine_argv(a.serve, nodes, rank, a.engine, a.port, a.spec, extra))
         proc = subprocess.Popen(argv, env=_env(a.serve))
         try:
             print(f"[pool_teacher] up after {wait_models(url, a.wait_s, proc):.0f} s at {url}", flush=True)
@@ -332,8 +339,10 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             proc.send_signal(signal.SIGTERM)
     if a.mode == "bench":
-        return _serve_with(lambda url: _bench(url, a), a.serve, nodes, rank, a.engine, a.port, a.spec, a.wait_s)
-    return _serve_with(lambda url: _generate(url, a), a.serve, nodes, rank, a.engine, a.port, a.spec, a.wait_s)
+        return _serve_with(lambda url: _bench(url, a), a.serve, nodes, rank, a.engine, a.port, a.spec,
+                           a.wait_s, extra)
+    return _serve_with(lambda url: _generate(url, a), a.serve, nodes, rank, a.engine, a.port, a.spec,
+                       a.wait_s, extra)
 
 
 if __name__ == "__main__":

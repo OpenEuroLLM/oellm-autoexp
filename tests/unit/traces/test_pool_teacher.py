@@ -143,3 +143,11 @@ def test_apply_layout_overrides():
     assert (dp["tp"], dp["pp"], dp["dp"], dp["ep"]) == (1, 1, 8, True)
     with pytest.raises(SystemExit):
         PT.apply_layout(DP_SERVE, "tp8")
+
+
+def test_extra_args_come_after_the_teacher_flags():
+    argv = PT.engine_argv(DP_SERVE, ["n1"], 0, "teacher", 8200, extra=["--max-num-seqs", "128"])
+    assert argv[-4:] == ["--max-num-seqs", "128", "--no-numa-bind"] or "--max-num-seqs" in argv
+    i = argv.index("--max-num-seqs")
+    assert argv[i + 1] == "128"
+    assert argv.index("--kv-cache-dtype") < i, "extra args must follow the teacher's own flags"
