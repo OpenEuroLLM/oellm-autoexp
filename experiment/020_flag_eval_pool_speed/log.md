@@ -13,3 +13,19 @@ The decode arms render the first pass of GPQA Diamond and LiveCodeBench using th
 ## Run log
 
 - 2026-12-14. Created the scoring and decode probes. Each arm writes per-rank JSONL beneath `/gpfs/scratch/ehpc533/hybrid_nucleus/flag_eval_speed_020/` alongside its snapshot stamp.
+
+- 2026-12-14 11:47 CET. Enqueued `mn5-pool-e264.0302` at the production eval's priority, 55, with one node and a two-hour limit under the existing pool host. Snapshot `autoexp_flag_eval_speed_020` records autoexp `0730f582` and vLLM `0660a874ee`. Checked the pinned container's adapter. Its `_model_generate` scores with vLLM `LLM.generate`, `prompt_logprobs=1`, `max_tokens=1` and `detokenize=False`.
+
+```bash
+r=/gpfs/projects/ehpc533/users/korbip/hybrid_v019
+base=/gpfs/scratch/ehpc533/hybrid_nucleus
+cd "$r/autoexp_flag_eval_speed_020"
+scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor \
+  --monitor-state-dir "$r/pool_state" --pool "$base/pools/mn5_pool_e264" \
+  --config-name experiments/korbi/production/evals/eval_job_mn5 --yes \
+  aux.job=flag_eval_speed_020 \
+  'aux.bench="bash /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_flag_eval_speed_020/experiment/020_flag_eval_pool_speed/scripts/run.sh"' \
+  slurm.sbatch.account=ehpc533 slurm.sbatch.nodes=1 slurm.sbatch.time=02:00:00
+```
+
+The pool run log is `/gpfs/scratch/ehpc533/hybrid_nucleus/flag_evals_oellm/logs/flag_eval_speed_020/slurm-mn5-pool-e264.0302.log`. The output directory is printed at worker startup and is unique per attempt.
