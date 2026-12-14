@@ -25,9 +25,14 @@ teachers:
       weights: DeepSeek-V4.1-Flash-1017
       mn5_nodes: 2
       jupiter_nodes: 1              # 384 GB with the 196B Engram on CPU (cpu_offload), tight; 2 comfortable
-      layout: {data_parallel_size: 8, enable_expert_parallel: true}   # alt: tensor 4 x pipeline 2
+      # DP8 x EP: with TP=1 every DP rank would otherwise hold a FULL copy of the 203 GB Engram tables
+    # (4 ranks/node x 203 GB = 812 GB > node RAM; as07r5b14 died that way on the first full load,
+    # 2026-12-14T09:15). embedding_across_dp shards them over all DP ranks -> ~25 GB/rank, ~101 GB/node.
+    # dp_shared_memory (one copy per node, no per-step collectives) needs /dev/shm to hold the tables, which
+    # the container's /dev/shm does not ("Insufficient space in /dev/shm for Engram").
+    layout: {data_parallel_size: 8, enable_expert_parallel: true}   # alt: tensor 4 x pipeline 2
       args: >-
-        --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true}' --max-num-batched-tokens 8192
+        --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true,"embedding_across_dp":true}' --max-num-batched-tokens 8192
         --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41
         --language-model-only --kv-cache-dtype fp8 --max-model-len 65536
       env: {VLLM_USE_V2_MODEL_RUNNER: "1", VLLM_ENGINE_READY_TIMEOUT_S: "3600",
