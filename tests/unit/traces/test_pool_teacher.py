@@ -71,7 +71,8 @@ def test_engram_and_spec_json_are_single_argv_elements():
 def test_engine_chooses_python_variable_and_numa_flag():
     fork = PT.engine_argv(DP_SERVE, ["n1", "n2"], 0, "fork", 8200)
     teacher = PT.engine_argv(DP_SERVE, ["n1", "n2"], 0, "teacher", 8200)
-    assert fork[0] == "$INFER_PY" and teacher[0] == "$TEACHER_PY"
+    assert fork[:3] == ["-m", "vllm.entrypoints.cli.main", "serve"]
+    assert not any("$" in a for a in fork), "no shell variable may travel as argv"
     assert "--no-numa-bind" not in fork
     assert teacher[-1] == "--no-numa-bind"
 
@@ -86,7 +87,8 @@ def test_container_argv_hands_the_command_over_as_positional_parameters(monkeypa
     serve = PT.engine_argv(TPPP_SERVE, ["a", "b", "c", "d"], 1, "teacher", 8300)
     argv = PT.container_argv("teacher", serve)
     assert argv[:6] == ["/usr/bin/singularity", "exec", "--nv", "-B", "/gpfs", str(PT.SIF)]
-    assert argv[6:9] == ["bash", "-c", "source scripts/korbi/vllm/setup_vllm_teacher.sh && exec \"$@\""]
+    assert argv[6] == "bash" and argv[7] == "-c"
+    assert argv[8] == 'source scripts/korbi/vllm/setup_vllm_teacher.sh && exec "${TEACHER_PY}" "$@"'
     assert argv[9] == "bash"
     assert argv[10:] == serve  # verbatim, no re-quoting
 

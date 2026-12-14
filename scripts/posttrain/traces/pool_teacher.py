@@ -64,7 +64,8 @@ SETUP = {
     "fork": "scripts/korbi/vllm/setup_vllm_uv.sh",
     "teacher": "scripts/korbi/vllm/setup_vllm_teacher.sh",
 }
-PY_VAR = {"fork": "$INFER_PY", "teacher": "$TEACHER_PY"}
+# the setup script exports these; the inner bash expands them, so they must NOT travel as argv
+PY_VAR = {"fork": "INFER_PY", "teacher": "TEACHER_PY"}
 
 DSPARK = {
     "method": "dspark",
@@ -146,7 +147,7 @@ def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:
 def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int,
                 spec: str = "") -> list[str]:
     """The ``vllm serve`` argv (no container, no shell). JSON arguments stay single elements."""
-    argv = [PY_VAR[engine], "-m", "vllm.entrypoints.cli.main", "serve", str(MODELS / serve["weights"]),
+    argv = ["-m", "vllm.entrypoints.cli.main", "serve", str(MODELS / serve["weights"]),
             "--served-model-name", "teacher", "--host", "0.0.0.0", "--port", str(port),
             "--gpu-memory-utilization", "0.90"]
     argv += parallel_argv(serve, nodes, rank)
@@ -166,7 +167,9 @@ def container_argv(engine: str, serve_argv: list[str]) -> list[str]:
     bash only sources the setup script (it exports $INFER_PY / $TEACHER_PY and the vLLM paths); the command
     itself arrives as positional parameters, so nothing is re-parsed by a shell.
     """
-    inner = f"source {SETUP[engine]} && exec \"$@\""
+    # the interpreter is named here, not passed in: a positional parameter is not expanded again, so
+    # "$TEACHER_PY" as an argv element would exec a file literally called $TEACHER_PY (exit 127)
+    inner = f'source {SETUP[engine]} && exec "${{{PY_VAR[engine]}}}" "$@"'
     sing = pick_singularity()
     if sing:
         return [sing, "exec", "--nv", "-B", "/gpfs", str(SIF), "bash", "-c", inner, "bash", *serve_argv]
