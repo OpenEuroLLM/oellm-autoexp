@@ -258,12 +258,21 @@ def _serve_with(callback, serve: dict, nodes, rank, engine, port, spec, wait_s,
 
 
 def _bench(url: str, args) -> int:
+    """bench_client needs transformers for the teacher's tokenizer; the autoexp env has none, the container does."""
     out = Path(args.work) / f"{args.tag}.bench.json"
-    argv = [str(PY), str(ROOT / "scripts/posttrain/infer/bench_client.py"), "--url", url,
-            "--tokenizer", str(MODELS / args.serve["weights"]), "--levels", args.levels,
+    client = str(ROOT / "scripts/posttrain/infer/bench_client.py")
+    tail = ["--url", url, "--tokenizer", str(MODELS / args.serve["weights"]), "--levels", args.levels,
             "--max-tokens", str(args.tokens), "--out", str(out)]
+    sing = pick_singularity()
+    env = dict(os.environ)
+    env.setdefault("HF_HOME", str(Path(args.work) / "hf_home"))
+    env.setdefault("HF_HUB_OFFLINE", "1")
+    if sing:
+        argv = [sing, "exec", "--nv", "-B", "/gpfs", str(SIF), "python3", client, *tail]
+    else:
+        argv = [str(PY), client, *tail]
     print(f"[pool_teacher] bench -> {out}", flush=True)
-    return subprocess.call(argv)
+    return subprocess.call(argv, env=env)
 
 
 def _generate(url: str, args) -> int:

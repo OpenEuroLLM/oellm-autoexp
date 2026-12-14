@@ -161,3 +161,21 @@ def test_engram_across_dp_is_a_python_dict_not_a_shell_string():
     i = len(argv) - 1 - argv[::-1].index("--engram-config")
     assert json.loads(argv[i + 1]) == {"cpu_offload": True, "dp_shared_memory": False, "embedding_across_dp": True}
     assert not any("'" in a for a in argv)
+
+
+def test_bench_runs_in_the_container_where_transformers_exists(monkeypatch, tmp_path):
+    monkeypatch.setattr(PT, "pick_singularity", lambda exists=None: "/usr/bin/singularity")
+    seen = {}
+
+    def fake_call(argv, env=None):
+        seen["argv"] = argv
+        return 0
+
+    monkeypatch.setattr(PT.subprocess, "call", fake_call)
+    a = type("A", (), {"work": str(tmp_path), "tag": "t", "levels": "8", "tokens": "16",
+                       "serve": {"weights": "W"}})()
+    assert PT._bench("http://h:8200", a) == 0
+    argv = seen["argv"]
+    assert argv[0] == "/usr/bin/singularity" and "python3" in argv
+    assert argv[argv.index("--tokenizer") + 1] == str(PT.MODELS / "W")
+    assert (tmp_path / "t.bench.json").as_posix().endswith("t.bench.json")
