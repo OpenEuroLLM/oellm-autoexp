@@ -27,6 +27,7 @@ import json
 import os
 import shutil
 import shlex
+import socket
 import signal
 import subprocess
 import sys
@@ -148,13 +149,27 @@ def apply_layout(serve: dict, layout: str, nnodes: int = 1) -> dict:
     return out
 
 
+def head_address(host: str, resolve=None) -> str:
+    """The head node's routable address for the DP rendezvous.
+
+    The pool renders MASTER_ADDR through `nslookup ... | grep Address` for the same reason: a bare hostname can
+    resolve to an address the other node cannot reach, and the DP store then dies with DistNetworkError.
+    """
+    resolve = resolve or socket.gethostbyname
+    try:
+        ip = resolve(host)
+    except OSError:
+        return host
+    return ip if ip and ip.count(".") == 3 else host
+
+
 def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:
     """The parallel-layout flags for this rank (DP x EP, else tensor x pipeline)."""
     head = nodes[0]
     if serve["dp"] > 1:
         argv = ["--data-parallel-size", str(serve["dp"]),
                 "--data-parallel-size-local", "4",
-                "--data-parallel-address", head,
+                "--data-parallel-address", head_address(head),
                 "--data-parallel-rpc-port", "13345"]
         if serve["ep"]:
             argv.append("--enable-expert-parallel")

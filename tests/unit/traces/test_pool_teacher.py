@@ -185,3 +185,19 @@ def test_engram_override_replaces_the_teacher_config():
     argv = PT.engine_argv(DP_SERVE, ["n1", "n2"], 0, "fork", 8200, extra=extra)
     assert argv.count("--engram-config") == 1
     assert json.loads(argv[argv.index("--engram-config") + 1])["embedding_across_dp"] is True
+
+
+def test_head_address_resolves_to_an_ip(monkeypatch):
+    assert PT.head_address("as07r5b11", resolve=lambda h: "10.1.2.3") == "10.1.2.3"
+    assert PT.head_address("as07r5b11", resolve=lambda h: "not-an-ip") == "as07r5b11"
+
+    def boom(h):
+        raise OSError("nope")
+
+    assert PT.head_address("as07r5b11", resolve=boom) == "as07r5b11"
+
+
+def test_dp_address_is_the_resolved_ip(monkeypatch):
+    monkeypatch.setattr(PT, "head_address", lambda h, resolve=None: "10.9.9.9")
+    got = PT.parallel_argv(DP_SERVE, ["as07r5b11", "as07r5b20"], 1)
+    assert got[got.index("--data-parallel-address") + 1] == "10.9.9.9"
