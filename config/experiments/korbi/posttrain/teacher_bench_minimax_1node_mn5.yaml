@@ -1,0 +1,49 @@
+# @package _global_
+# MiniMax-M3.1-Flash on ONE node (DP4 x EP4). No cross-node DP store (every 2-node DP run died with
+# c10::DistNetworkError) and no pipeline hand-off (TP x PP hangs: 'no IMEX channel'). 236 GB over 4 GPUs is
+# 59 GB per GPU, so the benchmark runs a short context to leave room for KV:
+# --max-model-len 4096 --max-num-batched-tokens 1024 --gpu-memory-utilization 0.98.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  teacher: minimax_m31flash
+  engine: teacher
+  layout: dp
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/gen_v0
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces/scripts/posttrain/traces/pool_teacher.py
+  nodes: 1
+  time: "06:00:00"
+  levels: "8,32,64"
+  tokens: 512
+  tag: bench_minimax_1node
+  extra_args: --max-model-len 4096 --max-num-batched-tokens 1024 --gpu-memory-utilization 0.98
+
+backend:
+  command: ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout} --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag} --extra-args "${aux.extra_args}"
+
+job:
+  name: teacher_bench_minimax_1node
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 3600
+  metadata:
+    pool_priority: 500
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+
+stage: posttrain

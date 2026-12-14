@@ -209,15 +209,17 @@ def _merge_flags(base: Sequence[str], extra: Sequence[str]) -> list[str]:
 def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int,
                 spec: str = "", extra: Sequence[str] = ()) -> list[str]:
     """The ``vllm serve`` argv (no container, no shell). JSON arguments stay single elements."""
-    argv = ["-m", "vllm.entrypoints.cli.main", "serve", str(MODELS / serve["weights"]),
+    base = ["-m", "vllm.entrypoints.cli.main", "serve", str(MODELS / serve["weights"]),
             "--served-model-name", "teacher", "--host", "0.0.0.0", "--port", str(port),
             "--gpu-memory-utilization", "0.90"]
-    argv += parallel_argv(serve, nodes, rank)
+    argv = base + parallel_argv(serve, nodes, rank)
     if spec == "dspark5":
         argv += ["--speculative-config", json.dumps(DSPARK, separators=(",", ":"))]
     elif spec:
         raise SystemExit(f"unknown spec {spec!r}")
-    argv += _merge_flags(serve["args"], extra)   # extra replaces a flag of the same name
+    # a teacher flag (or a sweep override) replaces the base default of the same name, so vLLM never sees a
+    # duplicate ("Found duplicate keys --gpu-memory-utilization")
+    argv = _merge_flags(argv, _merge_flags(serve["args"], extra))
     if engine == "teacher":
         argv.append("--no-numa-bind")
     return argv
