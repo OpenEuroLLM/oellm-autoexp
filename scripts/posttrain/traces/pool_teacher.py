@@ -1,0 +1,299 @@
+#!/usr/bin/env python3
+"""Serve a teacher of ``teachers.yaml`` inside a pool run, then benchmark it or generate synthetic data.
+
+    # inside a pool step (rank 0 serves, rank > 0 runs the headless engines)
+    python scripts/posttrain/traces/pool_teacher.py bench    --teacher ds41flash --tag bench_ds41flash
+    python scripts/posttrain/traces/pool_teacher.py generate --teacher ds41flash --work .../gen_v0
+    python scripts/posttrain/traces/pool_teacher.py serve    --teacher minimax_m31flash   # just serve, print URL
+
+Everything the shell version had to quote — the ``--engram-config`` JSON, the DSpark
+``--speculative-config`` JSON, the engine flags of the teacher's ``serve.args`` — is one argv element here, so
+there is no second round of quoting to get wrong.
+
+Layout and engine come from the teacher's ``serve:`` block:
+  * ``layout.data_parallel_size > 1`` -> DP x EP (one API server on rank 0, headless DP ranks elsewhere);
+  * otherwise tensor x pipeline with ``--nnodes/--node-rank/--master-addr``.
+  * ``--engine fork`` (our vLLM 0.32, ``setup_vllm_uv.sh``) or ``teacher`` (upstream 0.35,
+    ``setup_vllm_teacher.sh``; adds ``--no-numa-bind`` because 0.35's NUMA assert fails inside the uv venv).
+
+The container is entered once per node; bash only sources the setup script and execs the argv we hand it
+(``bash -c 'source ... && exec "$@"'``), so no model path, JSON or flag is ever interpolated into a shell string.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+# REPO lets a staged copy (outside the checkout) still resolve config/ and scripts/ from a snapshot
+ROOT = Path(os.environ.get("REPO") or Path(__file__).resolve().parents[3])
+
+HYBRID_ENV = Path("/gpfs/projects/ehpc533/users/korbip/hybrid_v019")
+MODELS = Path(os.environ.get("MODELS", "/gpfs/projects/ehpc533/users/korbip/models"))
+SIF = Path(os.environ.get(
+    "SIF", str(HYBRID_ENV / "container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif")))
+TEACHERS_YAML = ROOT / "config/posttrain/traces/teachers.yaml"
+SYNTH_YAML = ROOT / "config/posttrain/traces/synth_v0.yaml"
+IFDEPS = Path(os.environ.get("IFDEPS", str(HYBRID_ENV / "posttrain_ifdeps")))
+PY = Path(os.environ.get("PY", str(HYBRID_ENV / "autoexp_env/bin/python")))
+
+SETUP = {
+    "fork": "scripts/korbi/vllm/setup_vllm_uv.sh",
+    "teacher": "scripts/korbi/vllm/setup_vllm_teacher.sh",
+}
+PY_VAR = {"fork": "$INFER_PY", "teacher": "$TEACHER_PY"}
+
+DSPARK = {
+    "method": "dspark",
+    "num_speculative_tokens": 5,
+    "draft_sample_method": "probabilistic",
+    "rejection_sample_method": "block",
+    "enable_adaptive_verification": True,
+}
+
+GENERATORS = (  # generator, item file (None = no items), default n
+    ("nothink", "nothink.jsonl", 64),
+    ("bridge", "bridge.jsonl", 32),
+    ("mtif", "mtif.jsonl", 16),
+    ("safety", "safety.jsonl", 32),
+    ("identity", "identity.jsonl", 16),
+    ("levels", "levels.jsonl", 8),
+    ("chat", None, 16),
+)
+
+
+# ------------------------------------------------------------------------------------------------ serve block
+
+def teacher_serve(name: str, cfg_path: Path = TEACHERS_YAML) -> dict:
+    """The teacher's ``serve:`` block, flattened: weights, tp/pp/dp/ep, engine argv tail, env."""
+    import yaml
+
+    cfg = yaml.safe_load(Path(cfg_path).read_text())
+    t = next((x for x in cfg["teachers"] if x["name"] == name), None)
+    if t is None:
+        raise SystemExit(f"teacher {name} not in {cfg_path}")
+    s = t["serve"]
+    lay = s.get("layout") or {}
+    return {
+        "weights": s["weights"],
+        "tp": int(lay.get("tensor_parallel_size", 1)),
+        "pp": int(lay.get("pipeline_parallel_size", 1)),
+        "dp": int(lay.get("data_parallel_size", 1)),
+        "ep": bool(lay.get("enable_expert_parallel")),
+        "args": shlex.split(s.get("args") or ""),
+        "env": {str(k): str(v) for k, v in (s.get("env") or {}).items()},
+    }
+
+
+def pool_nodes() -> tuple[list[str], int]:
+    """(nodes of this step, my rank). Pool steps export AUTOEXP_STEP_NODELIST; srun sets SLURM_NODEID."""
+    nodelist = os.environ.get("AUTOEXP_STEP_NODELIST") or os.environ.get("SLURM_NODELIST") or ""
+    nodes: list[str] = []
+    if nodelist:
+        out = subprocess.run(["scontrol", "show", "hostnames", nodelist], capture_output=True, text=True)
+        nodes = [n for n in out.stdout.split() if n]
+    if not nodes:
+        nodes = [os.environ.get("HOSTNAME", "localhost").split(".")[0]]
+    rank = int(os.environ.get("SLURM_NODEID", "0") or 0)
+    return nodes, rank
+
+
+def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:
+    """The parallel-layout flags for this rank (DP x EP, else tensor x pipeline)."""
+    head = nodes[0]
+    if serve["dp"] > 1:
+        argv = ["--data-parallel-size", str(serve["dp"]),
+                "--data-parallel-size-local", "4",
+                "--data-parallel-address", head,
+                "--data-parallel-rpc-port", "13345"]
+        if serve["ep"]:
+            argv.append("--enable-expert-parallel")
+        if rank > 0:
+            argv += ["--data-parallel-start-rank", str(rank * 4), "--headless"]
+        return argv
+    argv = ["--tensor-parallel-size", str(serve["tp"]),
+            "--pipeline-parallel-size", str(serve["pp"])]
+    if len(nodes) > 1:
+        argv += ["--nnodes", str(len(nodes)), "--node-rank", str(rank), "--master-addr", head]
+    if rank > 0:
+        argv.append("--headless")
+    return argv
+
+
+def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int,
+                spec: str = "") -> list[str]:
+    """The ``vllm serve`` argv (no container, no shell). JSON arguments stay single elements."""
+    argv = [PY_VAR[engine], "-m", "vllm.entrypoints.cli.main", "serve", str(MODELS / serve["weights"]),
+            "--served-model-name", "teacher", "--host", "0.0.0.0", "--port", str(port),
+            "--gpu-memory-utilization", "0.90"]
+    argv += parallel_argv(serve, nodes, rank)
+    if spec == "dspark5":
+        argv += ["--speculative-config", json.dumps(DSPARK, separators=(",", ":"))]
+    elif spec:
+        raise SystemExit(f"unknown spec {spec!r}")
+    argv += serve["args"]
+    if engine == "teacher":
+        argv.append("--no-numa-bind")
+    return argv
+
+
+def container_argv(engine: str, serve_argv: list[str]) -> list[str]:
+    """singularity exec ... bash -c 'source <setup> && exec "$@"' bash <serve_argv...>.
+
+    bash only sources the setup script (it exports $INFER_PY / $TEACHER_PY and the vLLM paths); the command
+    itself arrives as positional parameters, so nothing is re-parsed by a shell.
+    """
+    inner = f"source {SETUP[engine]} && exec \"$@\""
+    return ["singularity", "exec", "--nv", "-B", "/gpfs", str(SIF),
+            "bash", "-c", inner, "bash", *serve_argv]
+
+
+# ------------------------------------------------------------------------------------------------ helpers
+
+def _env(serve: dict) -> dict:
+    env = dict(os.environ)
+    env.update(serve["env"])
+    return env
+
+
+def wait_models(url: str, timeout_s: int, proc: subprocess.Popen | None = None) -> float:
+    t0 = time.time()
+    while time.time() - t0 < timeout_s:
+        try:
+            with urllib.request.urlopen(f"{url}/v1/models", timeout=5) as r:
+                if r.status == 200:
+                    return time.time() - t0
+        except (urllib.error.URLError, TimeoutError, OSError):
+            pass
+        if proc is not None and proc.poll() is not None:
+            raise SystemExit(f"server exited with {proc.returncode} before answering on {url}")
+        time.sleep(10)
+    raise SystemExit(f"server did not answer on {url} within {timeout_s}s")
+
+
+def _serve_headless(serve: dict, nodes: list[str], rank: int, engine: str, port: int, spec: str) -> int:
+    """Rank > 0: run the headless engines in the foreground."""
+    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec))
+    print(f"[pool_teacher] rank {rank}: headless", flush=True)
+    return subprocess.call(argv, env=_env(serve))
+
+
+def _serve_with(callback, serve: dict, nodes, rank, engine, port, spec, wait_s) -> int:
+    """Rank 0: serve in the background, run callback(url), then stop the server."""
+    if rank > 0:
+        return _serve_headless(serve, nodes, rank, engine, port, spec)
+    url = f"http://{nodes[0]}:{port}"
+    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec))
+    print(f"[pool_teacher] rank 0: serving {serve['weights']} on {url}", flush=True)
+    proc = subprocess.Popen(argv, env=_env(serve))
+    try:
+        took = wait_models(url, wait_s, proc)
+        print(f"[pool_teacher] server up after {took:.0f} s", flush=True)
+        return callback(url)
+    finally:
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def _bench(url: str, args) -> int:
+    out = Path(args.work) / f"{args.tag}.bench.json"
+    argv = [str(PY), str(ROOT / "scripts/posttrain/infer/bench_client.py"), "--url", url,
+            "--tokenizer", str(MODELS / args.serve["weights"]), "--levels", args.levels,
+            "--max-tokens", str(args.tokens), "--out", str(out)]
+    print(f"[pool_teacher] bench -> {out}", flush=True)
+    return subprocess.call(argv)
+
+
+def _generate(url: str, args) -> int:
+    items_dir = Path(args.items) if args.items else Path(args.work).parent / "items_v0"
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [str(ROOT), str(IFDEPS / "pylibs")] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
+    env.setdefault("OELLM_LID_MODEL", str(IFDEPS / "lid.176.ftz"))
+    env.setdefault("NLTK_DATA", str(IFDEPS / "nltk_data"))
+    env.setdefault("OELLM_NLTK_DATA", str(IFDEPS / "nltk_data"))
+    synth = str(ROOT / "scripts/posttrain/traces/synth_data.py")
+    out_dir = Path(args.work)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sizes = {g: getattr(args, f"n_{g}") for g, _, _ in GENERATORS}
+    rc = 0
+    for gen, item_file, _ in GENERATORS:
+        argv = [str(PY), synth, "run", "--config", args.config, "--teacher", args.teacher,
+                "--aux-teacher", f"{args.teacher}_nothink", "--url", url, "--gen", gen,
+                "--n", str(sizes[gen]), "--concurrency", str(args.concurrency), "--shuffle",
+                "--out", str(out_dir / f"{gen}.jsonl")]
+        if item_file:
+            argv += ["--items", str(items_dir / item_file)]
+        print(f"[pool_teacher] generate {gen} n={sizes[gen]}", flush=True)
+        rc = subprocess.call(argv, env=env) or rc
+    recs = sorted(str(p) for p in out_dir.glob("*.jsonl"))
+    if recs:
+        print("[pool_teacher] stats", flush=True)
+        subprocess.call([str(PY), synth, "stats", "--records", *recs, "--out", str(out_dir / "stats.json")],
+                        env=env)
+        subprocess.call([str(PY), synth, "export", "--records", *recs, "--out", str(out_dir / "synth_sft.jsonl")],
+                        env=env)
+    return rc
+
+
+# ------------------------------------------------------------------------------------------------ CLI
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("mode", choices=("serve", "bench", "generate"))
+    ap.add_argument("--teacher", default=os.environ.get("TEACHER", "ds41flash"))
+    ap.add_argument("--engine", default=os.environ.get("ENGINE", "fork"), choices=sorted(SETUP))
+    ap.add_argument("--work", default=os.environ.get("WORK", ""), help="output dir (bench json / generator records)")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8200")))
+    ap.add_argument("--spec", default=os.environ.get("SPEC", ""), help='"" or dspark5')
+    ap.add_argument("--wait-s", type=int, default=int(os.environ.get("WAIT_S", "5400")))
+    ap.add_argument("--teachers-yaml", default=str(TEACHERS_YAML))
+    # bench
+    ap.add_argument("--levels", default=os.environ.get("LEVELS", "8,32,64"))
+    ap.add_argument("--tokens", type=int, default=int(os.environ.get("TOKENS", "512")))
+    ap.add_argument("--tag", default=os.environ.get("TAG", ""))
+    # generate
+    ap.add_argument("--items", default=os.environ.get("ITEMS", ""))
+    ap.add_argument("--config", default=os.environ.get("CFG", str(SYNTH_YAML)))
+    ap.add_argument("--concurrency", type=int, default=int(os.environ.get("CONC", "64")))
+    for gen, _, default_n in GENERATORS:
+        ap.add_argument(f"--n-{gen}", dest=f"n_{gen}", type=int,
+                        default=int(os.environ.get(f"N_{gen.upper()}", str(default_n))))
+    a = ap.parse_args(argv)
+    if not a.work:
+        raise SystemExit("--work (or WORK) is required for bench/generate")
+    if not a.tag:
+        a.tag = f"{a.mode}_{a.teacher}"
+    a.serve = teacher_serve(a.teacher, Path(a.teachers_yaml))
+    nodes, rank = pool_nodes()
+    print(f"[pool_teacher] {a.teacher} engine {a.engine} rank {rank}/{len(nodes)} nodes {nodes}", flush=True)
+    if a.mode == "serve":
+        if rank > 0:
+            return _serve_headless(a.serve, nodes, rank, a.engine, a.port, a.spec)
+        url = f"http://{nodes[0]}:{a.port}"
+        argv = container_argv(a.engine, engine_argv(a.serve, nodes, rank, a.engine, a.port, a.spec))
+        proc = subprocess.Popen(argv, env=_env(a.serve))
+        try:
+            print(f"[pool_teacher] up after {wait_models(url, a.wait_s, proc):.0f} s at {url}", flush=True)
+            return 0
+        finally:
+            proc.send_signal(signal.SIGTERM)
+    if a.mode == "bench":
+        return _serve_with(lambda url: _bench(url, a), a.serve, nodes, rank, a.engine, a.port, a.spec, a.wait_s)
+    return _serve_with(lambda url: _generate(url, a), a.serve, nodes, rank, a.engine, a.port, a.spec, a.wait_s)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

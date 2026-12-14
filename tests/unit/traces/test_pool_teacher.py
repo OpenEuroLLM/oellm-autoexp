@@ -1,0 +1,118 @@
+"""pool_teacher.py: argv construction for the teacher server (no GPU, no container).
+
+The point of these tests is the quoting: the engine flags, the Engram JSON and the DSpark JSON must each arrive as
+ONE argv element, because the shell never re-parses them.
+"""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+_spec = importlib.util.spec_from_file_location("pool_teacher", ROOT / "scripts/posttrain/traces/pool_teacher.py")
+PT = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(PT)
+
+DP_SERVE = {
+    "weights": "DeepSeek-V4.1-Flash-1017", "tp": 1, "pp": 1, "dp": 8, "ep": True,
+    "args": ["--tokenizer-mode", "deepseek_v41",
+             "--engram-config", '{"cpu_offload":true,"dp_shared_memory":false}',
+             "--language-model-only", "--kv-cache-dtype", "fp8", "--max-model-len", "65536"],
+    "env": {"VLLM_USE_V2_MODEL_RUNNER": "1"},
+}
+TPPP_SERVE = {"weights": "GLM-5.3", "tp": 4, "pp": 4, "dp": 1, "ep": False,
+              "args": ["--kv-cache-dtype", "fp8"], "env": {}}
+
+
+def test_dp_rank0_flags():
+    got = PT.parallel_argv(DP_SERVE, ["n1", "n2"], 0)
+    assert got[:6] == ["--data-parallel-size", "8", "--data-parallel-size-local", "4",
+                       "--data-parallel-address", "n1"]
+    assert "--enable-expert-parallel" in got
+    assert "--headless" not in got and "--data-parallel-start-rank" not in got
+
+
+def test_dp_rank1_is_headless_with_start_rank():
+    got = PT.parallel_argv(DP_SERVE, ["n1", "n2"], 1)
+    i = got.index("--data-parallel-start-rank")
+    assert got[i + 1] == "4"
+    assert "--headless" in got
+
+
+def test_tensor_pipeline_flags():
+    got = PT.parallel_argv(TPPP_SERVE, ["a", "b", "c", "d"], 2)
+    assert got[:4] == ["--tensor-parallel-size", "4", "--pipeline-parallel-size", "4"]
+    assert got[got.index("--nnodes") + 1] == "4"
+    assert got[got.index("--node-rank") + 1] == "2"
+    assert got[got.index("--master-addr") + 1] == "a"
+    assert "--headless" in got
+    assert not any(a.startswith("--data-parallel") for a in got)
+
+
+def test_single_node_tensor_pipeline_has_no_rendezvous():
+    got = PT.parallel_argv(TPPP_SERVE, ["a"], 0)
+    assert "--nnodes" not in got and "--headless" not in got
+
+
+def test_engram_and_spec_json_are_single_argv_elements():
+    argv = PT.engine_argv(DP_SERVE, ["n1", "n2"], 0, "fork", 8200, spec="dspark5")
+    i = argv.index("--engram-config")
+    assert json.loads(argv[i + 1]) == {"cpu_offload": True, "dp_shared_memory": False}
+    j = argv.index("--speculative-config")
+    spec = json.loads(argv[j + 1])
+    assert spec["method"] == "dspark" and spec["num_speculative_tokens"] == 5
+    assert spec["enable_adaptive_verification"] is True
+    assert not any("'" in a for a in argv), "no shell quotes may survive in argv"
+
+
+def test_engine_chooses_python_variable_and_numa_flag():
+    fork = PT.engine_argv(DP_SERVE, ["n1", "n2"], 0, "fork", 8200)
+    teacher = PT.engine_argv(DP_SERVE, ["n1", "n2"], 0, "teacher", 8200)
+    assert fork[0] == "$INFER_PY" and teacher[0] == "$TEACHER_PY"
+    assert "--no-numa-bind" not in fork
+    assert teacher[-1] == "--no-numa-bind"
+
+
+def test_unknown_spec_is_rejected():
+    with pytest.raises(SystemExit):
+        PT.engine_argv(DP_SERVE, ["n1"], 0, "fork", 8200, spec="eagle")
+
+
+def test_container_argv_hands_the_command_over_as_positional_parameters():
+    serve = PT.engine_argv(TPPP_SERVE, ["a", "b", "c", "d"], 1, "teacher", 8300)
+    argv = PT.container_argv("teacher", serve)
+    assert argv[:6] == ["singularity", "exec", "--nv", "-B", "/gpfs", str(PT.SIF)]
+    assert argv[6:9] == ["bash", "-c", "source scripts/korbi/vllm/setup_vllm_teacher.sh && exec \"$@\""]
+    assert argv[9] == "bash"
+    assert argv[10:] == serve  # verbatim, no re-quoting
+
+
+def test_teacher_serve_reads_the_serve_block(tmp_path):
+    cfg = tmp_path / "teachers.yaml"
+    cfg.write_text("""
+teachers:
+  - name: t1
+    serve:
+      weights: W
+      layout: {tensor_parallel_size: 4, pipeline_parallel_size: 2}
+      args: >-
+        --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true}' --max-model-len 65536
+      env: {VLLM_USE_V2_MODEL_RUNNER: "1"}
+""")
+    got = PT.teacher_serve("t1", cfg)
+    assert got["weights"] == "W" and (got["tp"], got["pp"], got["dp"], got["ep"]) == (4, 2, 1, False)
+    assert got["args"][got["args"].index("--engram-config") + 1] == '{"cpu_offload":true}'
+    assert got["env"] == {"VLLM_USE_V2_MODEL_RUNNER": "1"}
+    with pytest.raises(SystemExit):
+        PT.teacher_serve("nope", cfg)
+
+
+def test_pool_nodes_falls_back_to_the_hostname(monkeypatch):
+    for k in ("AUTOEXP_STEP_NODELIST", "SLURM_NODELIST", "SLURM_NODEID"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("HOSTNAME", "as07r5b11.local")
+    nodes, rank = PT.pool_nodes()
+    assert nodes == ["as07r5b11"] and rank == 0

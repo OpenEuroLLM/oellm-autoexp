@@ -16,7 +16,8 @@ aux:
   work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/gen_v0
   port: 8200
   repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces
-  script: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/teacher_bench_pool_mn5.sh
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces/scripts/posttrain/traces/pool_teacher.py
   nodes: 4
   time: "08:00:00"
   levels: "8,32,64"
@@ -24,7 +25,7 @@ aux:
   tag: bench_glm53
 
 backend:
-  command: TEACHER=${aux.teacher} ENGINE=${aux.engine} WORK=${aux.work} PORT=${aux.port} REPO=${aux.repo} LEVELS=${aux.levels} TOKENS=${aux.tokens} TAG=${aux.tag} bash ${aux.script}
+  command: ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
 
 job:
   name: teacher_bench_glm53
