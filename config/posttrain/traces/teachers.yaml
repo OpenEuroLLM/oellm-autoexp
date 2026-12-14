@@ -25,14 +25,17 @@ teachers:
       weights: DeepSeek-V4.1-Flash-1017
       mn5_nodes: 2
       jupiter_nodes: 1              # 384 GB with the 196B Engram on CPU (cpu_offload), tight; 2 comfortable
-      # DP8 x EP: with TP=1 every DP rank would otherwise hold a FULL copy of the 203 GB Engram tables
-      # (4 ranks/node x 203 GB = 812 GB > node RAM; as07r5b14 died that way on the first full load,
-      # 2026-12-14T09:15). embedding_across_dp shards them over all DP ranks -> ~25 GB/rank, ~101 GB/node.
-      # dp_shared_memory (one copy per node, no per-step collectives) needs /dev/shm to hold the tables, which
-      # the container's /dev/shm does not ("Insufficient space in /dev/shm for Engram").
+      # DP8 x EP and the 203 GB of Engram tables. Two host-RAM blowups on 2026-12-14:
+      #   - with the default dp_shared_memory the tables live in ONE shared pinned buffer, so the DP sharding is
+      #     switched off (dp_size=1) and every rank holds all 203 GB; sharing needs /dev/shm to hold them, and
+      #     the container's /dev/shm is far too small -> per-replica tables, 4 x 203 GB/node -> OOM (09:15 node
+      #     failure on as07r5b14, 10:27 oom_kill on as07r5b04).
+      #   - dp_shared_memory=false enables the node-local DP sharding of the heads (tp x dp_size = 4 shards):
+      #     ~51 GB/rank, ~203 GB/node, no cross-node Engram collective and no /dev/shm requirement.
+      # embedding_across_dp would shard over all 8 DP ranks (~25 GB/rank) but adds a per-step cross-node collective.
       layout: {data_parallel_size: 8, enable_expert_parallel: true}   # alt: tensor 4 x pipeline 2
       args: >-
-        --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true,"embedding_across_dp":true}' --max-num-batched-tokens 8192
+        --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true,"dp_shared_memory":false}' --max-num-batched-tokens 8192
         --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41
         --language-model-only --kv-cache-dtype fp8 --max-model-len 65536
       env: {VLLM_USE_V2_MODEL_RUNNER: "1", VLLM_ENGINE_READY_TIMEOUT_S: "3600",
