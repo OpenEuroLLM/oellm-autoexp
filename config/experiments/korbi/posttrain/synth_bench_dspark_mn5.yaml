@@ -1,0 +1,15 @@
+# @package _global_
+# Teacher decode benchmark, arm "dspark": the synth_gen_mn5 pool run with BENCH=1 (bench_client.py at several
+# concurrency levels instead of the generator batch) and SPEC=dspark5. A/B of the two arms answers what
+# DSpark buys on the full model (deepinfer_hopper.md §4.2 predicts 1.5-1.75x at 32-256 req/replica).
+defaults:
+  - synth_gen_mn5
+  - _self_
+
+aux:
+  spec: dspark5
+  bench: 1
+  tag: bench_dspark
+
+job:
+  name: synth_bench_dspark
