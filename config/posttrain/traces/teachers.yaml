@@ -32,10 +32,14 @@ teachers:
       #     failure on as07r5b14, 10:27 oom_kill on as07r5b04).
       #   - dp_shared_memory=false enables the node-local DP sharding of the heads (tp x dp_size = 4 shards):
       #     ~51 GB/rank, ~203 GB/node, no cross-node Engram collective and no /dev/shm requirement.
+      #   - With the weights in place only 6.7 GiB was free after warmup and 3.3 GiB of that is transient
+      #     activation, so the KV cache got nothing ("No available memory for the cache blocks", 11:56).
+      #     gpu-memory-utilization 0.95 (+3.2 GiB) and max-num-batched-tokens 4096 (smaller indexer buffer)
+      #     leave ~6 GiB for KV at 64k context.
       # embedding_across_dp would shard over all 8 DP ranks (~25 GB/rank) but adds a per-step cross-node collective.
       layout: {data_parallel_size: 8, enable_expert_parallel: true}   # alt: tensor 4 x pipeline 2
       args: >-
-        --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true,"dp_shared_memory":false}' --max-num-batched-tokens 8192
+        --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true,"dp_shared_memory":false}' --max-num-batched-tokens 4096 --gpu-memory-utilization 0.95
         --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41
         --language-model-only --kv-cache-dtype fp8 --max-model-len 65536
       env: {VLLM_USE_V2_MODEL_RUNNER: "1", VLLM_ENGINE_READY_TIMEOUT_S: "3600",
