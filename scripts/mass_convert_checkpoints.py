@@ -96,7 +96,7 @@ def free_slots(qos: str, max_concurrent: int) -> int:
     return max_concurrent - out.count(qos)
 
 
-def hf_complete_iters(repo_id: str) -> set[str]:
+def hf_complete_iters(repo_id: str, only: set[str] | None = None) -> set[str]:
     """Iter names already published as a complete branch on repo_id.
 
     "Complete" mirrors upload_to_hf.py's own check: the branch must
@@ -115,6 +115,11 @@ def hf_complete_iters(repo_id: str) -> set[str]:
         )
         return set()
 
+    # One API call per branch. A repo with hundreds of branches, checked on every
+    # watcher pass, runs into the Hub's per-account rate limit, so check only
+    # the branches this invocation would otherwise convert.
+    if only is not None:
+        branches &= only
     complete = set()
     for branch in branches:
         try:
@@ -265,7 +270,12 @@ def main() -> int:
 
     already_on_hf = set()
     if args.hf_repo_id:
-        already_on_hf = hf_complete_iters(args.hf_repo_id)
+        candidates = set()
+        for c in checkpoints:
+            branch = f"{args.run_label}_{c['iter']}" if args.run_label else c["iter"]
+            if args.force or not (args.output_dir / branch).exists():
+                candidates.add(branch)
+        already_on_hf = hf_complete_iters(args.hf_repo_id, only=candidates)
         print(f"{len(already_on_hf)} checkpoint(s) already complete on {args.hf_repo_id}")
 
     tasks = []

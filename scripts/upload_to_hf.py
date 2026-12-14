@@ -197,8 +197,12 @@ def main() -> int:
 
     print("checking existing branches for completeness...")
     all_branches = {b.name for b in api.list_repo_refs(args.repo_id).branches}
-    complete_branches = {b for b in all_branches if branch_is_complete(b)}
-    incomplete = sorted(all_branches - complete_branches - {"main"})
+    # One API call per branch. A repo with hundreds of branches, checked on every
+    # watcher pass, runs into the Hub's per-account rate limit, so check only the
+    # branches this shard has local directories for.
+    local = {d.name for d in discover()}
+    complete_branches = {b for b in all_branches & local if branch_is_complete(b)}
+    incomplete = sorted((all_branches & local) - complete_branches - {"main"})
     if incomplete:
         print(
             f"{len(incomplete)} existing branch(es) look incomplete, will (re)upload: {incomplete}"
