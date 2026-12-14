@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import shlex
 import signal
 import subprocess
@@ -45,6 +46,19 @@ TEACHERS_YAML = ROOT / "config/posttrain/traces/teachers.yaml"
 SYNTH_YAML = ROOT / "config/posttrain/traces/synth_v0.yaml"
 IFDEPS = Path(os.environ.get("IFDEPS", str(HYBRID_ENV / "posttrain_ifdeps")))
 PY = Path(os.environ.get("PY", str(HYBRID_ENV / "autoexp_env/bin/python")))
+
+# The pool step's PATH has no singularity module loaded; the login shell does. Prefer an absolute path.
+SINGULARITY_CANDIDATES = ("/apps/GPP/SINGULARITY/4.1.5/bin/singularity", "/usr/bin/singularity")
+
+
+def pick_singularity(exists=None) -> str:
+    """The singularity binary to use, or "" when none is on disk (the caller then loads the module)."""
+    exists = exists or (lambda p: Path(p).exists())
+    for c in (shutil.which("singularity"), *SINGULARITY_CANDIDATES):
+        if c and exists(c):
+            return c
+    return ""
+
 
 SETUP = {
     "fork": "scripts/korbi/vllm/setup_vllm_uv.sh",
@@ -153,8 +167,12 @@ def container_argv(engine: str, serve_argv: list[str]) -> list[str]:
     itself arrives as positional parameters, so nothing is re-parsed by a shell.
     """
     inner = f"source {SETUP[engine]} && exec \"$@\""
-    return ["singularity", "exec", "--nv", "-B", "/gpfs", str(SIF),
-            "bash", "-c", inner, "bash", *serve_argv]
+    sing = pick_singularity()
+    if sing:
+        return [sing, "exec", "--nv", "-B", "/gpfs", str(SIF), "bash", "-c", inner, "bash", *serve_argv]
+    # no binary on disk: let the module system provide it, then exec the argv unchanged
+    return ["bash", "-c", 'module load singularity/4.1.5 >/dev/null 2>&1; exec "$@"', "bash",
+            "singularity", "exec", "--nv", "-B", "/gpfs", str(SIF), "bash", "-c", inner, "bash", *serve_argv]
 
 
 # ------------------------------------------------------------------------------------------------ helpers

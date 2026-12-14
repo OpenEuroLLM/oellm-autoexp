@@ -81,13 +81,28 @@ def test_unknown_spec_is_rejected():
         PT.engine_argv(DP_SERVE, ["n1"], 0, "fork", 8200, spec="eagle")
 
 
-def test_container_argv_hands_the_command_over_as_positional_parameters():
+def test_container_argv_hands_the_command_over_as_positional_parameters(monkeypatch):
+    monkeypatch.setattr(PT, "pick_singularity", lambda exists=None: "/usr/bin/singularity")
     serve = PT.engine_argv(TPPP_SERVE, ["a", "b", "c", "d"], 1, "teacher", 8300)
     argv = PT.container_argv("teacher", serve)
-    assert argv[:6] == ["singularity", "exec", "--nv", "-B", "/gpfs", str(PT.SIF)]
+    assert argv[:6] == ["/usr/bin/singularity", "exec", "--nv", "-B", "/gpfs", str(PT.SIF)]
     assert argv[6:9] == ["bash", "-c", "source scripts/korbi/vllm/setup_vllm_teacher.sh && exec \"$@\""]
     assert argv[9] == "bash"
     assert argv[10:] == serve  # verbatim, no re-quoting
+
+
+def test_container_argv_loads_the_module_when_no_binary_is_on_disk(monkeypatch):
+    monkeypatch.setattr(PT, "pick_singularity", lambda exists=None: "")
+    serve = PT.engine_argv(TPPP_SERVE, ["a"], 0, "fork", 8300)
+    argv = PT.container_argv("fork", serve)
+    assert argv[:2] == ["bash", "-c"] and "module load singularity" in argv[2]
+    assert argv[3] == "bash" and argv[4] == "singularity"
+    assert argv[-len(serve):] == serve
+
+
+def test_pick_singularity_prefers_an_existing_path():
+    assert PT.pick_singularity(lambda p: p == PT.SINGULARITY_CANDIDATES[0]) == PT.SINGULARITY_CANDIDATES[0]
+    assert PT.pick_singularity(lambda p: False) in ("", None) or PT.pick_singularity(lambda p: False) == ""
 
 
 def test_teacher_serve_reads_the_serve_block(tmp_path):
