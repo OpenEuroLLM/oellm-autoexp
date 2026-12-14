@@ -147,12 +147,11 @@ def test_apply_layout_overrides():
         PT.apply_layout(DP_SERVE, "tp8")
 
 
-def test_extra_args_come_after_the_teacher_flags():
-    argv = PT.engine_argv(DP_SERVE, ["n1"], 0, "teacher", 8200, extra=["--max-num-seqs", "128"])
-    assert argv[-4:] == ["--max-num-seqs", "128", "--no-numa-bind"] or "--max-num-seqs" in argv
-    i = argv.index("--max-num-seqs")
-    assert argv[i + 1] == "128"
-    assert argv.index("--kv-cache-dtype") < i, "extra args must follow the teacher's own flags"
+def test_extra_args_replace_a_flag_instead_of_duplicating_it():
+    argv = PT.engine_argv(DP_SERVE, ["n1"], 0, "teacher", 8200, extra=["--kv-cache-dtype", "bf16"])
+    assert argv.count("--kv-cache-dtype") == 1, "a duplicate flag makes vLLM warn and pick unpredictably"
+    assert argv[argv.index("--kv-cache-dtype") + 1] == "bf16"
+    assert argv[-1] == "--no-numa-bind"
 
 
 def test_engram_across_dp_is_a_python_dict_not_a_shell_string():
@@ -179,3 +178,10 @@ def test_bench_runs_in_the_container_where_transformers_exists(monkeypatch, tmp_
     assert argv[0] == "/usr/bin/singularity" and "python3" in argv
     assert argv[argv.index("--tokenizer") + 1] == str(PT.MODELS / "W")
     assert (tmp_path / "t.bench.json").as_posix().endswith("t.bench.json")
+
+
+def test_engram_override_replaces_the_teacher_config():
+    extra = ["--engram-config", json.dumps(PT.ENGRAM_ACROSS_DP, separators=(",", ":"))]
+    argv = PT.engine_argv(DP_SERVE, ["n1", "n2"], 0, "fork", 8200, extra=extra)
+    assert argv.count("--engram-config") == 1
+    assert json.loads(argv[argv.index("--engram-config") + 1])["embedding_across_dp"] is True

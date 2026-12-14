@@ -170,6 +170,27 @@ def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:
     return argv
 
 
+def _merge_flags(base: Sequence[str], extra: Sequence[str]) -> list[str]:
+    """base flags with the ones in ``extra`` removed, then extra appended.
+
+    vLLM warns on duplicate keys and its choice of value is not guaranteed ("Found duplicate keys
+    --gpu-memory-utilization, --engram-config"), so an override must replace the flag, not shadow it.
+    """
+    drop = {a for a in extra if a.startswith("--")}
+    out: list[str] = []
+    i = 0
+    while i < len(base):
+        a = base[i]
+        if a in drop:
+            i += 1
+            if i < len(base) and not base[i].startswith("--"):
+                i += 1
+            continue
+        out.append(a)
+        i += 1
+    return out + list(extra)
+
+
 def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int,
                 spec: str = "", extra: Sequence[str] = ()) -> list[str]:
     """The ``vllm serve`` argv (no container, no shell). JSON arguments stay single elements."""
@@ -181,8 +202,7 @@ def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int
         argv += ["--speculative-config", json.dumps(DSPARK, separators=(",", ":"))]
     elif spec:
         raise SystemExit(f"unknown spec {spec!r}")
-    argv += serve["args"]
-    argv += list(extra)          # after the teacher's own flags, so a sweep can override them
+    argv += _merge_flags(serve["args"], extra)   # extra replaces a flag of the same name
     if engine == "teacher":
         argv.append("--no-numa-bind")
     return argv
