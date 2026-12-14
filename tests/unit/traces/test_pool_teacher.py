@@ -153,3 +153,11 @@ def test_extra_args_come_after_the_teacher_flags():
     i = argv.index("--max-num-seqs")
     assert argv[i + 1] == "128"
     assert argv.index("--kv-cache-dtype") < i, "extra args must follow the teacher's own flags"
+
+
+def test_engram_across_dp_is_a_python_dict_not_a_shell_string():
+    extra = ["--engram-config", json.dumps(PT.ENGRAM_ACROSS_DP, separators=(",", ":"))]
+    argv = PT.engine_argv(DP_SERVE, ["n1", "n2"], 0, "fork", 8200, extra=extra)
+    i = len(argv) - 1 - argv[::-1].index("--engram-config")
+    assert json.loads(argv[i + 1]) == {"cpu_offload": True, "dp_shared_memory": False, "embedding_across_dp": True}
+    assert not any("'" in a for a in argv)

@@ -76,6 +76,11 @@ DSPARK = {
     "enable_adaptive_verification": True,
 }
 
+# The Engram tables are 192 GB of pinned host memory. The 0.35 layout shards them only over the node-local DP
+# group and replicates across nodes (~189 GB on EVERY node), which exceeds the node's commit headroom. Our fork
+# can shard them over TP x all DP ranks instead.
+ENGRAM_ACROSS_DP = {"cpu_offload": True, "dp_shared_memory": False, "embedding_across_dp": True}
+
 GENERATORS = (  # generator, item file (None = no items), default n
     ("nothink", "nothink.jsonl", 64),
     ("bridge", "bridge.jsonl", 32),
@@ -307,6 +312,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="override the teachers.yaml layout: dp (DP x EP) or tppp (TP4 x PP2)")
     ap.add_argument("--extra-args", default=os.environ.get("EXTRA_ARGS", ""),
                     help="extra vLLM flags, appended after the teacher's own (a sweep can override them)")
+    ap.add_argument("--engram-across-dp", action="store_true", default=bool(os.environ.get("ENGRAM_ACROSS_DP")),
+                    help="override --engram-config to shard the tables over TP x all DP ranks (fork only)")
     ap.add_argument("--wait-s", type=int, default=int(os.environ.get("WAIT_S", "5400")))
     ap.add_argument("--teachers-yaml", default=str(TEACHERS_YAML))
     # bench
@@ -333,6 +340,8 @@ def main(argv: list[str] | None = None) -> int:
     nodes, rank = _nodes, _rank
     print(f"[pool_teacher] {a.teacher} engine {a.engine} rank {rank}/{len(nodes)} nodes {nodes}", flush=True)
     extra = shlex.split(a.extra_args or "")
+    if a.engram_across_dp:
+        extra += ["--engram-config", json.dumps(ENGRAM_ACROSS_DP, separators=(",", ":"))]
     if a.mode == "serve":
         if rank > 0:
             return _serve_headless(a.serve, nodes, rank, a.engine, a.port, a.spec, extra)
