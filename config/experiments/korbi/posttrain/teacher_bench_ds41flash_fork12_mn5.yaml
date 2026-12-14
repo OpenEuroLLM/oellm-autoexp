@@ -1,0 +1,54 @@
+# @package _global_
+# DeepSeek on our fork (vLLM 0.32) with the Engram tables sharded across ALL DP ranks.
+#
+# Measured on MN5: the 0.35 env pins 23.60 GiB per rank per layer, i.e. 47.2 GiB per rank, sharded only over the
+# node-local DP group (4 ranks) and replicated across nodes: ~189 GB of pinned host memory on EVERY node, whatever
+# the node count. That exceeds the node's commit headroom (CommitLimit 255 GiB, 72 GiB already committed) and the
+# worker is OOM-killed (14:04, as07r5b09). The fork's EngramConfig has `embedding_across_dp`, which shards over
+# TP x all DP ranks: 8 ranks x ~24 GiB -> ~96 GB per node on 2 nodes. On 2 nodes the GPU side is then tight
+# (37 GB of experts + 10.5 GB dense per GPU, expandable_segments OOM at 14:32), so this arm uses 3 nodes:
+# DP12 -> 24.7 GB of experts per GPU and ~64 GB of pinned host memory per node.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  teacher: ds41flash
+  engine: fork
+  layout: dp
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/gen_v0
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces/scripts/posttrain/traces/pool_teacher.py
+  nodes: 3
+  time: "08:00:00"
+  levels: "8,32,64"
+  tokens: 512
+  tag: bench_ds41flash_fork12
+  engram_across_dp: true
+
+backend:
+  command: ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout} --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag} --engram-across-dp
+
+job:
+  name: teacher_bench_ds41flash_fork12
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 5400
+  metadata:
+    pool_priority: 500
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+
+stage: posttrain
