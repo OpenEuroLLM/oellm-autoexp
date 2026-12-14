@@ -24,6 +24,13 @@ def score(args, rank):
 
     evaluate = lm_eval.simple_evaluate
     generate = LLM.generate
+    initialize = LLM.__init__
+
+    def initialize_uncached(engine, *pos, **kwargs):
+        kwargs["enable_prefix_caching"] = False
+        initialize(engine, *pos, **kwargs)
+
+    LLM.__init__ = initialize_uncached
 
     def measured_evaluate(*eval_args, **eval_kwargs):
         task = eval_kwargs["tasks"][0]
@@ -60,7 +67,7 @@ def score(args, rank):
              prompt_logprobs=sorted({str(p.prompt_logprobs) for p in params}))
         for label, inputs, sampling in (
             ("direct_prompt_logprobs", prompts, params),
-            ("direct_prefill", prompts, SamplingParams(temperature=0, max_tokens=1)),
+            ("direct_prefill", prompts, SamplingParams(temperature=0, max_tokens=1, detokenize=False)),
         ):
             started = time.monotonic()
             outputs = generate(engine, inputs, sampling, use_tqdm=False)
