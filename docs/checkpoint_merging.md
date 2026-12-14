@@ -133,27 +133,81 @@ the Hub target -- exactly as for an unmerged run; see
 `scripts/mass_convert_checkpoints.py --help`. A distinct `--run-label` is what
 keeps merged branches separable from trained ones on the Hub.
 
-## Applying it to the 32B
+## Reproducing the 32B merges
 
-Same shape against a 2000 grid, planning several durations at once so they can be
-compared:
+`scripts/oellm32b_checkpoints.sh` reproduces the merges and HF conversions published
+as `openeurollm/oellm-32b` branches for the main run
+(`b1_conservative60k_100k_tensorwise`) on JUPITER, with the code they were made with.
+Run it on a JUPITER login node from a checkout of this branch. Every step submits
+Slurm jobs and returns, and every step skips outputs that already exist.
 
 ```bash
-uv run python scripts/merge_checkpoints.py \
-    --checkpoints-dir <run>/checkpoints \
-    --output-dir /e/scratch/e-sta-openeurollm/$USER/oellm-32b-merged \
-    --run-label b1 --min-iteration-interval 2000 \
-    --window 8 --window 15 --window 30 --stride 5 \
-    --merge-tool $PWD/weighted_merge.py \
-    --container-image /e/project1/e-sta-openeurollm/container/<image>.sif \
-    --singularity-bind /e \
-    --account e-sta-openeurollm --partition booster --qos normal \
-    --gres gpu:4 --nodes 1 --ntasks-per-node 8 --time-limit 02:00:00
+export WORK=/e/scratch/e-ext-2025e02-108/$USER/oellm-32b   # default; merges in $WORK/merged, HF exports in $WORK/hf
+scripts/oellm32b_checkpoints.sh setup                       # once: pinned runtime, merge tool, tokenizers
+DRY=1 scripts/oellm32b_checkpoints.sh merge 10 656000       # plan only
+scripts/oellm32b_checkpoints.sh merge 10 656000 672000      # one 1-node job per merge, 3-6 min each (wsm3 170 s, wsm10 340 s)
+scripts/oellm32b_checkpoints.sh status
+scripts/oellm32b_checkpoints.sh convert-merged 10           # after the merges finish; one GPU job per merge
+scripts/oellm32b_checkpoints.sh convert iter_0692000        # a raw training checkpoint (glob)
 ```
 
-Every cluster we have access to offers only GPU partitions, so the allocation
-requests a GPU that the merge never uses. Size `--ntasks-per-node` to saturate
-storage read bandwidth rather than to match GPUs.
+A merge lands in `$WORK/merged/b1c_wsm<W>_linear/checkpoints/iter_<END>` (model only,
+about 64 GB). Its HF export lands in
+`$WORK/hf/b1-conservative60k-100k-tensorwise-wsm<W>-linear_iter_<END>`, which is the
+branch name on the Hub, with `validation.json` from the test load next to the
+weights. Raw checkpoints become `$WORK/hf/b1-conservative60k-100k-tensorwise_iter_<N>`.
+Uploading to the Hub is not part of the script.
+
+The script fixes what the published merges used:
+
+| Setting | Value |
+|---|---|
+| Merge style | `linear` (uniform average), matching the run's linear decay |
+| Window | `<W>` checkpoints on the 2000-iteration grid, ending at the given iteration |
+| TE `_extra_state` | earliest input (the tool's default) |
+| Merge job | 1 node, 8 reader ranks, 16 CPUs each; a 10-checkpoint merge reads about 4.3 TiB and writes 63 GiB |
+| Conversion | `--derive-hf-arch qwen3`, vocab 262144, `--hf-model openeurollm/oellm-32b`, 5 GB shards |
+
+`GRID=4000 TAG=i4000` reproduces the `-wsm5-linear-i4000` series, which merges on a
+4000-iteration grid.
+
+### Published merges
+
+| Series (branch prefix `b1-conservative60k-100k-tensorwise-`) | Endpoints |
+|---|---|
+| `wsm5-linear`, `wsm10-linear` | 592000, 608000, 640000, 656000, 672000, 688000 |
+| `wsm3-linear`, `wsm8-linear`, `wsm15-linear`, `wsm20-linear` | 656000 |
+| `wsm5-linear-i4000` | 144000 to 288000, every 16000 |
+
+In the window sweep at 656000 (11.0T tokens), wsm10 scored best on the base-model
+suite; wsm15 and wsm20 were no better.
+
+### Pinned runtime
+
+`setup` builds `$RUNTIME` (default `/e/project1/e-sta-openeurollm/$USER/oellm-32b-runtime`) from these pins and checks them:
+
+| Component | Pin | Source |
+|---|---|---|
+| Container | `MegatronTraining-JUPITER-bridge-bridge_aarch64_202605191331.sif` | `/e/project1/e-sta-openeurollm/container/` |
+| Megatron-LM | `e6d2aa72b416` (branch `oellm/v0.19-jitsev1-diag-lr-resume`) | `OpenEuroLLM/NVIDIA-Megatron-LM` |
+| Megatron-Bridge | this repository's submodule pin, patched by `container/megatron/patch_bridge_lazy_imports.py` | `NVIDIA-NeMo/Megatron-Bridge` |
+| `weighted_merge.py` | NVIDIA commit `636a0229`, sha256 `1d9230ce…` | `NVIDIA/Megatron-LM` |
+| Tokenizers | `openeurollm/tokenizer-256k`; the 32B tokenizer from a published branch | HF Hub |
+
+The runtime is bound into the container at `/workspace/oellm-autoexp`, where the
+image's own `PYTHONPATH` expects `submodules/Megatron-LM` and
+`submodules/Megatron-Bridge/src`. The merge tool only needs
+`megatron.core.dist_checkpointing`, which is identical at `e6d2aa72` and at the
+training run's pin `c9cf7e84` (`oellm/v0.19-b1-tweo`).
+
+The 32B tokenizer (`resources/.../tokenizers/openeurollm/oellm-32b`) is the 256k
+training tokenizer without the added `<pad>` (id 262144, outside the embedding),
+with `pad = <eos>`. Its `tokenizer.json` is not in git; `setup` takes it from a
+published branch, where every export carries the same file.
+
+Every cluster we have access to offers only GPU partitions, so the merge job
+requests GPUs it never uses. Size `--ntasks-per-node` to saturate storage read
+bandwidth rather than to match GPUs.
 
 ## Gotchas
 
