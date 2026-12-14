@@ -29,7 +29,36 @@ teachers:
     max_concurrency: 8
     timeout_s: 1800                  # a hung request must not block a slot for hours (default 7200)
 
-# how the server switches thinking off / takes an effort level (the MN5 vLLM deployment may need other keys)
+  # our own MN5 deployment (teachers.yaml `serve:` of ds41flash; teacher_serving.md). base_urls stay empty:
+  # every run sets them with --url ds41flash=http://<head>:<port>/v1, and the same endpoint serves both names
+  # (the template's thinking_mode picks think / no-think per request).
+  - name: ds41flash
+    model: teacher
+    base_urls: []
+    repo: deepseek-ai/DeepSeek-V4.1-Flash-1017
+    revision: 08c8657f02291e11b6f6b63e0e16014f8e748518
+    engine: our vLLM fork 0.32 (DeepseekV41ForCausalLM, FP4 experts, Engram cpu_offload)
+    # 1017 card: temperature 1.0, top_p 1.0; reasoning_effort 1-100 (template default 75 = high)
+    sampling: {temperature: 1.0, top_p: 1.0, max_tokens: 32768}
+    extra_body: {chat_template_kwargs: {thinking_mode: thinking, reasoning_effort: 60}}
+    send_reasoning: true
+    max_concurrency: 256
+    timeout_s: 1800
+  - name: ds41flash_nothink
+    model: teacher
+    base_urls: []
+    repo: deepseek-ai/DeepSeek-V4.1-Flash-1017
+    revision: 08c8657f02291e11b6f6b63e0e16014f8e748518
+    engine: our vLLM fork 0.32
+    sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 4096}
+    extra_body: {chat_template_kwargs: {thinking_mode: chat}}
+    send_reasoning: true
+    max_concurrency: 256
+    timeout_s: 1800
+
+# how the server switches thinking off / takes an effort level. DeepSeek-V4.1's template reads thinking_mode
+# ("thinking" | "chat"; thinking / enable_thinking are aliases) and reasoning_effort (1-100 or low..max) —
+# both reach it: think_off merges into chat_template_kwargs, effort_key is the request's top-level field.
 generation:
   think_off: {chat_template_kwargs: {thinking: false}}
   effort_key: reasoning_effort
