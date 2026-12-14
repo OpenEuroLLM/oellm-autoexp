@@ -227,6 +227,36 @@ def test_accelerate_backend_is_lighteval_only(tmp_path):
         _spec(tmp_path, {"evalchemy": {"backend": "accelerate"}})
 
 
+@pytest.mark.parametrize("preset", ["flag_short", "flag_full", "flag_extra"])
+def test_flag_scoring_presets_render_the_dp4_budget_without_response_cache(tmp_path, preset):
+    data = yaml.safe_load((REPO / f"config/evals/{preset}_mn5.yaml").read_text())
+    paths = _spec(tmp_path).paths
+    data["paths"].update({field: getattr(paths, field) for field in ("out", "exports", "views", "pool")})
+    spec = eval_spec(data, ["export.step=115000"])
+    _, plan, _ = launch.build(spec)
+    unit = next(unit for unit in plan.units if unit.kind == "lm_eval_session")
+    (command,) = commands.unit_commands(plan, unit, [])
+    for flag, value in (("--tp", "1"), ("--dp", "4"), ("--max-num-seqs", "256"),
+                        ("--max-num-batched-tokens", "8192"), ("--request-batch-size", "256")):
+        assert command.argv[command.argv.index(flag) + 1] == value
+    assert "--response-cache" not in command.argv
+
+
+def test_flag_thinking_preset_renders_the_long_context_and_prefill_budget(tmp_path):
+    data = yaml.safe_load((REPO / "config/evals/flag_thinking_mn5.yaml").read_text())
+    paths = _spec(tmp_path).paths
+    data["paths"].update({field: getattr(paths, field) for field in ("out", "exports", "views", "pool")})
+    spec = eval_spec(data, ["export.step=115000"])
+    _, plan, _ = launch.build(spec)
+    assert {row.task for unit in plan.units for row in unit.rows} == {"GPQADiamond", "LiveCodeBench", "MATH500"}
+    for unit in plan.units:
+        assert unit.kind == "evalchemy"
+        for command in commands.unit_commands(plan, unit, unit.rows):
+            args = command.argv[command.argv.index("--model_args") + 1].split(",")
+            assert {"tensor_parallel_size=4", "max_num_seqs=16", "max_model_len=40960",
+                    "max_num_batched_tokens=8192"} <= set(args)
+
+
 # ---------------------------------------------------------------- the launch files
 
 

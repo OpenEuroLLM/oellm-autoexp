@@ -1,0 +1,38 @@
+# Long-output FLAG generation on one MN5 node. The 40k-token window accommodates
+# up to 32k new tokens plus the prompt. Results use a separate root because
+# changing the generation cap changes the evaluation protocol.
+#
+# For forced-CoT MATH500, pass --set rows.suite_file=config/eval_tasks/reasoning_cot_core.yaml
+# and --set rows.names=null to select the rows of that suite.
+export:
+  model: ambitious_v4_hd256
+
+rows:
+  harnesses: [evalchemy]
+  names:
+    - vllm/GPQADiamond/0
+    - vllm/LiveCodeBench/0
+    - vllm/MATH500/0
+
+lm_eval: {enabled: false}
+lighteval: {enabled: false}
+
+evalchemy:
+  groups: 3
+  engine:
+    tp: 4
+    dp: 1
+    expert_parallel: true
+    max_num_seqs: 16
+    max_num_batched_tokens: 8192
+    max_model_length: 40960
+    gpu_memory_utilization: 0.80
+  job: {priority: 55}
+
+paths:
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/flag_evals_thinking
+  pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264
+
+slurm:
+  account: ehpc533
+  qos: acc_xehpc

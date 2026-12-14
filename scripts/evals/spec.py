@@ -220,7 +220,7 @@ class Engine:
     dp: int = 1
     expert_parallel: bool = True
     max_num_seqs: int = 64
-    max_num_batched_tokens: int = 32768
+    max_num_batched_tokens: int | None = 32768
     # null: the export's window (max_position_embeddings; vLLM fits it to the KV cache)
     max_model_length: int | None = None
     gpu_memory_utilization: float = 0.9
@@ -240,6 +240,8 @@ class Engine:
             raise SpecError(f"{where}: dp > 1 needs expert_parallel (the MoE bound of the model)")
         if self.max_num_seqs < self.dp:
             raise SpecError(f"{where}: max_num_seqs {self.max_num_seqs} < dp {self.dp}")
+        if self.max_num_batched_tokens is not None and self.max_num_batched_tokens < self.dp:
+            raise SpecError(f"{where}: max_num_batched_tokens must be at least dp ({self.dp})")
         if not 0.1 <= self.gpu_memory_utilization <= 0.98:
             raise SpecError(f"{where}: gpu_memory_utilization {self.gpu_memory_utilization} outside [0.1, 0.98]")
         if self.request_batch_size is not None and self.request_batch_size < 1:
@@ -339,7 +341,10 @@ def _evalchemy() -> GroupedSpec:
     # LiveCodeBench is included: scripts/korbi/flag_eval/patch_mn5_stage.py patches the stage's LCB
     # question loading to map in-process (num_proc=1 unless EVALCHEMY_LCB_NUM_PROC>0), which removes
     # the dill/numpy PicklingError seen on 2026-11-06.
-    return GroupedSpec(groups=1)
+    engine = _grouped_engine(None)
+    # Leave vLLM's scheduler default in place for suites without an explicit budget.
+    engine.max_num_batched_tokens = None
+    return GroupedSpec(groups=1, engine=engine)
 
 
 # ---------------------------------------------------------------- the launch

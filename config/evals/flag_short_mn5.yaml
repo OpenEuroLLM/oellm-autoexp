@@ -32,6 +32,8 @@ rows:
 
 lm_eval:
   workers: 8
+  # 64 sequences and a 2048-token scheduler budget per DP rank.
+  engine: {tp: 1, dp: 4, expert_parallel: true, max_num_seqs: 256, max_num_batched_tokens: 8192, request_batch_size: 256, response_cache: false}
   job: {priority: 65}
 
 lighteval: {enabled: false}

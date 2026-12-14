@@ -18,7 +18,8 @@ lm_eval:
   workers: 10
   split_s: 300                 # rows longer than this (engine seconds) become document parts
   max_parts: 8
-  engine: {tp: 1, dp: 4, expert_parallel: true, max_num_seqs: 256, request_batch_size: 256}
+  # 64 sequences and a 2048-token scheduler budget per DP rank.
+  engine: {tp: 1, dp: 4, expert_parallel: true, max_num_seqs: 256, max_num_batched_tokens: 8192, request_batch_size: 256, response_cache: false}
   job: {priority: 60}
 
 lighteval:
@@ -34,7 +35,8 @@ evalchemy:
   # which removes the dill/numpy PicklingError of 2026-11-06. Verified with --check.
   # max_model_length: without it vLLM sizes the KV cache for the export's 100M window and the
   # engine dies at init with CUDA OOM (2026-11-26: ec1 lost all 8 rows, rc 0 from run_tests).
-  engine: {tp: 4, max_num_seqs: 64, max_model_length: 8192, gpu_memory_utilization: 0.80}
+  # This is the standard FLAG generation window. Use flag_thinking_mn5.yaml for longer outputs.
+  engine: {tp: 4, max_num_seqs: 64, max_num_batched_tokens: 8192, max_model_length: 8192, gpu_memory_utilization: 0.80}
   job: {priority: 55}
 
 paths:
