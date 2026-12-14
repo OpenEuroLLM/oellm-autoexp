@@ -201,3 +201,21 @@ def test_dp_address_is_the_resolved_ip(monkeypatch):
     monkeypatch.setattr(PT, "head_address", lambda h, resolve=None: "10.9.9.9")
     got = PT.parallel_argv(DP_SERVE, ["as07r5b11", "as07r5b20"], 1)
     assert got[got.index("--data-parallel-address") + 1] == "10.9.9.9"
+
+
+def test_kill_stale_workers_targets_only_vllm_workers():
+    calls = []
+
+    class R:
+        returncode = 0
+
+    def fake_run(argv, capture_output=True):
+        calls.append(argv)
+        return R()
+
+    got = PT.kill_stale_workers(run=fake_run)
+    assert all(c[0] == "pkill" and c[1] == "-9" for c in calls)
+    assert any("VLLM::Worker" in c[3] for c in calls)
+    assert any("vllm.entrypoints.cli.main serve" in c[3] for c in calls)
+    assert len(got) == len(calls) == 2
+    assert all("pkill -9 -f" in g for g in PT.kill_stale_workers(dry_run=True))

@@ -250,6 +250,29 @@ def _env(serve: dict) -> dict:
     return env
 
 
+STALE_PATTERNS = ("VLLM::Worker", "vllm.entrypoints.cli.main serve")
+
+
+def kill_stale_workers(dry_run: bool = False, run=None) -> list[str]:
+    """Kill vLLM workers left behind on THIS node by an earlier, killed teacher run.
+
+    Measured 2026-12-14: a killed DeepSeek run left four `VLLM::Worker_TP` processes of 159 GB RSS each on
+    as07r5b03/as07r5b09. Their pinned Engram pages pushed Committed_AS (284 GB) past CommitLimit (268 GB), so
+    every later teacher run on those nodes was OOM-killed within seconds of starting to load. The pool allocates a
+    node to one run at a time, and the training run never runs vLLM workers, so killing them here is safe.
+    """
+    run = run or subprocess.run
+    killed: list[str] = []
+    for pattern in STALE_PATTERNS:
+        argv = ["pkill", "-9", "-f", pattern]
+        if dry_run:
+            killed.append(" ".join(argv))
+            continue
+        run(argv, capture_output=True)
+        killed.append(" ".join(argv))
+    return killed
+
+
 def wait_models(url: str, timeout_s: int, proc: subprocess.Popen | None = None) -> float:
     t0 = time.time()
     while time.time() - t0 < timeout_s:
@@ -360,6 +383,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="extra vLLM flags, appended after the teacher's own (a sweep can override them)")
     ap.add_argument("--engram-across-dp", action="store_true", default=bool(os.environ.get("ENGRAM_ACROSS_DP")),
                     help="override --engram-config to shard the tables over TP x all DP ranks (fork only)")
+    ap.add_argument("--no-cleanup", action="store_true", default=bool(os.environ.get("NO_CLEANUP")),
+                    help="do not kill stale vLLM workers of earlier killed runs on this node")
     ap.add_argument("--wait-s", type=int, default=int(os.environ.get("WAIT_S", "5400")))
     ap.add_argument("--teachers-yaml", default=str(TEACHERS_YAML))
     # bench
@@ -383,6 +408,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.layout == "tppp" and a.spec:
         print("[pool_teacher] TP x PP refuses speculative decoding; ignoring --spec", flush=True)
         a.spec = ""
+    if not a.no_cleanup:
+        print(f"[pool_teacher] cleanup: {kill_stale_workers()}", flush=True)
     nodes, rank = _nodes, _rank
     print(f"[pool_teacher] {a.teacher} engine {a.engine} rank {rank}/{len(nodes)} nodes {nodes}", flush=True)
     extra = shlex.split(a.extra_args or "")
