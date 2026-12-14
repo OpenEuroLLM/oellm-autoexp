@@ -36,9 +36,15 @@ aux:
   n_identity: 16
   n_levels: 8
   n_chat: 16
+  # speed work: spec: "" | dspark5 ; bench: 1 runs bench_client.py instead of the generator batch
+  spec: ""
+  bench: 0
+  bench_levels: "8,32,64"
+  bench_tokens: 512
+  tag: synth
 
 backend:
-  command: TEACHER=${aux.teacher} WORK=${aux.work} PORT=${aux.port} REPO=${aux.repo} N_NOTHINK=${aux.n_nothink} N_BRIDGE=${aux.n_bridge} N_MTIF=${aux.n_mtif} N_SAFETY=${aux.n_safety} N_IDENTITY=${aux.n_identity} N_LEVELS=${aux.n_levels} N_CHAT=${aux.n_chat} bash ${aux.script}
+  command: TEACHER=${aux.teacher} WORK=${aux.work} PORT=${aux.port} REPO=${aux.repo} SPEC=${aux.spec} BENCH=${aux.bench} BENCH_LEVELS=${aux.bench_levels} BENCH_TOKENS=${aux.bench_tokens} TAG=${aux.tag} N_NOTHINK=${aux.n_nothink} N_BRIDGE=${aux.n_bridge} N_MTIF=${aux.n_mtif} N_SAFETY=${aux.n_safety} N_IDENTITY=${aux.n_identity} N_LEVELS=${aux.n_levels} N_CHAT=${aux.n_chat} bash ${aux.script}
 
 job:
   name: synth_gen_${aux.teacher}
