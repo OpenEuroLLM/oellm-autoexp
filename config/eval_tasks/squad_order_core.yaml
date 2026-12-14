@@ -1,0 +1,11 @@
+# SQuAD v2 prompt-order probe: the stock prompt is Title / Background (context) / Question / Answer:.
+# Two variants isolate whether our extraction deficit is capability or prompt sensitivity:
+#   squadv2         stock (context first)
+#   squadv2_qfirst  question before background
+#   squadv2_instr   stock order plus an explicit "extract the shortest span, else unanswerable"
+# All three read the same cached dataset; run with rows.limit so they share the same 600 docs.
+count: 3
+tasks:
+- {name: vllm/squadv2/10, half: vllm, row: 250, task: squadv2, n_shot: 10, suite: lm-eval-harness}
+- {name: vllm/squadv2_qfirst/10, half: vllm, row: 251, task: squadv2_qfirst, n_shot: 10, suite: lm-eval-harness}
+- {name: vllm/squadv2_instr/10, half: vllm, row: 252, task: squadv2_instr, n_shot: 10, suite: lm-eval-harness}

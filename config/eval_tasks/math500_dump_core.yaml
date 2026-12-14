@@ -1,0 +1,7 @@
+# MATH500 with a per-sample dump (task MATH500_dump = a copy of MATH500 whose evaluate_responses also
+# writes unique_id / subject / level / correct / model_answer / gold per problem). The aggregate row
+# MATH500 is untouched, so the headline number stays comparable; this is the diagnostic that says
+# WHICH problems and subjects are lost between checkpoints.
+count: 1
+tasks:
+- {name: vllm/MATH500_dump/0, half: vllm, row: 246, task: MATH500_dump, n_shot: 0, suite: evalchemy}

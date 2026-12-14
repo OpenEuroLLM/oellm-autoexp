@@ -1,0 +1,7 @@
+# HumanEval verification: our 80k row reported python_pass@1 = 0.213 with a BLANK n_samples and
+# sh_pass@1 = 0.000, against the reference's 0.640 with n = 164. Rerun on a fresh export name to
+# confirm the sample count, and add HumanEvalPlus as an independent code signal.
+count: 2
+tasks:
+- {name: vllm/HumanEval/0, half: vllm, row: 244, task: HumanEval, n_shot: 0, suite: evalchemy}
+- {name: vllm/HumanEvalPlus/0, half: vllm, row: 245, task: HumanEvalPlus, n_shot: 0, suite: evalchemy}

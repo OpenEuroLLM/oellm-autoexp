@@ -1,0 +1,9 @@
+# Forced-reasoning counterparts of the competition-math rows, same prefill as MATH500_cot
+# ("Answer:  thinking\n"): the reasoning bucket is near zero with plain prompting (AIME24 0.000,
+# AIME25 0.000, AMC23 0.035) while MATH500 went 13.6% -> 44.4% with the prefill, so these rows test
+# whether the reasoning bucket is elicitation or capability.
+count: 3
+tasks:
+- {name: vllm/AIME24_cot/0, half: vllm, row: 241, task: AIME24_cot, n_shot: 0, suite: evalchemy}
+- {name: vllm/AIME25_cot/0, half: vllm, row: 242, task: AIME25_cot, n_shot: 0, suite: evalchemy}
+- {name: vllm/AMC23_cot/0, half: vllm, row: 243, task: AMC23_cot, n_shot: 0, suite: evalchemy}

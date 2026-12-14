@@ -1,0 +1,39 @@
+# Compile probe: is torch.compile/inductor faster than the current eager+graph mode on our model?
+#
+# The eval engine runs with OELLM_VLLM_CUDAGRAPH=full_decode, which the vLLM fork turns into
+# {"mode": 0 (CompilationMode.NONE), "cudagraph_mode": "FULL_DECODE_ONLY"} -- vLLM's own CUDA
+# graphs instead of torch.compile (experiment 012). The custom Triton kernels stay on either way
+# (MHC / fusion / decode kernels, fp8-direct experts, engram hash prefill).
+#
+# Two rows, 200 documents each, run twice with only vllm_cudagraph changed:
+#   full_decode  mode 0 + FULL_DECODE_ONLY graphs   (today's setting)
+#   none         vLLM default compilation (inductor) + its own graphs
+#
+#   ... launch.py config/evals/compile_probe_mn5.yaml --set export.step=70000 \
+#       --set export.name=ambitious_v4b_fork_bg_fp8_70000 ... --set rows.limit=200 \
+#       --set lm_eval.model_code.vllm_cudagraph=none --set tag=compile
+#
+# rows.limit puts the results in <export>_limit200/, so the full 438+3 run is untouched.
+export:
+  model: ambitious_v4_hd256
+  expert_dtype: fp8
+  exporter: parallel
+  max_positions: 100000000
+
+rows:
+  harnesses: [lm-eval-harness]
+  limit: 200
+  names:
+    - vllm/global_mmlu_full_en/5
+    - vllm/sib200_eng_Latn/0
+
+lm_eval:
+  workers: 10
+  split_s: 300
+  max_parts: 8
+  engine: {tp: 1, dp: 4, expert_parallel: true, max_num_seqs: 256, request_batch_size: 256}
+  job: {priority: 60}
+
+paths:
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/flag_evals_oellm
+  pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_p264

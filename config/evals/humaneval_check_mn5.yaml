@@ -1,0 +1,16 @@
+# HumanEval verification + HumanEvalPlus, on a fresh export name so the 80k done markers do not skip them.
+export:
+  model: ambitious_v4_hd256
+  expert_dtype: fp8
+  exporter: parallel
+  max_positions: 100000000
+rows:
+  harnesses: [evalchemy]
+  suite_file: config/eval_tasks/humaneval_check_core.yaml
+evalchemy:
+  groups: 1
+  engine: {tp: 4, max_num_seqs: 64, max_model_length: 8192, gpu_memory_utilization: 0.80}
+  job: {priority: 55}
+paths:
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/flag_evals_oellm
+  pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_p264

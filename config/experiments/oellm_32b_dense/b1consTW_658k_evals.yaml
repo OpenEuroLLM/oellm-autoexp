@@ -1,0 +1,35 @@
+# @package _global_
+#
+# ============================================================================
+# FLAG EVALUATION OF THE RUNNING b1_conservative60k_100k_tensorwise (32B dense)
+# ============================================================================
+# The reference model the hybrid is compared against is no longer at 300k: the
+# continuation queued in the JUPITER pool (oellm32b_b1_relaxed_20261103) trains from
+#   /e/scratch/e-ext-2025e02-108/oellm_32b_dense_b1/b1_conservative60k_100k_tensorwise/training_ckpts/checkpoints
+# whose latest_checkpointed_iteration.txt read 658793 on 2026-12-02, i.e. past the 300k
+# point (b1consTW_300k) that earlier rounds were scored against. This config evaluates the
+# last *round* checkpoint, iter_0658000, with the same 438-row FLAG suite so the hybrid's
+# 85k/90k rows have a like-for-like reference at ~658k.
+#
+# Everything else (convert -> prepare -> 438 eval tasks -> collect) is the shared
+# lineage_flag_evals chain; only the checkpoint list changes here.
+#
+#   cd /e/project1/e-sta-openeurollm/poeppel1/Projects/oellm-autoexp-hybrid
+#   PYTHONPATH=. python scripts/run_autoexp.py \
+#       --config-name experiments/oellm_32b_dense/b1consTW_658k_evals
+# ============================================================================
+defaults:
+  - lineage_flag_evals
+  - _self_
+
+aux:
+  ct_ckpts: /e/scratch/e-ext-2025e02-108/oellm_32b_dense_b1/b1_conservative60k_100k_tensorwise/training_ckpts/checkpoints
+  lineage_ckpts:
+    - name: b1consTW_658k
+      lines: [b1consTW]
+      step: 658000
+      exists: false          # the HF export is not built yet: the convert stage makes it
+      evals: true
+      after: "true"
+      ckpt: ${aux.ct_ckpts}/iter_0658000
+  ckpt_select: [b1consTW_658k]

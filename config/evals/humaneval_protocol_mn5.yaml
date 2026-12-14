@@ -1,0 +1,24 @@
+# HumanEval protocol probe (config/eval_tasks/humaneval_protocol_core.yaml) on an existing export.
+# One lm-eval row: humaneval_cont (continuation protocol, 32 samples, pass@1/pass@16).
+#   ... launch.py config/evals/humaneval_protocol_mn5.yaml --set export.step=85000 \
+#       --set export.name=ambitious_v4b_fork_bg_fp8_85000 ...
+export:
+  model: ambitious_v4_hd256
+  expert_dtype: fp8
+  exporter: parallel
+  max_positions: 100000000
+
+rows:
+  harnesses: [lm-eval-harness]
+  suite_file: config/eval_tasks/humaneval_protocol_core.yaml
+
+lm_eval:
+  workers: 1
+  split_s: 300
+  max_parts: 4
+  engine: {tp: 1, dp: 4, expert_parallel: true, max_num_seqs: 128, request_batch_size: 64}
+  job: {priority: 60}
+
+paths:
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/flag_evals_oellm
+  pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_p264

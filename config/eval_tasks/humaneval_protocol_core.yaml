@@ -1,0 +1,14 @@
+# HumanEval elicitation probe: same checkpoint, base-model continuation protocol.
+#
+# The 438-suite row (evalchemy HumanEval) scored python_pass@1 = 0.1707 at 85k, and the artifact
+# dump shows why: for many tasks the model echoes the docstring and emits NO function body.
+# Where it does emit a body the code is often correct (28/164 passed; the passing bodies are clean
+# Python). Instruction following is not the limiter -- the aggregate's instruction category is
+# +17.8 pp over 32B@300k.
+#
+# humaneval_cont is the base-model protocol (stub -> body, 32 samples, T 0.6 / top_p 0.6, stop at
+# the next top-level statement), pass@1 / pass@16. If pass@1 lands far above 0.1707, the evalchemy
+# row is a protocol artifact, not a capability reading.
+count: 1
+tasks:
+- {name: vllm/humaneval_cont/0, half: vllm, row: 610, task: humaneval_cont, n_shot: 0, suite: lm-eval-harness}
