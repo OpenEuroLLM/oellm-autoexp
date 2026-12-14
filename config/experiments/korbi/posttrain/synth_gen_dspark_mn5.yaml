@@ -1,0 +1,14 @@
+# @package _global_
+# The generation batch with DSpark speculative decoding (SPEC=dspark5). Submit this one instead of
+# synth_gen_mn5 when the bench A/B shows the DSpark arm is faster (deepinfer_hopper.md §4.2 predicts
+# 1.5-1.75x per generated token at 32-256 requests per replica).
+defaults:
+  - synth_gen_mn5
+  - _self_
+
+aux:
+  spec: dspark5
+  tag: synth_dspark
+
+job:
+  name: synth_gen_dspark
