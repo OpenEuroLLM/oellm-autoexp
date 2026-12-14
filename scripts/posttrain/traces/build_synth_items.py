@@ -57,6 +57,11 @@ def first_user(msgs) -> str:
     return ""
 
 
+def text_prompt(row) -> str:
+    """The row's prompt: a `prompt` field (rl_tasks / aegis2) or the first user turn (chat_sft)."""
+    return str(row.get("prompt") or "").strip() or first_user(row.get("messages"))
+
+
 def chat_lang(row) -> str | None:
     """ISO language of a chat row from the pool's own field (oasst2 meta.lang, aya meta.language)."""
     meta = row.get("meta") or {}
@@ -67,7 +72,7 @@ def chat_lang(row) -> str | None:
 
 
 def chat_item(row) -> dict | None:
-    prompt = first_user(row.get("messages"))
+    prompt = text_prompt(row)
     if not prompt or prompt == "REDACTED":
         return None
     it = {"id": str(row["id"]), "prompt": prompt, "source": row.get("source")}
@@ -121,7 +126,7 @@ def build(pools: Path = POOLS, n: int | None = None, seed: int = 0) -> dict[str,
     if_prompts = []
     for r in _rows(pools, ("rl_tasks/nemo_if.jsonl.gz",)):
         v = r.get("verifier") or {}
-        it = chat_item({"id": r.get("id"), "source": r.get("source"), "messages": r.get("messages")})
+        it = chat_item(r)
         if it and v.get("type") == "ifeval" and v.get("constraints"):
             it["verifier"] = v
             if_prompts.append(it)

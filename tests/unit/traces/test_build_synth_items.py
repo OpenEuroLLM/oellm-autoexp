@@ -46,9 +46,9 @@ def _pools(tmp_path: Path) -> Path:
         {"id": "d1", "source": "deepscaler", "prompt": "Solve x^2=9.", "verifier": {"type": "math", "answer": "3"}},
     ])
     _write(tmp_path / "rl_tasks/nemo_if.jsonl.gz", [
-        {"id": "i1", "source": "nemo_if", "messages": [{"role": "user", "content": "Say hi in caps."}],
-         "verifier": {"type": "ifeval", "constraints": [{"id": "length_constraints:number_words", "args": {"n": 5}}]}},
-        {"id": "i2", "source": "nemo_if", "messages": [{"role": "user", "content": "No constraints."}],
+        {"id": "i1", "source": "nemo_if", "prompt": "Say hi in caps.", "language": "en",
+         "verifier": {"type": "ifeval", "constraints": [{"type": "official", "suite": "ifevalg", "id": "x"}]}},
+        {"id": "i2", "source": "nemo_if", "prompt": "No constraints.", "language": "en",
          "verifier": {"type": "ifeval"}},
     ])
     _write(tmp_path / "identity_safety/aegis2_prompts.jsonl.gz", [
@@ -80,6 +80,12 @@ def test_chat_item_first_user_turn_and_redacted():
     assert it == {"id": "x", "prompt": "hi", "source": "s", "language": "en"}
     assert B.chat_item({"id": "y", "messages": [{"role": "user", "content": "REDACTED"}]}) is None
     assert B.chat_item({"id": "z", "messages": [{"role": "assistant", "content": "a"}]}) is None
+
+
+def test_text_prompt_prefers_the_prompt_field():
+    assert B.text_prompt({"prompt": " p ", "messages": [{"role": "user", "content": "m"}]}) == "p"
+    assert B.text_prompt({"messages": [{"role": "user", "content": " m "}]}) == "m"
+    assert B.text_prompt({}) == ""
 
 
 def test_math_item_needs_a_math_answer():
