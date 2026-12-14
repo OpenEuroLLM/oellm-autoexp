@@ -12,11 +12,16 @@
 # our fork (scripts/korbi/vllm/setup_vllm_uv.sh, $INFER_PY) — DeepSeek-V4.1 needs `--tokenizer-mode
 # deepseek_v41` and `--engram-config`, which the fork has and the upstream 0.35 teacher env may not.
 #
+# The entry point must be `vllm serve`, not `-m vllm.entrypoints.openai.api_server`: the deprecated api_server
+# shim parses `--headless` but never passes it to create_engine_config, so the remote DP engines report
+# headless=False and the head refuses them ("Remote engine 6 must use --headless").
+# REPO overrides the checkout the step runs in (useful when this script is staged outside the tree).
+#
 # Every node runs one `srun --jobid=<host job> --overlap -N1 -n1 -w <node>` step inside the SIF; rank 0 is the
 # head (its hostname is the DP address). Logs: $WORK/logs/<teacher>.<stamp>/serve_node<r>.log
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
-REPO=$(pwd)
+REPO=${REPO:-$(pwd)}
 TEACHER=${TEACHER:?set TEACHER (a name in teachers.yaml)}
 POOL=${POOL:?set POOL (the pool root)}
 HOST=${HOST:?set HOST (the pool host, e.g. host003)}
@@ -61,7 +66,7 @@ serve_cmd() {  # $1 = node rank
     [ "$r" -gt 0 ] && par="$par --headless"
   fi
   echo "cd $REPO && source scripts/korbi/vllm/setup_vllm_uv.sh && env $ENGINE_ENV \
-    \$INFER_PY -m vllm.entrypoints.openai.api_server --model $MODELS/$WEIGHTS --served-model-name teacher \
+    \$INFER_PY -m vllm.entrypoints.cli.main serve $MODELS/$WEIGHTS --served-model-name teacher \
     --host 0.0.0.0 --port $PORT --gpu-memory-utilization 0.90 $par $ENGINE_ARGS"
 }
 
