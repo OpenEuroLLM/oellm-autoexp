@@ -1,5 +1,9 @@
 # @package _global_
 #
+# SUPERSEDED by grid_adam.yaml, which contains these settings (except AdamW lr 5e-4 at
+# beta 0.95). Never completed: all jobs crashed at the first checkpoint save (2026-11-21).
+# Do not submit; kept as the record of the first attempt.
+#
 # sweep250m taste / adam: first ladders at about 250M active parameters. Three learning
 # rates around the best 100M setting, at one batch size. Purpose: check that the ladder
 # works at this size on 4 nodes, and get the first results.
@@ -11,6 +15,8 @@
 #   budgets      : 1x / 2x / 4x = 20 / 40 / 80 tokens per active parameter = 4.9B / 9.8B / 19.7B tokens
 #   machine      : 4 nodes (16 GPUs) per job, experts split inside each node, HybridEP
 #   data reader  : in order ('single'), so cooldowns do not reread data of the stable run
+#   output       : /e/project1/e-aif-2026sc04-211/users/slaing/experiments/opt_scale/hyb250m_sweep and hyb250m_rescore
+#                  (project file system; about 225 GB per ladder). Logs stay in $OPT_SCALE_BASE/logs.
 #   everything else as sweep100m (schedule, weight decay, clipping, validation, scoring)
 # = 3 settings x 7 jobs (stable, 3 cooldowns, 3 scoring jobs) = 21 jobs, about 155 GPU-h per
 #   setting -> about 465 GPU-h for the whole file. Stable run: about 6 h (9 h on a slow node).
@@ -54,11 +60,13 @@ job:
   # e.g. hyb250m_sweep_adam_lr0.001_beta0.95_bs256_cooldown2x  (= wandb run name = output dir name)
   # model _ "sweep" _ optimizer _ learning rate _ beta _ batch size _ stage
   name: "hyb250m_sweep_${backend.aux.opt}_lr${backend.megatron.lr}_beta${backend.aux.beta}_bs${backend.aux.gbs}_${stage}"
-  base_output_dir: "${backend.aux.base}/experiments/opt_scale/hyb250m_sweep/${job.name}"
+  base_output_dir: "${backend.aux.out_base}/experiments/opt_scale/hyb250m_sweep/${job.name}"
   log_path: ${slurm.sbatch.error}
   # = config/job/auto_restart.yaml, but every restart is capped (MaxAttemptsCondition: at most
   # 3 submissions per job; the stable job needs 2 because of the 12 h limit) so a reproducible
   # crash/NaN can't loop forever, and without its "inactivity" event (broken in loop code).
+  # Restart rules as sweep250m (capped at 3 submissions per job). No clean-stop rule: the clean
+  # stop is switched off here (see the header).
   log_events:
     - name: finished_training
       pattern: "[after training is done]"
@@ -89,11 +97,6 @@ job:
       pattern_type: substring
       condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
       action: {class_name: RestartAction, reason: "connection failure"}
-    - name: clean_exit   # exit_duration_in_mins reached (saved first) -> resubmit, resumes from it
-      pattern: "exiting program after"
-      pattern_type: substring
-      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
-      action: {class_name: RestartAction, reason: "exit duration reached"}
     - name: host_oom   # data-loader worker / process killed by the kernel OOM killer
       pattern: "DataLoader worker .* (is killed by signal|exited unexpectedly)|Signal 9 \\(SIGKILL\\)"
       pattern_type: regex
@@ -119,6 +122,9 @@ backend:
     # Per-user root for Megatron checkout, pyext, logs, outputs, index cache (default = Sam's).
     # Others: export OPT_SCALE_BASE=/e/scratch/<project>/users/<you>  (see opt_scale/README.md)
     base: ${oc.env:OPT_SCALE_BASE,/e/scratch/e-aif-2026sc04-211/users/slaing}
+    # Where the 250M runs write their output folders (about 28 GB per checkpoint, about 225 GB
+    # per ladder). Project file system, not scratch. Override with OPT_SCALE_OUT.
+    out_base: ${oc.env:OPT_SCALE_OUT,/e/project1/e-aif-2026sc04-211/users/slaing}
     opt: adam
     # --- swept (see the sweep block) ---
     gbs: 256           # global batch size (sequences of 4096 tokens)
@@ -156,6 +162,11 @@ backend:
     HF_HUB_OFFLINE: "1"
     TRITON_CACHE_DIR: /tmp/triton_cache
     FLA_TENSOR_CACHE_SIZE: "64"
+    # Without these the first checkpoint save on several nodes crashes (NCCL Error 3 in
+    # gather_object: PXN refuses host buffers under the JUPITER default NCCL_NET_GDR_LEVEL=2).
+    # Smoke tests 20 / 21, LOG.md 2026-11-21. Keep only what test 21 confirms.
+    NCCL_P2P_PXN_LEVEL: "0"
+    NCCL_NET_GDR_LEVEL: SYS
 
   megatron:
     # --- model: the 100M block, 896 wide, 5 blocks (40 layers); about 246M active parameters ---
@@ -301,7 +312,7 @@ backend:
       - "${oc.eval:'round(7504 * 256 / ${backend.aux.gbs})'}"
     non_persistent_save_interval: "${oc.eval:'round(1876 * 256 / ${backend.aux.gbs})'}"
     non_persistent_ckpt_type: global
-    exit_duration_in_mins: 690             # clean save + exit 30 min before the 12 h limit
+    exit_duration_in_mins: null            # no clean stop: 12 h limit -> killed, resubmitted, resumes from the rolling checkpoint
     log_memory_to_tensorboard: true
     log_params_norm: true
     # Per-layer MoE metrics as on LUMI (aux loss, router scores, expert utilisation, expert
@@ -330,12 +341,12 @@ slurm:
     # in job.sbatch, inherited by the container); container.env is not rendered on JUPITER and
     # backend.env goes through `apptainer --env`, which would split the value at the commas.
     # All Megatron args are also logged as the wandb run config (filterable there anyway).
-    WANDB_TAGS: "jupiter,sweep250m,taste,hybrid_gdn_moe,hyb250m,wsd,${backend.aux.opt},${stage},lr=${backend.megatron.lr},beta=${backend.aux.beta},wd=${backend.megatron.weight_decay},gbs=${backend.aux.gbs},nodes=${slurm.sbatch.nodes}"
+    WANDB_TAGS: "jupiter,sweep250m,grid,hybrid_gdn_moe,hyb250m,wsd,${backend.aux.opt},${stage},lr=${backend.megatron.lr},beta=${backend.aux.beta},wd=${backend.megatron.weight_decay},gbs=${backend.aux.gbs},nodes=${slurm.sbatch.nodes}"
   sbatch:
     nodes: 4
     account: ${oc.env:OPT_SCALE_ACCOUNT,e-aif-2026sc04-211}   # override: see opt_scale/README.md
     partition: booster
-    time: "12:00:00"           # stable: about 6 h at batch 512, 9 h on a slow node; others override
+    time: "12:00:00"           # stable: about 6 h at batch 512, 7-8 h at 256, more on a slow node; others override
     output: "${backend.aux.base}/logs/${job.name}-%j.out"
     error: "${backend.aux.base}/logs/${job.name}-%j.err"
 
@@ -395,7 +406,7 @@ sweep:
             backend.megatron.ckpt_step: "\\${backend.megatron.train_iters}"
             slurm.sbatch.time: "01:00:00"
             job.name: "hyb250m_rescore_\\${backend.aux.opt}_lr\\${backend.megatron.lr}_beta\\${backend.aux.beta}_bs\\${backend.aux.gbs}_\\${stage}"
-            job.base_output_dir: "\\${backend.aux.base}/experiments/opt_scale/hyb250m_rescore/\\${job.name}"
+            job.base_output_dir: "\\${backend.aux.out_base}/experiments/opt_scale/hyb250m_rescore/\\${job.name}"
           configs:
             - stage: score1x
               backend.aux.branch256: 3752

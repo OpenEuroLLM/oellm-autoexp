@@ -1,4 +1,6 @@
-"""Generate sweep250m/taste_{adam,muon,muown_classical}.yaml from sweep100m/grid_<optimizer>.yaml.
+"""Generate sweep250m/grid_{adam,muon,muown_classical}.yaml (the 250M grid) and the superseded
+taste_*.yaml (first trial; never completed: crashed at the first checkpoint save on 2026-11-21)
+from sweep100m/grid_<optimizer>.yaml.
 
 Usage: python3 gen_sweep250m.py <path to opt_scale>
 
@@ -13,9 +15,17 @@ replacement (the script stops if a line it expects is missing or ambiguous):
                continues in the sample list where its branch checkpoint stopped and reads no
                sequence the stable run had read before that point (../data_order_check)
   names        hyb250m_* job names and output folders
+  NCCL         NCCL_P2P_PXN_LEVEL=0 and NCCL_NET_GDR_LEVEL=SYS: without them the first checkpoint
+               save on several nodes crashes (smoke tests 20 / 21, LOG.md 2026-11-21)
+  restarts     no clean stop at 11.5 h (the monitor would not resubmit it); a job that reaches the
+               12 h limit is killed and resubmitted, and resumes from its rolling checkpoint
 """
+import os
 import re
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "sweep100m"))
+from gen_ext8x import LOG_EVENTS  # noqa: E402  restart rules with the time-limit rule, no clean-stop rule
 
 root = sys.argv[1]
 OPTS = ["adam", "muon", "muown_classical"]
@@ -28,6 +38,7 @@ BR1, END1, BR2, END2, BR4, END4 = 3752, 4688, 7504, 9376, 15008, 18752
 EVAL = 536                  # evaluation every 536 steps at batch 256 (= BR1 / 7); cooldowns: half
 ROLL = 1876                 # rolling checkpoint every 1876 steps at batch 256 (about 45 min at batch 512)
 GBS = [512]
+OUT = "/e/project1/e-aif-2026sc04-211/users/slaing"   # output root: project file system (20 TB quota)
 COST = 155                  # GPU-h per ladder at batch 512 (smoke test 18 x 1.1)
 
 TASTE = {                   # learning rates at the centre momentum / beta: centre, half, double
@@ -35,6 +46,30 @@ TASTE = {                   # learning rates at the centre momentum / beta: cent
     "muon": dict(val="0.9", lrs=["2.e-3", "4.e-3", "8.e-3"]),
     "muown_classical": dict(val="0.9", lrs=["2.e-3", "4.e-3", "8.e-3"]),
 }
+# The 250M grid. Per optimizer and batch size: 4 learning rates (factor 2) at beta / momentum 0.9
+# (best at 100M for all three at batch 512, and for Muon / Muown at every batch size), plus the
+# two middle learning rates at 0.8 and at 0.95 (AdamW) / 0.95 (Muon, Muown): the beta / momentum
+# effect at this size. Learning rates: around the 100M optimum at 4x (AdamW 1e-3 - 2e-3, Muon /
+# Muown 2e-3 - 4e-3), one step to each side.
+GRID_GBS = [256, 512]
+GRID = {
+    "adam": dict(lrs=["5.e-4", "1.e-3", "2.e-3", "4.e-3"], mid=["1.e-3", "2.e-3"]),
+    "muon": dict(lrs=["1.e-3", "2.e-3", "4.e-3", "8.e-3"], mid=["2.e-3", "4.e-3"]),
+    "muown_classical": dict(lrs=["1.e-3", "2.e-3", "4.e-3", "8.e-3"], mid=["2.e-3", "4.e-3"]),
+}
+GRID_VALS = ["0.8", "0.9", "0.95"]   # 0.9 at every lr; 0.8 and 0.95 at the two middle lrs
+COST256 = 185               # GPU-h per ladder at batch 256 (two micro-batches per step: about 1.2 x batch 512)
+
+
+def grid_settings(opt):
+    g = GRID[opt]
+    out = []
+    for bs in GRID_GBS:
+        out += [(bs, lr, "0.9") for lr in g["lrs"]]
+        out += [(bs, lr, v) for v in ("0.8", "0.95") for lr in g["mid"]]
+    return out
+
+
 STAGES = ["stable", "cooldown1x", "cooldown2x", "cooldown4x", "score1x", "score2x", "score4x"]
 
 
@@ -49,7 +84,28 @@ def body(opt):
     hk = "beta" if opt == "adam" else "mom"
     # names, folders, tags
     t = t.replace("hyb100m_sweep", "hyb250m_sweep")
-    t = sub(t, 'WANDB_TAGS: "jupiter,sweep,grid,hybrid_gdn_moe,hyb100m,', 'WANDB_TAGS: "jupiter,sweep250m,taste,hybrid_gdn_moe,hyb250m,')
+    t = sub(t, 'WANDB_TAGS: "jupiter,sweep,grid,hybrid_gdn_moe,hyb100m,', 'WANDB_TAGS: "jupiter,sweep250m,grid,hybrid_gdn_moe,hyb250m,')
+    # restart rules: time-limit rule, no clean-stop rule
+    i, j = t.index("  log_events:"), t.index("\nbackend:")
+    t = t[:i] + LOG_EVENTS + t[j + len("\nbackend:"):]
+    t = sub(t, "    exit_duration_in_mins: 690             # clean save + exit 30 min before the 12 h limit\n",
+            "    exit_duration_in_mins: null            # no clean stop: 12 h limit -> killed, resubmitted, resumes from the rolling checkpoint\n")
+    # NCCL: multi-node checkpoint save (smoke tests 20 / 21)
+    t = sub(t, '    FLA_TENSOR_CACHE_SIZE: "64"\n',
+            '    FLA_TENSOR_CACHE_SIZE: "64"\n'
+            "    # Without these the first checkpoint save on several nodes crashes (NCCL Error 3 in\n"
+            "    # gather_object: PXN refuses host buffers under the JUPITER default NCCL_NET_GDR_LEVEL=2).\n"
+            "    # Smoke tests 20 / 21, LOG.md 2026-11-21. Keep only what test 21 confirms.\n"
+            '    NCCL_P2P_PXN_LEVEL: "0"\n    NCCL_NET_GDR_LEVEL: SYS\n')
+    # output on the project file system (checkpoints, tensorboard, wandb); logs, data index cache,
+    # Megatron checkout and pyext stay under base (scratch)
+    t = sub(t, "    base: ${oc.env:OPT_SCALE_BASE,/e/scratch/e-aif-2026sc04-211/users/slaing}\n",
+            "    base: ${oc.env:OPT_SCALE_BASE,/e/scratch/e-aif-2026sc04-211/users/slaing}\n"
+            "    # Where the 250M runs write their output folders (about 28 GB per checkpoint, about 225 GB\n"
+            "    # per ladder). Project file system, not scratch. Override with OPT_SCALE_OUT.\n"
+            f"    out_base: ${{oc.env:OPT_SCALE_OUT,{OUT}}}\n")
+    t = sub(t, '  base_output_dir: "${backend.aux.base}/experiments/opt_scale/hyb250m_sweep/${job.name}"\n',
+            '  base_output_dir: "${backend.aux.out_base}/experiments/opt_scale/hyb250m_sweep/${job.name}"\n')
     # model
     t = sub(t, "--hybrid-layer-pattern LELELE*ELELELE*ELELELE*ELELELE*E\n", "--hybrid-layer-pattern " + "LELELE*E" * BLOCKS + "\n")
     t = sub(t, "    # --- model: identical to smoke_test/06_hybrid100m_team_arch.yaml ---\n",
@@ -91,7 +147,7 @@ def body(opt):
     t = sub(t, "    non_persistent_save_interval: \"${oc.eval:'round(514 * 256 / ${backend.aux.gbs})'}\"\n",
             f"    non_persistent_save_interval: \"${{oc.eval:'round({ROLL} * 256 / ${{backend.aux.gbs}})'}}\"\n")
     t = sub(t, "    time: \"12:00:00\"           # stable (JUPITER max = 12 h); others override\n",
-            "    time: \"12:00:00\"           # stable: about 6 h at batch 512, 9 h on a slow node; others override\n")
+            "    time: \"12:00:00\"           # stable: about 6 h at batch 512, 7-8 h at 256, more on a slow node; others override\n")
     assert "6168" not in t and "1542" not in t and "640" not in t.split("megatron:\n", 1)[1].split("# --- data")[0], opt
     return t, hk
 
@@ -101,6 +157,8 @@ def stages(opt, hk):
     t = open(f"{root}/sweep100m/grid_{opt}.yaml").read()
     s = t[t.index("    # stage: stable + 3 cooldown branches"):]
     s = s.replace("hyb100m_rescore", "hyb250m_rescore")
+    s = sub(s, 'job.base_output_dir: "\\\\${backend.aux.base}/experiments/opt_scale/hyb250m_rescore/',
+            'job.base_output_dir: "\\\\${backend.aux.out_base}/experiments/opt_scale/hyb250m_rescore/')
     s = sub(s, "            backend.megatron.override_opt_param_scheduler: true\n            job.start_condition:\n              class_name: FileExistsCondition\n              # .metadata",
             "            backend.megatron.override_opt_param_scheduler: true\n"
             f"            backend.megatron.eval_interval: \"\\\\${{oc.eval:'{EVAL // 2} * 256 // \\\\${{backend.aux.gbs}}'}}\"   # half the stable interval (reader 'single')\n"
@@ -125,6 +183,10 @@ def header(opt):
     return "\n".join([
         "# @package _global_",
         "#",
+        "# SUPERSEDED by grid_" + opt + ".yaml, which contains these settings (except AdamW lr 5e-4 at",
+        "# beta 0.95). Never completed: all jobs crashed at the first checkpoint save (2026-11-21).",
+        "# Do not submit; kept as the record of the first attempt.",
+        "#",
         f"# sweep250m taste / {opt}: first ladders at about 250M active parameters. Three learning",
         f"# rates around the best 100M setting, at one batch size. Purpose: check that the ladder",
         "# works at this size on 4 nodes, and get the first results.",
@@ -136,6 +198,8 @@ def header(opt):
         f"#   budgets      : 1x / 2x / 4x = 20 / 40 / 80 tokens per active parameter = {END1 * 256 * 4096 / 1e9:.1f}B / {END2 * 256 * 4096 / 1e9:.1f}B / {END4 * 256 * 4096 / 1e9:.1f}B tokens",
         "#   machine      : 4 nodes (16 GPUs) per job, experts split inside each node, HybridEP",
         "#   data reader  : in order ('single'), so cooldowns do not reread data of the stable run",
+        f"#   output       : {OUT}/experiments/opt_scale/hyb250m_sweep and hyb250m_rescore",
+        "#                  (project file system; about 225 GB per ladder). Logs stay in $OPT_SCALE_BASE/logs.",
         "#   everything else as sweep100m (schedule, weight decay, clipping, validation, scoring)",
         f"# = {n} settings x {ns} jobs (stable, 3 cooldowns, 3 scoring jobs) = {n * ns} jobs, about {COST} GPU-h per",
         f"#   setting -> about {n * COST:,} GPU-h for the whole file. Stable run: about 6 h (9 h on a slow node).",
@@ -170,7 +234,56 @@ def sweep(opt, hk):
     return s + stages(opt, hk)
 
 
+def grid_header(opt):
+    ns = len(STAGES)
+    sets = grid_settings(opt)
+    hp = "beta1 = beta2" if opt == "adam" else "momentum"
+    cost = sum(COST256 if bs == 256 else COST for bs, _, _ in sets)
+    lines = [
+        "# @package _global_",
+        "#",
+        f"# sweep250m grid / {opt}: learning rate x batch size x {hp} at about 250M active parameters,",
+        "# one WSD ladder per setting (1x / 2x / 4x = 20 / 40 / 80 tokens per active parameter).",
+        "#",
+        f"#   model        : {H} wide, {BLOCKS} blocks ({8 * BLOCKS} layers), about {ACTIVE / 1e6:.0f}M active / 2.5B total parameters",
+        f"#   batch size   : {', '.join(map(str, GRID_GBS))} sequences of 4096 tokens",
+        f"#   learning rate: {', '.join(GRID[opt]['lrs'])} at {hp} 0.9; {' and '.join(GRID[opt]['mid'])} also at 0.8 and 0.95",
+        f"#   budgets      : {END1 * 256 * 4096 / 1e9:.1f}B / {END2 * 256 * 4096 / 1e9:.1f}B / {END4 * 256 * 4096 / 1e9:.1f}B tokens",
+        "#   machine      : 4 nodes (16 GPUs) per job, experts split inside each node, HybridEP,",
+        "#                  NCCL settings for the multi-node checkpoint save (see backend.env)",
+        "#   data reader  : in order ('single'); validation and scoring as sweep100m",
+        "#   weight decay : 0.1 (as the 100M grid; muown_classical: no matrix weight decay, as at 100M)",
+        f"#   output       : {OUT}/experiments/opt_scale/hyb250m_sweep and hyb250m_rescore (about 225 GB per ladder)",
+        f"# = {len(sets)} settings x {ns} jobs = {len(sets) * ns} jobs, about {cost:,} GPU-h for the whole file.",
+        "#",
+        f"# Job index = setting_i x {ns} + stage_i",
+        "#   stage_i  : " + ", ".join(f"{i} {s}" for i, s in enumerate(STAGES)),
+    ]
+    for i, (bs, lr, v) in enumerate(sets):
+        lines.append(f"#   setting {i:2d}: batch {bs}, lr {lr}, {hp} {v}   (jobs {i * ns}-{i * ns + ns - 1})")
+    lines += [
+        "#",
+        "# Check for every cooldown: 'successfully loaded checkpoint ... at iteration N' shows ckpt_step",
+        "# (python3 config/experiments/laingsam1/opt_scale/check_runs.py --only hyb250m).",
+        "# Submit inside tmux (the monitor must keep running to start the cooldowns and scoring jobs):",
+        f"#   python scripts/run_autoexp.py --config-name experiments/laingsam1/opt_scale/sweep250m/grid_{opt} --dry-run",
+        f"#   python scripts/run_autoexp.py --config-name experiments/laingsam1/opt_scale/sweep250m/grid_{opt}",
+        "# Generated by gen_sweep250m.py from ../sweep100m/grid_" + opt + ".yaml.",
+        "",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def grid_sweep(opt, hk):
+    s = "sweep:\n  type: product\n  groups:\n"
+    s += f"    # setting: batch size, learning rate, {'beta1 = beta2' if opt == 'adam' else 'momentum'}\n    - type: list\n      configs:\n"
+    s += "".join(f"        - {{backend.aux.gbs: {bs}, backend.megatron.lr: {lr}, backend.aux.{hk}: {v}}}\n" for bs, lr, v in grid_settings(opt))
+    return s + stages(opt, hk)
+
+
 for opt in OPTS:
     b, hk = body(opt)
     open(f"{root}/sweep250m/taste_{opt}.yaml", "w").write(header(opt) + b + sweep(opt, hk))
+    open(f"{root}/sweep250m/grid_{opt}.yaml", "w").write(grid_header(opt) + b + grid_sweep(opt, hk))
 print("written")

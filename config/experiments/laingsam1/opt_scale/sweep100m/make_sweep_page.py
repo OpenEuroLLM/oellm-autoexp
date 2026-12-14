@@ -21,9 +21,12 @@ import json
 import os
 import re
 
+# Model size of the job names read (hyb100m_sweep_*, hyb100m_rescore_*). Default 100M; for the other
+# sizes set OPT_SCALE_PREFIX=hyb250m or hyb500m (the sweep250m / sweep500m jobs use the same names).
+PREFIX = os.environ.get("OPT_SCALE_PREFIX", "hyb100m")
 HP = r"((?:beta|mom)[0-9.]+|b1-[0-9.]+_b2-[0-9.]+)"
-COOL = re.compile(r"hyb100m_sweep_(adam|muon|muown_classical)_lr([0-9.e-]+)_" + HP + r"_bs(\d+)_cooldown(\d)x(_rerun)?-(\d+)\.out$")
-SCORE = re.compile(r"hyb100m_rescore_(adam|muon|muown_classical)_lr([0-9.e-]+)_" + HP + r"_bs(\d+)_score(\d)x(_rerun)?-(\d+)\.out$")
+COOL = re.compile(PREFIX + r"_sweep_(adam|muon|muown_classical)_lr([0-9.e-]+)_" + HP + r"_bs(\d+)_cooldown(\d)x(_rerun)?-(\d+)\.out$")
+SCORE = re.compile(PREFIX + r"_rescore_(adam|muon|muown_classical)_lr([0-9.e-]+)_" + HP + r"_bs(\d+)_score(\d)x(_rerun)?-(\d+)\.out$")
 TRAIN_ITERS = re.compile(r"  train_iters \.+ (\d+)")
 CKPT_STEP = re.compile(r"  ckpt_step \.+ (\d+)")
 LOADED = re.compile(r"successfully loaded checkpoint from \S+ .* at iteration (\d+)")
@@ -42,7 +45,7 @@ def order(regex):
 
 def collect(logs):
     rows, cool_ok, bad, unfinished = {}, {}, {}, {}
-    paths = [p for p in glob.glob(os.path.join(logs, "hyb100m_sweep_*_cooldown*x*-*.out")) if COOL.search(p)]
+    paths = [p for p in glob.glob(os.path.join(logs, f"{PREFIX}_sweep_*_cooldown*x*-*.out")) if COOL.search(p)]
     for p in sorted(paths, key=order(COOL)):
         m = COOL.search(p)
         key = (m[1], m[5], int(m[4]), hp_label(m[3]), float(m[2]))
@@ -64,7 +67,7 @@ def collect(logs):
             unfinished.pop(key, None)
         else:
             unfinished[key] = "training"
-    paths = [p for p in glob.glob(os.path.join(logs, "hyb100m_rescore_*_score*x*-*.out")) if SCORE.search(p)]
+    paths = [p for p in glob.glob(os.path.join(logs, f"{PREFIX}_rescore_*_score*x*-*.out")) if SCORE.search(p)]
     for p in sorted(paths, key=order(SCORE)):
         m = SCORE.search(p)
         key = (m[1], m[5], int(m[4]), hp_label(m[3]), float(m[2]))

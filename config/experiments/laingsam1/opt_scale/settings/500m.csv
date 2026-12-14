@@ -1,0 +1,28 @@
+optimizer,lr,beta,beta2,gbs,wd,seed,max_budget,out,status,note
+adam,0.0005,0.9,,512,,,4x,scratch,run,
+adam,0.001,0.9,,512,,,4x,scratch,run,
+adam,0.002,0.9,,512,,,4x,scratch,run,
+adam,0.0005,0.9,,1024,,,4x,scratch,run,
+adam,0.001,0.9,,1024,,,8x,project1,run,stable8x stopped at step 12512 of 14824 (26 Nov); resumable
+adam,0.002,0.9,,1024,,,8x,project1,run,stable8x was submitted once and left no checkpoint
+adam,0.004,0.9,,1024,,,4x,scratch,run,
+adam,0.001,0.95,,1024,,,4x,scratch,run,
+adam,0.002,0.95,,1024,,,4x,scratch,run,
+muon,0.001,0.9,,512,,,4x,scratch,run,
+muon,0.002,0.9,,512,,,4x,scratch,run,
+muon,0.004,0.9,,512,,,4x,scratch,run,
+muon,0.001,0.9,,1024,,,4x,scratch,run,
+muon,0.002,0.9,,1024,,,8x,project1,run,
+muon,0.004,0.9,,1024,,,8x,project1,run,
+muon,0.008,0.9,,1024,,,4x,scratch,run,
+muon,0.002,0.95,,1024,,,4x,scratch,run,
+muon,0.004,0.95,,1024,,,4x,scratch,run,
+muown_classical,0.001,0.9,,512,,,4x,scratch,run,
+muown_classical,0.002,0.9,,512,,,4x,scratch,run,
+muown_classical,0.004,0.9,,512,,,4x,scratch,run,
+muown_classical,0.001,0.9,,1024,,,4x,scratch,run,
+muown_classical,0.002,0.9,,1024,,,8x,project1,run,stable8x was submitted once and left no checkpoint
+muown_classical,0.004,0.9,,1024,,,8x,project1,run,
+muown_classical,0.008,0.9,,1024,,,4x,scratch,run,
+muown_classical,0.002,0.95,,1024,,,4x,scratch,run,
+muown_classical,0.004,0.95,,1024,,,4x,scratch,run,

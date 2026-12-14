@@ -7,9 +7,13 @@
 #   weight decay : 0.03, 0.1, 0.3   (the grid already has 0.0 at these settings)
 #   momentum     : 0.9 (fixed)
 #   data reader and everything else as the grid
-#   Note: muown_classical keeps a magnitude and a normalised direction per weight row; its
-#   weight decay acts on the unnormalised variable, so it is not the same quantity as the
-#   weight decay of AdamW or Muon. The team default is 0.
+#   DO NOT SUBMIT AS IT IS (found 2026-11-20): for muown_classical, --weight-decay does not
+#   reach the weight matrices (the optimizer runs them with weight decay 0; 'Matrix weight
+#   decay remains disabled', emerging_optimizers.py, TensorParallelMuownClassical). Its own
+#   decay settings are --muown-classical-v-weight-decay (on the unnormalised direction v: sets
+#   the rotation rate) and --muown-classical-g-weight-decay (on the row magnitudes g), both 0
+#   by default. This file sweeps the wrong flag and would at most change the non-matrix
+#   parameters. A Muown decay sweep has to set those two flags instead.
 # = 18 settings x 7 jobs (stable, 3 cooldowns, 3 scoring jobs) = 126 jobs, ~50 GPU-h per
 #   setting -> ~900 GPU-h for the whole file.
 #
