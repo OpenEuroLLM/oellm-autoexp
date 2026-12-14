@@ -13,7 +13,7 @@
 # fastText (OELLM_LID_MODEL), else the weak stop-word fallback is used.
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$0")/../../..}"
-REPO=$(pwd)
+REPO=${REPO:-$(pwd)}
 URL=${URL:?set URL (http://head:port/v1)}
 WORK=${WORK:?set WORK (output dir)}
 ITEMS=${ITEMS:-$(dirname "$WORK")/items_v0}

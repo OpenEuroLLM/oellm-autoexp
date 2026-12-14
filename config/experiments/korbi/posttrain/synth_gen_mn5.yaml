@@ -1,0 +1,60 @@
+# @package _global_
+# Synthetic chat data generation as a POOL RUN on the buffer nodes of the main training
+# (docs/nucleus_hybrid_posttraining/synthetic_data.md; scripts/posttrain/traces/synth_pool_run.sh).
+#
+# One run = 2 nodes: the teacher server (DeepSeek-V4.1-Flash, DP8 x EP, 203 GB Engram in host RAM) plus the first
+# generator batch on the head node. Submitted through the pool so the run has a queue entry, a run dir, a log,
+# an rc file and monitor coverage like every other run:
+#
+#   scripts/run_autoexp.py --no-monitor --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+#     -C <snapshot>/config --config-name experiments/korbi/posttrain/synth_gen_mn5 --yes
+#
+# The script is staged on scratch, not read from the snapshot: this run's "code" is the bash script plus the
+# engine runtime it sources from REPO, and the snapshot is a speed/post-training tree that does not carry the
+# synth CLI. Keep the two in step (`scripts/posttrain/traces/synth_pool_run.sh` here is the source of truth).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  teacher: ds41flash
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/gen_v0
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces
+  script: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/synth_pool_run.sh
+  nodes: 2
+  time: "10:00:00"
+  # first-batch sizes per generator (synth_batch_mn5.sh defaults are the same order of magnitude)
+  n_nothink: 64
+  n_bridge: 32
+  n_mtif: 16
+  n_safety: 32
+  n_identity: 16
+  n_levels: 8
+  n_chat: 16
+
+backend:
+  command: TEACHER=${aux.teacher} WORK=${aux.work} PORT=${aux.port} REPO=${aux.repo} N_NOTHINK=${aux.n_nothink} N_BRIDGE=${aux.n_bridge} N_MTIF=${aux.n_mtif} N_SAFETY=${aux.n_safety} N_IDENTITY=${aux.n_identity} N_LEVELS=${aux.n_levels} N_CHAT=${aux.n_chat} bash ${aux.script}
+
+job:
+  name: synth_gen_${aux.teacher}
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 7200
+  metadata:
+    pool_priority: 500
+  # a failed generation is not resumed on its own: the generator outputs are resumable, so re-enqueue
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+
+stage: posttrain
