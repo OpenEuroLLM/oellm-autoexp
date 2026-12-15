@@ -1,0 +1,7 @@
+# @package _global_
+
+defaults:
+  - /experiments/sonata_scaling/cluster: lumi
+  - /experiments/sonata_scaling/model: qwen3_dense_1.26B
+  - /experiments/sonata_scaling/common: base
+  - _self_

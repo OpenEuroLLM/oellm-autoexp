@@ -1,0 +1,18 @@
+# @package _global_
+# LUMI: the multilingual ladder's infra settings with Sonata's account and data.
+
+defaults:
+  - /experiments/multilingual_scaling/cluster: lumi
+  - _self_
+
+slurm:
+  sbatch:
+    account: project_462001516
+
+backend:
+  megatron:
+    # Frozen copy of /scratch/project_465002530/users/vitiugin/datamix/flag-mix-decont-lumi.txt (see README.md)
+    data_args_path: /scratch/project_462001516/scaling_laws/sonata_scaling/data_mix/flag-mix-decont-lumi.txt
+    tokenizer_model: openeurollm/tokenizer-256k
+    # Separate from the multilingual ladder's cache.
+    data_cache_path: /scratch/project_465002530/users/dianaonutu/cache/MEGATRON_262k_sonata # Adjust it to your own directory

@@ -1,0 +1,17 @@
+# @package _global_
+# Short end-to-end test in a separate output directory: 300 iterations, with the decay starting at 240.
+# Include it after common/base.
+
+backend:
+  megatron:
+    aux:
+      root: /scratch/project_462001516/scaling_laws/sonata_scaling/smoke
+      tag: smoke
+      end_iter: 300
+    lr_warmup_iters: 50
+    save_interval: 100
+
+slurm:
+  sbatch:
+    partition: dev-g
+    time: "01:00:00"
