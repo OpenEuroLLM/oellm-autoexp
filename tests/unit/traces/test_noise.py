@@ -180,3 +180,24 @@ def test_punct_never_inserts_mid_sentence():
         out, kinds = noise.noise_text("the quick brown fox jumps over the lazy dog", rate=1.0,
                                       rng=random.Random(seed), kinds=["punct"])
         assert out == "the quick brown fox jumps over the lazy dog" and not kinds
+
+
+def test_synth_data_items_are_noised_at_load(tmp_path):
+    """synth_data._items applies the config's noise block, so request and record share the noisy prompt."""
+    import importlib.util
+    import json
+
+    spec = importlib.util.spec_from_file_location(
+        "synth_data_mod", __import__("pathlib").Path(__file__).resolve().parents[3]
+        / "scripts/posttrain/traces/synth_data.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    path = tmp_path / "items.jsonl"
+    path.write_text(json.dumps({"id": "a", "source": "s", "domain": "chat",
+                                "prompt": "Please explain the difference between these two options for me"}) + "\n")
+    clean = mod._items([str(path)])
+    noisy = mod._items([str(path)], noise={"rate": 1.0, "share": 1.0, "seed": 3})
+    assert clean[0]["prompt"] == "Please explain the difference between these two options for me"
+    assert noisy[0]["prompt"] != clean[0]["prompt"]
+    assert noisy[0]["meta"]["noise"]["applied"] is True
