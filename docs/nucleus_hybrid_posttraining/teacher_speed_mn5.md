@@ -135,3 +135,41 @@ connections from JUPITER for a few minutes after a large burst of them.
 - rsync to the BSC data movers is unusable for this: their login shell prints Lmod errors on stdout, which
   corrupts the rsync protocol ("0 bytes received"). A plain stdin pipe (`ssh host "cat > file"`) is immune and
   reaches ~530 MB/s aggregate with 16 streams.
+
+### Start-up: measured phases and the knobs that change them (2026-12-15)
+
+| phase | time | note |
+|---|---|---|
+| shard walk, cold cache, default loader | **12:07** | single stream, 19.9 s/shard (~126 MB/s) |
+| shard walk, cold cache, multi-thread loader | **0:05-0:32** | `--model-loader-extra-config '{"enable_multithread_load": true, "num_threads": 16}'` |
+| Engram 203 GB -> pinned `/dev/shm` | ~100 s | measured 2.1 GB/s with `dd`; single writer per node |
+| CUDA graphs (piecewise 53 + FULL 53 + replay 4 + dspark 49) | ~35 s | 15 s + 15 s + ~1 s + ~1 s |
+| expert weights 296 GB FP4 | **~550 s** | the dominant cost: I/O bound, workers in `D` state at ~0.5 GB/s per node |
+| `--warm-cache` (16 parallel `dd` streams first) | -130 s | 940 s -> 810 s total |
+
+The floor is the read: 510 GB at the node's achievable bandwidth. Two knobs now exist for it:
+
+- `VLLM_SAFETENSORS_PREFETCH_THREADS` / `VLLM_SAFETENSORS_PREFETCH_BLOCK_MB` (fork `1f37f41c`): the loader's only
+  parallel reader was hard-coded to 8 threads x 16 MB; the DeepSeek serve blocks set **32 x 64 MB**.
+- `pool_teacher.py --warm-cache`: 16 `dd` streams inside the container before the engine starts.
+
+### Two DP-rendezvous failure modes (both hit on 2026-12-15)
+
+```
+OSError: [Errno 99] Cannot assign requested address
+    the head hostname resolved to an address that node does not own (multi-homed as07r5b20)
+    -> bind test; fall back to an address the node owns
+
+DistStoreError: Timed out after 1801 s waiting for clients. 4/8 clients joined.
+    the fallback picked an address the peer does not route to
+    -> the DNS-resolved address stays the first choice and is only replaced when it cannot be bound
+```
+
+Both are covered by `tests/unit/traces/test_pool_teacher.py` (22 tests).
+
+### Interface-check dependency bundle
+
+The generation pipeline needs `nltk` (official instruction checkers) plus `emoji`, `langdetect`, `syllapy`,
+`fasttext` and `nltk_data` in `posttrain_ifdeps/pylibs`. `nltk` was missing (every IF sample dropped with
+`exception:ImportError`), and `regex` must be the **cp312** wheel: the cp311 build fails in the container's
+Python 3.12 with `ImportError: cannot import name '_regex' … circular import`.
