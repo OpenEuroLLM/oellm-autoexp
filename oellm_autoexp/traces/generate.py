@@ -238,12 +238,6 @@ class Generator:
                             out_path: Path) -> list[dict]:
         msgs = self._messages(item, t)
         seed = stable_hash(self.seed, item.id, t.name, rnd) % (2 ** 31)
-        noise_info = None
-        if self.noise:
-            from .noise import noise_conversation
-
-            ncfg = {"seed": 0, **self.noise}  # content-hashed: the same prompt always gets the same noise
-            msgs, noise_info = noise_conversation(msgs, **ncfg)
         sampling = {**t.sampling, "seed": seed}
         t0 = time.time()
         res = await self.clients[t.name].chat(msgs, n=k, sampling=sampling, extra_body=t.extra_body)
@@ -262,7 +256,7 @@ class Generator:
                 "usage": {"prompt_tokens": res.usage.get("prompt_tokens"),
                           "completion_tokens_request": res.usage.get("completion_tokens"), "n": k},
                 "timing": {"latency_s": round(res.latency_s, 3), "t": round(t0, 1)},
-                "verify": ver, "noise": noise_info, "domain": item.domain, "source": item.source,
+                "verify": ver, "domain": item.domain, "source": item.source,
                 "difficulty": item.meta.get("difficulty"), "agentic": False,
                 "language": item.language, "licence": item.licence,
             }

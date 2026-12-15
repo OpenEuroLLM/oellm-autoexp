@@ -18,6 +18,7 @@ import random
 from typing import Mapping, Sequence
 
 from ..schema import stable_hash
+from ..noise import noise_text
 from ..user_sim import UserSimulator, user_message_problems
 from .common import EU_LANGS, Usage, check_assistant, conv_row, lang_name, lang_problems, message, record, run_items
 from .topics import CHAT_TASKS, PERSONAS
@@ -34,7 +35,8 @@ def scenario(k: int, seed: int, en_frac: float = 0.7, think_frac: float = 0.5,
 
 async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, seed: int = 0,
               skip: set = frozenset(), concurrency: int = 8, on_record=None, min_user_turns: int = 2,
-              max_user_turns: int = 4, en_frac: float = 0.7, think_frac: float = 0.5, **_) -> list[dict]:
+              max_user_turns: int = 4, en_frac: float = 0.7, think_frac: float = 0.5,
+              noise: Mapping | None = None, **_) -> list[dict]:
     scen = [scenario(k, seed, en_frac, think_frac) for k in range((n or 100) + len(skip))]
 
     async def one(sc):
@@ -49,6 +51,11 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
         msgs: list[dict] = []
         users: list[str] = []
         probs: list[str] = []
+        # typo noise on the simulated user turns (noise.py); one gate per conversation, one seed per turn
+        noise_cfg = dict(noise or {})
+        noisy = bool(noise_cfg) and random.Random(stable_hash(seed, sc["id"], "noise")).random() < float(
+            noise_cfg.get("share", 0.3))
+        noise_kinds: list[str] = []
         for t in range(max_user_turns):
             ut = await sim.next_message(system, msgs)
             u.add("user_sim", ut.usage)
@@ -59,8 +66,13 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
             if p or ut.done:
                 probs += [f"user{t + 1}:{x.split(':')[0]}" for x in (p or ["early_done"])]
                 break
-            users.append(ut.text)
-            msgs.append(message("user", ut.text))
+            text = ut.text
+            if noisy:
+                text, applied = noise_text(text, rate=float(noise_cfg.get("rate", 0.03)),
+                                           rng=random.Random(stable_hash(seed, sc["id"], t, "typo")))
+                noise_kinds.extend(applied)
+            users.append(text)
+            msgs.append(message("user", text))
             m = None
             for r in range(2):
                 rep = await teacher.ask([{"role": x["role"], "content": x["content"]} for x in msgs], think=sc["think"],
@@ -81,6 +93,7 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
                        task=sc["task"], teacher=teacher.name, user_sim=aux.name,
                        thinking_level="medium" if sc["think"] else "no_think") if not drop else None
         return record("chat", sc["id"], row, drop, u, lang=sc["lang"], task=sc["task"], think=sc["think"],
-                      user_turns=n_user, turn_problems=probs)
+                      user_turns=n_user, turn_problems=probs,
+                      noise={"applied": bool(noise_kinds), "kinds": noise_kinds} if noisy else None)
 
     return await run_items(scen, n, skip, concurrency, on_record, one)

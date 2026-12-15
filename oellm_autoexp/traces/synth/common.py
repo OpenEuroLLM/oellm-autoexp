@@ -115,10 +115,6 @@ class Teacher:
         samp = {**self.sampling, **{k: v for k, v in sampling.items() if v is not None}}
         samp["seed"] = self.seed(role, *key)
         msgs = [{"role": m["role"], "content": m.get("content") or ""} for m in messages]
-        if self.noise and role == "assistant":  # the user speaking to the teacher, never the simulator's view
-            from ..noise import noise_conversation
-
-            msgs, _noise_info = noise_conversation(msgs, **self.noise)
         try:
             res = await self.client.chat(msgs, n=1, sampling=samp, extra_body=body)
         except Exception as e:  # noqa: BLE001 - a failed request is a dropped sample, not a crash

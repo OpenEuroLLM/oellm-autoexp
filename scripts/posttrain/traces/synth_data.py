@@ -63,20 +63,36 @@ def _teacher(cfg, name, url=None):
                 t["base_urls"] = [u for u in url.split(",") if u]
             g = cfg.get("generation", {})
             kw = {k: g[k] for k in ("think_off", "effort_key") if k in g}
-            noise = dict(cfg.get("noise") or {})
-            if noise.get("enabled") is False:
-                noise = {}
-            noise.pop("enabled", None)
-            if noise:
-                kw["noise"] = noise
             return Teacher.from_config(TeacherConfig.from_dict(t), **kw)
     raise SystemExit(f"teacher {name} not in config")
 
 
-def _items(paths, n=None, seed=0, shuffle=False):
+def _noise_cfg(cfg) -> dict:
+    """The config's noise block, empty when disabled (noise.py: typo robustness on user prompts)."""
+    noise = dict(cfg.get("noise") or {})
+    if not noise or noise.get("enabled") is False:
+        return {}
+    noise.pop("enabled", None)
+    return noise
+
+
+def _items(paths, n=None, seed=0, shuffle=False, noise=None):
     rows = [r for p in paths for r in read_jsonl(p)]
     if shuffle:
         random.Random(seed).shuffle(rows)
+    if noise:
+        from oellm_autoexp.traces.noise import noise_item
+        from oellm_autoexp.traces.schema import PoolItem
+
+        noisy = []
+        for i, r in enumerate(rows):
+            try:
+                item, _info = noise_item(PoolItem.from_dict(r), seed=int(noise.get("seed", 0)) + i, **{
+                    k: v for k, v in noise.items() if k in ("rate", "share")})
+                noisy.append(item.to_dict())
+            except Exception:  # noqa: BLE001 - a malformed row keeps its clean form
+                noisy.append(r)
+        rows = noisy
     return rows[:n] if n else rows
 
 
@@ -91,7 +107,7 @@ def cmd_probe_levels(a):
 
     cfg = _cfg(a.config)
     t = _teacher(cfg, a.teacher, a.url)
-    items = _items(a.items, a.n, a.seed, shuffle=True)
+    items = _items(a.items, a.n, a.seed, shuffle=True, noise=_noise_cfg(cfg))
     efforts = [None if e == "default" else e for e in a.efforts]
     t0 = time.time()
     rows = asyncio.run(levels.probe(t, items, efforts, a.samples, steer=a.steer, concurrency=a.concurrency,
@@ -115,7 +131,10 @@ def cmd_run(a):
     aux = _teacher(cfg, a.aux_teacher, a.url) if a.aux_teacher else t
     kw = _gen_kwargs(cfg, a.gen)
     kw.update(json.loads(a.kwargs) if a.kwargs else {})
-    items = _items(a.items, None, a.seed, shuffle=a.shuffle) if a.items else []
+    noise = _noise_cfg(cfg)
+    items = _items(a.items, None, a.seed, shuffle=a.shuffle, noise=noise) if a.items else []
+    if noise:
+        kw.setdefault("noise", noise)
     fn = GENERATORS[a.gen]
     done = _done_ids(a.out)
     t0 = time.time()

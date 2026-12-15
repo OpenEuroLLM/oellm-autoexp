@@ -112,51 +112,56 @@ def test_conversation_share_zero_and_no_user_turns():
     assert out2 == [{"role": "system", "content": "be brief"}] and not info2["applied"]
 
 
-def test_teacher_applies_noise_to_the_user_turn_only():
-    import asyncio
-
-    from oellm_autoexp.traces.synth.common import Teacher
-
-    seen = {}
-
-    class C:
-        async def chat(self, msgs, n=1, sampling=None, extra_body=None):
-            from oellm_autoexp.traces.client import ChatResult, Choice
-            seen["msgs"] = msgs
-            return ChatResult([Choice(content="ok", reasoning="", tool_calls=[], finish_reason="stop")],
-                              {"prompt_tokens": 1, "completion_tokens": 1}, 0.01, "ep")
-
-    t = Teacher(C(), noise={"rate": 1.0, "share": 1.0, "seed": 4})
-    msgs = [{"role": "system", "content": "You are a helpful assistant"},
-            {"role": "user", "content": "Please explain the difference between these options"}]
-    asyncio.run(t.ask(msgs, key=("x",)))
-    assert seen["msgs"][0]["content"] == msgs[0]["content"]
-    assert seen["msgs"][1]["content"] != msgs[1]["content"]
-    # the simulator's own view is never noised
-    asyncio.run(t.ask(msgs, key=("y",), role="user_sim"))
-    assert seen["msgs"][1]["content"] == msgs[1]["content"]
-
-
-def test_generator_records_noise(tmp_path):
-    import asyncio
-
-    from oellm_autoexp.traces.generate import Generator, SamplingPolicy, TeacherConfig
+def test_noise_item_rewrites_prompt_or_user_turns():
     from oellm_autoexp.traces.schema import PoolItem
 
-    class C:
+    item = PoolItem(id="a", source="s", domain="chat", prompt="Please explain the history of this city")
+    out, info = noise.noise_item(item, rate=1.0, share=1.0, seed=1)
+    assert out.prompt != item.prompt and item.prompt == "Please explain the history of this city"
+    assert out.meta["noise"]["applied"] is True
+
+    convo = PoolItem(id="b", source="s", domain="chat",
+                     messages=[{"role": "system", "content": "be brief"},
+                               {"role": "user", "content": "What is the best way to learn a language"}])
+    out2, _ = noise.noise_item(convo, rate=1.0, share=1.0, seed=2)
+    assert out2.messages[0] == convo.messages[0]
+    assert out2.messages[1]["content"] != convo.messages[1]["content"]
+
+
+def test_chat_generator_noises_multi_turn_user_messages():
+    from oellm_autoexp.traces.synth import GENERATORS
+
+    turns = iter(["I need help planning a weekend trip to Lisbon with my two kids and I am not sure where to start.",
+                  "That is great, and what should we see on the second day if it is raining all the time?",
+                  "[DONE]"])
+
+    class FakeClient:
         async def chat(self, msgs, n=1, sampling=None, extra_body=None, tools=None):
             from oellm_autoexp.traces.client import ChatResult, Choice
-            return ChatResult([Choice(content="4", reasoning="", tool_calls=[], finish_reason="stop")],
-                              {"prompt_tokens": 1, "completion_tokens": 1}, 0.01, "ep")
+            return ChatResult([Choice(next(turns), None, [], "stop")], {"completion_tokens": 5}, 0.0, "x")
 
-    t = TeacherConfig(name="tA", model="m", base_urls=["http://x"], repo="r", revision="v", engine="e")
-    g = Generator(tmp_path, [t], SamplingPolicy(), clients={"tA": C()},
-                  noise={"rate": 1.0, "share": 1.0, "seed": 3})
-    item = PoolItem(id="i1", source="s", domain="chat", prompt="Please tell me about the history of this city")
-    out = tmp_path / "r.jsonl"
-    from oellm_autoexp.traces.generate import ItemState
+    class T:
+        name = "t"
+        client = FakeClient()
 
-    asyncio.run(g._single_round(item, t, 1, 0, ItemState(), out))
-    rec = [__import__("json").loads(line) for line in out.read_text().splitlines()][0]
-    assert rec["noise"] and rec["noise"]["applied"] is True
-    assert rec["messages"][-1]["content"] != item.prompt
+        def seed(self, *a):
+            return 1
+
+        extra_body = {}
+        think_off = {}
+
+        async def ask(self, msgs, **kw):
+            from oellm_autoexp.traces.synth.common import Reply
+            return Reply("On the first day visit the castle and the old town, then take the tram along the river.",
+                         "planning a family trip", "stop", {})
+
+    recs = __import__("asyncio").run(GENERATORS["chat"](
+        T(), T(), n=1, en_frac=1.0, min_user_turns=2, max_user_turns=2,
+        noise={"rate": 1.0, "share": 1.0, "seed": 5}))
+    rec = recs[0]
+    assert rec["keep"], rec
+    roles = [m["role"] for m in rec["rows"][0]["messages"]]
+    assert roles == ["user", "assistant"] * 2, roles
+    assert rec["meta"]["noise"] and rec["meta"]["noise"]["applied"], rec["meta"]
+    first = rec["rows"][0]["messages"][0]["content"]
+    assert first != ("I need help planning a weekend trip to Lisbon with my two kids and I am not sure where to start.")

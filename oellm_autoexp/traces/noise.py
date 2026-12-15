@@ -214,3 +214,29 @@ def noise_conversation(messages: Sequence[Mapping], *, rate: float = 0.03, share
             info["applied"] = True
             info["kinds"].extend(applied)
     return msgs, info
+
+
+def noise_item(item, *, rate: float = 0.03, share: float = 0.3, seed: int = 0,
+               kinds: Iterable[str] | None = None) -> tuple[object, dict]:
+    """Noise a pool item in place-safe form: its prompt or its user turns (a new item is returned).
+
+    Applied when items are loaded, so every generator sends the noisy text to the teacher AND records the same
+    text. ``item.meta["noise"]`` keeps the record of what changed.
+    """
+    import dataclasses
+
+    msgs = list(item.messages or [])
+    if item.prompt is not None:
+        msgs = [{"role": "user", "content": item.prompt}]
+    if not msgs:
+        return item, {"applied": False, "rate": rate, "share": share, "seed": seed}
+    new_msgs, info = noise_conversation(msgs, rate=rate, share=share, seed=seed, kinds=kinds)
+    if not info.get("applied"):
+        return item, info
+    if item.prompt is not None:
+        new = dataclasses.replace(item, prompt=new_msgs[0]["content"])
+    else:
+        new = dataclasses.replace(item, messages=new_msgs)
+    meta = dict(new.meta)
+    meta["noise"] = info
+    return dataclasses.replace(new, meta=meta), info
