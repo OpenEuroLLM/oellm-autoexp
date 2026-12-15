@@ -33,10 +33,16 @@ aux:
   extra: ""                # extra engine flags, e.g. "--enable-prefix-caching --max-num-seqs 512"
 
 backend:
+  # spec / extra engine flags go through the environment: the step runs the command inside bash -c '...', so
+  # single quotes in the command would end that string (measured 2026-12-15: rc=2, argparse "expected one
+  # argument"). pool_teacher reads SPEC and EXTRA_ARGS from the environment.
+  env:
+    SPEC: ${aux.spec}
+    EXTRA_ARGS: ${aux.extra}
   command: >-
     ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout}
     --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
-    --engram-across-dp --spec '${aux.spec}' --extra-args '${aux.extra}' 
+    --engram-across-dp
 
 job:
   name: teacher_bench_ds41flash_fork
