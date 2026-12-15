@@ -38,7 +38,9 @@ teachers:
             PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True",
             # 32 prefetch threads of 64 MB blocks: the loader is the only parallel reader, and a cold GPFS
             # cache gave 126 MB/s per stream (12 minutes for 48 shards) with the default 8 x 16 MB.
-            VLLM_SAFETENSORS_PREFETCH_THREADS: "32", VLLM_SAFETENSORS_PREFETCH_BLOCK_MB: "64"}
+            VLLM_SAFETENSORS_PREFETCH_THREADS: "32", VLLM_SAFETENSORS_PREFETCH_BLOCK_MB: "64",
+            # the headless DP rank waits 5 min for the front-end by default; the 510 GB load needs more
+            VLLM_HANDSHAKE_TIMEOUT_MINS: "45"}
       est_tok_s_per_node: 2500      # [est.] decode, batch ~256/node, 16B active
       licence: MIT
 
@@ -81,7 +83,9 @@ teachers:
             PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True",
             # 32 prefetch threads of 64 MB blocks: the loader is the only parallel reader, and a cold GPFS
             # cache gave 126 MB/s per stream (12 minutes for 48 shards) with the default 8 x 16 MB.
-            VLLM_SAFETENSORS_PREFETCH_THREADS: "32", VLLM_SAFETENSORS_PREFETCH_BLOCK_MB: "64"}
+            VLLM_SAFETENSORS_PREFETCH_THREADS: "32", VLLM_SAFETENSORS_PREFETCH_BLOCK_MB: "64",
+            # the headless DP rank waits 5 min for the front-end by default; the 510 GB load needs more
+            VLLM_HANDSHAKE_TIMEOUT_MINS: "45"}
       est_tok_s_per_node: 2500      # [est.] decode, batch ~256/node, 16B active
       licence: MIT
 
