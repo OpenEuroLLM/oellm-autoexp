@@ -51,9 +51,15 @@ PROMPTS = [
 def render(tokenizer, text: str, thinking: bool) -> list[int]:
     msgs = [{"role": "user", "content": text}]
     try:
-        return tokenizer.apply_chat_template(msgs, add_generation_prompt=True, enable_thinking=thinking)
+        out = tokenizer.apply_chat_template(msgs, add_generation_prompt=True, enable_thinking=thinking)
     except Exception:
-        return tokenizer(text)["input_ids"]
+        out = tokenizer(text)["input_ids"]
+    # transformers 5 returns a BatchEncoding (return_dict default) where 4 returned a plain list
+    if hasattr(out, "keys"):
+        out = out["input_ids"]
+    if out and isinstance(out[0], (list, tuple)):
+        out = out[0]
+    return [int(x) for x in out]
 
 
 def stream_one(url: str, prompt: list[int], a, seed: int) -> dict:
