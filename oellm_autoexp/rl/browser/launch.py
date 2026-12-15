@@ -63,6 +63,14 @@ class Browser:
         libs = [c for c in cands if c and os.path.isdir(c)]
         if libs:
             env["LD_LIBRARY_PATH"] = os.pathsep.join([*libs, env.get("LD_LIBRARY_PATH", "")]).strip(os.pathsep)
+        # Chrome dies with "FATAL ... SkFontMgr_FontConfigInterface Not implemented" when the image has no fonts
+        # and no fontconfig file; a bundled fonts.conf (with DejaVu/Liberation) fixes the text layout.
+        if self.binary:
+            root = os.path.dirname(os.path.dirname(os.path.abspath(self.binary)))
+            fc = os.path.join(root, "fonts.conf")
+            if os.path.isfile(fc):
+                env.setdefault("FONTCONFIG_FILE", fc)
+                env.setdefault("FONTCONFIG_PATH", os.path.dirname(fc))
         return env
 
     def start(self) -> "Browser":
