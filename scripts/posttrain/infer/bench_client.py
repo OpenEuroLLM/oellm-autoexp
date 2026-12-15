@@ -62,15 +62,22 @@ def render(tokenizer, text: str, thinking: bool) -> list[int]:
     return [int(x) for x in out]
 
 
-def stream_one(url: str, prompt: list[int], a, seed: int) -> dict:
+def stream_one(url: str, prompt, a, seed: int) -> dict:
     u = urllib.parse.urlparse(url)
     conn = http.client.HTTPConnection(u.hostname, u.port, timeout=3600)
-    body = {"model": "policy", "prompt": prompt, "max_tokens": a.max_tokens, "temperature": a.temperature,
-            "ignore_eos": True, "stream": True, "logprobs": 0, "return_token_ids": True}
+    if a.api == "chat":
+        # our fork serves /v1/chat/completions (token-in-token-out); /v1/completions answers 404 there
+        body = {"model": a.model, "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": a.max_tokens, "temperature": a.temperature, "ignore_eos": True, "stream": True,
+                "return_token_ids": True}
+    else:
+        body = {"model": a.model, "prompt": prompt, "max_tokens": a.max_tokens, "temperature": a.temperature,
+                "ignore_eos": True, "stream": True, "logprobs": 0, "return_token_ids": True}
     if not a.unseeded:  # a per-request seed (reproducible samples) puts a torch.Generator per request in the sampler
         body["seed"] = seed
     t0 = time.time()
-    conn.request("POST", "/v1/completions", json.dumps(body), {"Content-Type": "application/json"})
+    path = "/v1/chat/completions" if a.api == "chat" else "/v1/completions"
+    conn.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
     resp = conn.getresponse()
     first, toks, lps = None, [], []
     for raw in resp:
@@ -111,6 +118,9 @@ def main() -> int:
     ap.add_argument("--url", required=True)
     ap.add_argument("--ref-url", default="", help="--check: a second server (e.g. no speculative decoding)")
     ap.add_argument("--tokenizer", required=True)
+    ap.add_argument("--api", choices=("chat", "completions"), default="chat",
+                    help="chat = /v1/chat/completions (our fork), completions = /v1/completions (upstream vLLM)")
+    ap.add_argument("--model", default="", help="served model name (default: read from /v1/models)")
     ap.add_argument("--levels", default="4,16,64")
     ap.add_argument("--max-tokens", type=int, default=512)
     ap.add_argument("--temperature", type=float, default=1.0)
@@ -121,8 +131,22 @@ def main() -> int:
     a = ap.parse_args()
     from transformers import AutoTokenizer
 
+    if not a.model:  # the server 404s a request whose model name it does not serve
+        try:
+            u = urllib.parse.urlparse(a.url)
+            conn = http.client.HTTPConnection(u.hostname, u.port, timeout=30)
+            conn.request("GET", "/v1/models")
+            a.model = json.loads(conn.getresponse().read().decode())["data"][0]["id"]
+            conn.close()
+            print("served model:", a.model, flush=True)
+        except Exception as exc:  # noqa: BLE001
+            a.model = "policy"
+            print("cannot read /v1/models:", exc, file=sys.stderr)
     tok = AutoTokenizer.from_pretrained(a.tokenizer, trust_remote_code=True)
     prompts = [render(tok, p, a.thinking) for p in PROMPTS]
+    if a.api == "chat":
+        # chat carries the text; completions carries token ids
+        prompts = list(PROMPTS)
     res = {"args": vars(a), "levels": {}}
     for c in [int(x) for x in a.levels.split(",")]:
         before = spec_counters(a.url)
