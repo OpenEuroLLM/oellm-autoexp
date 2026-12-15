@@ -106,3 +106,32 @@ connections from JUPITER for a few minutes after a large burst of them.
   `--max-num-seqs 256` and drops prefix caching.
 - Planning consequence for generation: 4,896 tok/s aggregate ≈ **17.6 M tokens/hour** per 2-node server;
   the earlier 5,000 tok/s estimate for two buffer nodes is confirmed.
+
+### DSpark pays off (2026-12-15, DSv41-1017, same layout, 512 tokens)
+
+| concurrency | baseline agg | **DSpark agg** | baseline dec/req | **DSpark dec/req** | accepted len |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 392 | 307 | 49.9 | 42.4 | 3.75 |
+| 32 | 1,204 | **1,503** | 38.8 | **66.3** | 3.35 |
+| 64 | 2,102 | **2,911** | 33.6 | **64.5** | 3.13 |
+| 192 | 4,896 | **6,304** | 26.4 | **49.4** | 3.30 |
+
+- **+29 % aggregate, +87 % per-request decode at C=192**; the acceptance length (3.1-3.8) matches the 3.51 of
+  the slice measurement, so the drafter generalises to the full model.
+- Below C=8 speculation loses (draft overhead on an idle server), so keep concurrency high.
+- Memory budget that fits (the earlier arms died on KV): `--gpu-memory-utilization 0.96
+  --max-num-batched-tokens 2048 --max-num-seqs 128` with the 7.2 GB drafter. 0.98 fails ("free memory 61.13 GiB
+  < 62.02 requested"), 512 sequences leave 0.08 GiB of KV.
+- Recommended generation setting: **`SPEC=dspark5` with that budget, generator concurrency 128-192** →
+  ≈ 6.3 M tokens/hour per 2-node server at C=192 (was 17.6 M/h baseline... measured 4,896 tok/s = 17.6 M/h; with
+  DSpark 6,304 tok/s = **22.7 M tokens/hour**).
+
+### DeepSeek-V4.1-Flash-1214 complete on MN5 (2026-12-15)
+
+- 48/48 safetensors, shard 47 verified against HF's LFS object (`sha256 d2f2b00b…c7bf`, size 101,535,150,936).
+- The earlier `hpctransfer` split parts were **not** slices of the file at their nominal offsets (part00000's
+  head hash did not match offset 0), so they were discarded; the file was moved as 24 verified 4 GiB chunks and
+  reassembled, and the whole-file sha256 matches.
+- rsync to the BSC data movers is unusable for this: their login shell prints Lmod errors on stdout, which
+  corrupts the rsync protocol ("0 bytes received"). A plain stdin pipe (`ssh host "cat > file"`) is immune and
+  reaches ~530 MB/s aggregate with 16 streams.
