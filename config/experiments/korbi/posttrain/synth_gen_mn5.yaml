@@ -54,6 +54,7 @@ job:
   est_steps: 1
   est_step_time_s: 7200
   metadata:
+    pool_use_excluded_nodes: true
     pool_priority: 500
   # a failed generation is not resumed on its own: the generator outputs are resumable, so re-enqueue
   state_events: []
