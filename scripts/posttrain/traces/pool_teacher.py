@@ -149,18 +149,37 @@ def apply_layout(serve: dict, layout: str, nnodes: int = 1) -> dict:
     return out
 
 
-def head_address(host: str, resolve=None) -> str:
+def _local_ipv4() -> set[str]:
+    """The IPv4 addresses this node owns (``hostname -I``); empty when unavailable."""
+    try:
+        out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {ip for ip in out.split() if ip.count(".") == 3}
+
+
+def head_address(host: str, resolve=None, local=None) -> str:
     """The head node's routable address for the DP rendezvous.
 
     The pool renders MASTER_ADDR through `nslookup ... | grep Address` for the same reason: a bare hostname can
     resolve to an address the other node cannot reach, and the DP store then dies with DistNetworkError.
+
+    A resolved address the node does not own is worse than useless: the engine dies with
+    `OSError: [Errno 99] Cannot assign requested address` (measured 2026-12-15 on as07r5b20, a multi-homed
+    node). When the resolved IP is not in the node's own address set, use an address the node owns.
     """
     resolve = resolve or socket.gethostbyname
+    local = _local_ipv4() if local is None else set(local)
     try:
         ip = resolve(host)
     except OSError:
-        return host
-    return ip if ip and ip.count(".") == 3 else host
+        ip = ""
+    usable = ip if ip and ip.count(".") == 3 else ""
+    if usable and (not local or usable in local):
+        return usable
+    if local:
+        return sorted(local)[0]
+    return usable or host
 
 
 def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:

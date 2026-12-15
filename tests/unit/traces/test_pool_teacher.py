@@ -27,6 +27,15 @@ TPPP_SERVE = {"weights": "GLM-5.3", "tp": 4, "pp": 4, "dp": 1, "ep": False,
               "args": ["--kv-cache-dtype", "fp8"], "env": {}}
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_local_interfaces(monkeypatch):
+    """Tests pin the resolved address; the machine's real interfaces must not leak into them."""
+    monkeypatch.setattr(PT, "_local_ipv4", lambda: set())
+
+
 def test_dp_rank0_flags():
     got = PT.parallel_argv(DP_SERVE, ["n1", "n2"], 0)
     assert got[:6] == ["--data-parallel-size", "8", "--data-parallel-size-local", "4",
@@ -188,17 +197,18 @@ def test_engram_override_replaces_the_teacher_config():
 
 
 def test_head_address_resolves_to_an_ip(monkeypatch):
-    assert PT.head_address("as07r5b11", resolve=lambda h: "10.1.2.3") == "10.1.2.3"
-    assert PT.head_address("as07r5b11", resolve=lambda h: "not-an-ip") == "as07r5b11"
+    # local=set(): no interface information, so the resolved address is kept
+    assert PT.head_address("as07r5b11", resolve=lambda h: "10.1.2.3", local=set()) == "10.1.2.3"
+    assert PT.head_address("as07r5b11", resolve=lambda h: "not-an-ip", local=set()) == "as07r5b11"
 
     def boom(h):
         raise OSError("nope")
 
-    assert PT.head_address("as07r5b11", resolve=boom) == "as07r5b11"
+    assert PT.head_address("as07r5b11", resolve=boom, local=set()) == "as07r5b11"
 
 
 def test_dp_address_is_the_resolved_ip(monkeypatch):
-    monkeypatch.setattr(PT, "head_address", lambda h, resolve=None: "10.9.9.9")
+    monkeypatch.setattr(PT, "head_address", lambda h, resolve=None, local=None: "10.9.9.9")
     got = PT.parallel_argv(DP_SERVE, ["as07r5b11", "as07r5b20"], 1)
     assert got[got.index("--data-parallel-address") + 1] == "10.9.9.9"
 
@@ -219,3 +229,17 @@ def test_kill_stale_workers_targets_only_vllm_workers():
     assert any("vllm.entrypoints.cli.main serve" in c[3] for c in calls)
     assert len(got) == len(calls) == 2
     assert all("pkill -9 -f" in g for g in PT.kill_stale_workers(dry_run=True))
+
+
+def test_head_address_prefers_an_address_the_node_owns():
+    """A resolved IP that is not local makes the DP store die with EADDRNOTAVAIL (measured 2026-12-15)."""
+    from scripts.posttrain.traces.pool_teacher import head_address
+
+    assert head_address("n1", resolve=lambda h: "10.2.107.14", local={"10.2.107.14", "10.1.0.1"}) == "10.2.107.14"
+    # the name resolves to another node's address -> use one this node owns
+    assert head_address("n1", resolve=lambda h: "10.2.107.99", local={"10.2.107.14"}) == "10.2.107.14"
+    # nothing local known: keep the resolved address
+    assert head_address("n1", resolve=lambda h: "10.2.107.99", local=set()) == "10.2.107.99"
+    # resolution fails: fall back to the name, or to a local address
+    assert head_address("n1", resolve=lambda h: (_ for _ in ()).throw(OSError("x")), local=set()) == "n1"
+    assert head_address("n1", resolve=lambda h: (_ for _ in ()).throw(OSError("x")), local={"10.0.0.5"}) == "10.0.0.5"
