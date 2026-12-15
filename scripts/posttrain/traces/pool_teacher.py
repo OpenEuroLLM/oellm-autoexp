@@ -163,27 +163,44 @@ def _local_ipv4() -> list[str]:
     return out_list
 
 
-def head_address(host: str, resolve=None, local=None) -> str:
+def _can_bind(ip: str) -> bool:
+    """Whether this node can bind ``ip`` (it owns that address)."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.bind((ip, 0))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def head_address(host: str, resolve=None, local=None, can_bind=None) -> str:
     """The head node's routable address for the DP rendezvous.
 
     The pool renders MASTER_ADDR through `nslookup ... | grep Address` for the same reason: a bare hostname can
     resolve to an address the other node cannot reach, and the DP store then dies with DistNetworkError.
 
-    A resolved address the node does not own is worse than useless: the engine dies with
-    `OSError: [Errno 99] Cannot assign requested address` (measured 2026-12-15 on as07r5b20, a multi-homed
-    node). When the resolved IP is not in the node's own address set, use an address the node owns.
+    Two failure modes are handled:
+      - the resolved address is not owned by this node -> `OSError: [Errno 99] Cannot assign requested address`
+        (measured 2026-12-15 on as07r5b20);
+      - picking an arbitrary local address can be unreachable from the peer: 4 of 8 DP ranks timed out joining
+        `/tcp://10.2.107.14:.../` (measured 2026-12-15), so the DNS-resolved address stays the first choice and
+        is only replaced when this node cannot bind it.
     """
     resolve = resolve or socket.gethostbyname
-    local = _local_ipv4() if local is None else list(local)
+    can_bind = can_bind or _can_bind
     try:
         ip = resolve(host)
     except OSError:
         ip = ""
     usable = ip if ip and ip.count(".") == 3 else ""
-    if usable and (not local or usable in local):
+    if usable and can_bind(usable):
         return usable
-    if local:
-        return local[0]  # interface order: the primary address first
+    local = _local_ipv4() if local is None else list(local)
+    for cand in local:
+        if can_bind(cand):
+            return cand
     return usable or host
 
 
