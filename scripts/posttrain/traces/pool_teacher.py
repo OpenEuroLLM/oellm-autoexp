@@ -149,13 +149,18 @@ def apply_layout(serve: dict, layout: str, nnodes: int = 1) -> dict:
     return out
 
 
-def _local_ipv4() -> set[str]:
-    """The IPv4 addresses this node owns (``hostname -I``); empty when unavailable."""
+def _local_ipv4() -> list[str]:
+    """The IPv4 addresses this node owns, in interface order (``hostname -I``); empty when unavailable."""
     try:
         out = subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
-        return set()
-    return {ip for ip in out.split() if ip.count(".") == 3}
+        return []
+    seen, out_list = set(), []
+    for ip in out.split():
+        if ip.count(".") == 3 and ip not in seen:
+            seen.add(ip)
+            out_list.append(ip)
+    return out_list
 
 
 def head_address(host: str, resolve=None, local=None) -> str:
@@ -169,7 +174,7 @@ def head_address(host: str, resolve=None, local=None) -> str:
     node). When the resolved IP is not in the node's own address set, use an address the node owns.
     """
     resolve = resolve or socket.gethostbyname
-    local = _local_ipv4() if local is None else set(local)
+    local = _local_ipv4() if local is None else list(local)
     try:
         ip = resolve(host)
     except OSError:
@@ -178,7 +183,7 @@ def head_address(host: str, resolve=None, local=None) -> str:
     if usable and (not local or usable in local):
         return usable
     if local:
-        return sorted(local)[0]
+        return local[0]  # interface order: the primary address first
     return usable or host
 
 

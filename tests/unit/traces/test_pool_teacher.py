@@ -33,7 +33,7 @@ import pytest
 @pytest.fixture(autouse=True)
 def _no_local_interfaces(monkeypatch):
     """Tests pin the resolved address; the machine's real interfaces must not leak into them."""
-    monkeypatch.setattr(PT, "_local_ipv4", lambda: set())
+    monkeypatch.setattr(PT, "_local_ipv4", lambda: [])
 
 
 def test_dp_rank0_flags():
