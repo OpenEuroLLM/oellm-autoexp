@@ -225,7 +225,14 @@ def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int
     return argv
 
 
-def container_argv(engine: str, serve_argv: Sequence[str]) -> list[str]:
+WARM_SNIPPET = (
+    'if [ -n "$OELLM_WARM_CACHE" ]; then '
+    'find "{weights}" -maxdepth 1 -name "*.safetensors" -print0 2>/dev/null | '
+    'xargs -0 -P 16 -n 1 dd of=/dev/null bs=64M status=none >/dev/null 2>&1; fi; '
+)
+
+
+def container_argv(engine: str, serve_argv: Sequence[str], weights: str | None = None) -> list[str]:
     """singularity exec ... bash -c 'source <setup> && exec "$@"' bash <serve_argv...>.
 
     bash only sources the setup script (it exports $INFER_PY / $TEACHER_PY and the vLLM paths); the command
@@ -233,7 +240,8 @@ def container_argv(engine: str, serve_argv: Sequence[str]) -> list[str]:
     """
     # the interpreter is named here, not passed in: a positional parameter is not expanded again, so
     # "$TEACHER_PY" as an argv element would exec a file literally called $TEACHER_PY (exit 127)
-    inner = f'source {SETUP[engine]} && exec "${{{PY_VAR[engine]}}}" "$@"'
+    warm = WARM_SNIPPET.format(weights=weights) if weights else ""
+    inner = f'{warm}source {SETUP[engine]} && exec "${{{PY_VAR[engine]}}}" "$@"'
     sing = pick_singularity()
     if sing:
         return [sing, "exec", "--nv", "-B", "/gpfs", str(SIF), "bash", "-c", inner, "bash", *serve_argv]
@@ -244,9 +252,14 @@ def container_argv(engine: str, serve_argv: Sequence[str]) -> list[str]:
 
 # ------------------------------------------------------------------------------------------------ helpers
 
+WARM_CACHE = bool(os.environ.get("WARM_CACHE"))
+
+
 def _env(serve: dict) -> dict:
     env = dict(os.environ)
     env.update(serve["env"])
+    if WARM_CACHE:
+        env["OELLM_WARM_CACHE"] = "1"
     return env
 
 
@@ -291,7 +304,8 @@ def wait_models(url: str, timeout_s: int, proc: subprocess.Popen | None = None) 
 def _serve_headless(serve: dict, nodes: list[str], rank: int, engine: str, port: int, spec: str,
                     extra: Sequence[str] = ()) -> int:
     """Rank > 0: run the headless engines in the foreground."""
-    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec, extra))
+    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec, extra),
+                          weights=str(MODELS / serve["weights"]))
     print(f"[pool_teacher] rank {rank}: headless", flush=True)
     return subprocess.call(argv, env=_env(serve))
 
@@ -302,7 +316,8 @@ def _serve_with(callback, serve: dict, nodes, rank, engine, port, spec, wait_s,
     if rank > 0:
         return _serve_headless(serve, nodes, rank, engine, port, spec, extra)
     url = f"http://{nodes[0]}:{port}"
-    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec, extra))
+    argv = container_argv(engine, engine_argv(serve, nodes, rank, engine, port, spec, extra),
+                          weights=str(MODELS / serve["weights"]))
     print(f"[pool_teacher] rank 0: serving {serve['weights']} on {url}", flush=True)
     proc = subprocess.Popen(argv, env=_env(serve))
     try:
@@ -383,6 +398,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="extra vLLM flags, appended after the teacher's own (a sweep can override them)")
     ap.add_argument("--engram-across-dp", action="store_true", default=bool(os.environ.get("ENGRAM_ACROSS_DP")),
                     help="override --engram-config to shard the tables over TP x all DP ranks (fork only)")
+    ap.add_argument("--warm-cache", action="store_true", default=bool(os.environ.get("WARM_CACHE")),
+                    help="read every safetensors shard with 16 parallel streams before starting the engine")
     ap.add_argument("--no-cleanup", action="store_true", default=bool(os.environ.get("NO_CLEANUP")),
                     help="do not kill stale vLLM workers of earlier killed runs on this node")
     ap.add_argument("--wait-s", type=int, default=int(os.environ.get("WAIT_S", "5400")))
@@ -399,6 +416,8 @@ def main(argv: list[str] | None = None) -> int:
         ap.add_argument(f"--n-{gen}", dest=f"n_{gen}", type=int,
                         default=int(os.environ.get(f"N_{gen.upper()}", str(default_n))))
     a = ap.parse_args(argv)
+    global WARM_CACHE
+    WARM_CACHE = bool(a.warm_cache)
     if not a.work:
         raise SystemExit("--work (or WORK) is required for bench/generate")
     if not a.tag:
@@ -419,7 +438,8 @@ def main(argv: list[str] | None = None) -> int:
         if rank > 0:
             return _serve_headless(a.serve, nodes, rank, a.engine, a.port, a.spec, extra)
         url = f"http://{nodes[0]}:{a.port}"
-        argv = container_argv(a.engine, engine_argv(a.serve, nodes, rank, a.engine, a.port, a.spec, extra))
+        argv = container_argv(a.engine, engine_argv(a.serve, nodes, rank, a.engine, a.port, a.spec, extra),
+                              weights=str(MODELS / a.serve["weights"]))
         proc = subprocess.Popen(argv, env=_env(a.serve))
         try:
             print(f"[pool_teacher] up after {wait_models(url, a.wait_s, proc):.0f} s at {url}", flush=True)
