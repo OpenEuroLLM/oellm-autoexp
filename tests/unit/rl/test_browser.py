@@ -47,6 +47,20 @@ class FakeWeb:
             return None
         return Page(url=url, title=page[0], text=page[1], status=200)
 
+    # sync variants (the browser renderer is synchronous, and may run inside an event loop)
+    def search_sync(self, query, k=10):
+        from oellm_autoexp.rl.web.store import SearchHit
+
+        q = query.lower()
+        return [SearchHit(url=u, title=t, snippet=x[:80]) for u, (t, x) in self.PAGES.items()
+                if q in t.lower() or q in x.lower()][:k]
+
+    def fetch_sync(self, url):
+        from oellm_autoexp.rl.web.store import Page
+
+        page = self.PAGES.get(url)
+        return Page(url=url, title=page[0], text=page[1], status=200) if page else None
+
 
 def _get(url: str) -> str:
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url, timeout=10) as r:

@@ -133,6 +133,22 @@ class Browser:
             time.sleep(0.05)
         raise BrowserError(f"page did not finish loading: {url}")
 
+    def set_document_content(self, html_text: str, timeout: float | None = None) -> None:
+        """Replace the page's document with ``html`` without any network access.
+
+        Chrome's network service crashes on http:// navigation in the training container (no /dev/shm, no
+        dbus), and the episode has no internet anyway: the offline page is rendered here and handed to the
+        renderer through CDP, which keeps real HTML/CSS/JS, clicks, forms and screenshots working.
+        """
+        assert self.cdp is not None
+        tree = self.cdp.send("Page.getFrameTree", session=self.session)
+        frame = ((tree.get("frameTree") or {}).get("frame") or {}).get("id")
+        if not frame:
+            raise BrowserError("no frame to set content on")
+        self.cdp.send("Page.setDocumentContent", {"frameId": frame, "html": html_text},
+                      session=self.session, timeout=timeout or self.timeout)
+        self.wait_ready(timeout=timeout)
+
     def wait_ready(self, timeout: float | None = None) -> None:
         deadline = time.monotonic() + (timeout or self.timeout)
         while time.monotonic() < deadline:
@@ -191,8 +207,10 @@ class Browser:
             raise BrowserError(f"no element matches {selector!r}")
 
     def links(self, limit: int = 40) -> list[dict]:
-        out = self.evaluate(f"""Array.from(document.querySelectorAll('a[href]')).slice(0, {int(limit)})
-            .map(a => ({{text: (a.innerText || '').trim().slice(0, 120), href: a.href}}))""")
+        out = self.evaluate(f"""Array.from(document.querySelectorAll('a[data-oellm-href], a[href]'))
+            .slice(0, {int(limit)})
+            .map(a => ({{text: (a.innerText || '').trim().slice(0, 120),
+                        href: a.getAttribute('data-oellm-href') || a.getAttribute('href') || ''}}))""")
         return list(out or [])
 
     def screenshot(self, path: str) -> str:

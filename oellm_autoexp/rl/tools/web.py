@@ -35,6 +35,13 @@ class LocalWebBackend:
     async def fetch(self, url: str) -> Page | None:
         return await asyncio.to_thread(self.store.get, url)
 
+    # sync variants for the browser renderer, which runs inside a tool call (possibly in an async episode)
+    def search_sync(self, query: str, k: int) -> list[SearchHit]:
+        return self.store.search(query, k)
+
+    def fetch_sync(self, url: str) -> Page | None:
+        return self.store.get(url)
+
 
 class HttpWebBackend:
     def __init__(self, base_url: str, timeout_s: float = 10.0):
@@ -58,6 +65,16 @@ class HttpWebBackend:
             return None
         return Page(url=data["url"], title=data["title"], text=data["text"],
                     status=data["status"])
+
+    def search_sync(self, query: str, k: int) -> list[SearchHit]:
+        data = self._get("/search", {"q": query, "k": k})
+        return [SearchHit(**{k_: r[k_] for k_ in ("url", "title", "snippet")}) for r in data["results"]]
+
+    def fetch_sync(self, url: str) -> Page | None:
+        data = self._get("/fetch", {"url": url})
+        if not data.get("cached"):
+            return None
+        return Page(url=data["url"], title=data["title"], text=data["text"], status=data["status"])
 
 
 def make_web_backend(url: str | None = None, store: str | None = None) -> WebBackend | None:

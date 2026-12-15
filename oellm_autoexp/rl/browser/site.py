@@ -22,6 +22,14 @@ import urllib.parse
 PAGE_CHARS = 20_000
 
 
+def _sync(web, name: str, *args):
+    """Call a web backend from a synchronous renderer (sync variant when it exists)."""
+    fn = getattr(web, f"{name}_sync", None)
+    if fn is not None:
+        return fn(*args)
+    return _run(getattr(web, name)(*args))
+
+
 def _run(coro):
     try:
         asyncio.get_running_loop()
@@ -67,7 +75,7 @@ class Site:
     def render_search(self, query: str) -> str:
         if not query.strip():
             return _layout("Search", "<p>Type a query above.</p>")
-        hits = _run(self.web.search(query, 10)) or []
+        hits = _sync(self.web, "search", query, 10) or []
         rows = []
         for i, h in enumerate(hits, 1):
             href = "/page?url=" + urllib.parse.quote(getattr(h, "url", ""))
@@ -78,7 +86,7 @@ class Site:
         return _layout(f"Search: {query}", body, query)
 
     def render_page(self, url: str) -> str:
-        page = _run(self.web.fetch(url)) if url else None
+        page = _sync(self.web, "fetch", url) if url else None
         if page is None:
             body = (f"<p>Page not in the offline cache: {html.escape(url)}</p>"
                     "<p><a href='/'>Home</a></p>")
