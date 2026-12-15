@@ -33,6 +33,7 @@ teachers:
         --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true,"dp_shared_memory":false}' --max-num-batched-tokens 4096 --gpu-memory-utilization 0.95
         --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41
         --language-model-only --kv-cache-dtype fp8 --max-model-len 65536
+        --model-loader-extra-config '{"enable_multithread_load": true, "num_threads": 16}'
       env: {VLLM_USE_V2_MODEL_RUNNER: "1", VLLM_ENGINE_READY_TIMEOUT_S: "3600",
             PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"}
       est_tok_s_per_node: 2500      # [est.] decode, batch ~256/node, 16B active
@@ -72,6 +73,7 @@ teachers:
         --tokenizer-mode deepseek_v41 --engram-config '{"cpu_offload":true,"dp_shared_memory":false}' --max-num-batched-tokens 4096 --gpu-memory-utilization 0.95
         --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41
         --language-model-only --kv-cache-dtype fp8 --max-model-len 65536
+        --model-loader-extra-config '{"enable_multithread_load": true, "num_threads": 16}'
       env: {VLLM_USE_V2_MODEL_RUNNER: "1", VLLM_ENGINE_READY_TIMEOUT_S: "3600",
             PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True"}
       est_tok_s_per_node: 2500      # [est.] decode, batch ~256/node, 16B active
