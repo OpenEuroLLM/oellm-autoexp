@@ -53,3 +53,37 @@ hand**, and this note records exactly what failed so the next attempt starts fro
 4. **Kimi on 8 nodes (DP32)**: 48.7 GB per GPU; longest load (1.56 TB).
 5. Only then the optimisation sweep: `SPEC=dspark5` vs none on the working DeepSeek layout, then
    `--max-num-seqs`, `--max-num-batched-tokens`, prefix caching.
+
+## 2026-12-15: measurement path fixed, first honest numbers in flight
+
+Four defects kept the full-model numbers at zero; all are fixed:
+
+1. **Bench client sent a `BatchEncoding`** (transformers 5 returns `return_dict` by default) → `TypeError` before
+   the first request. Fixed in `bench_client.render()`.
+2. **Wrong model name.** The server is started with `--served-model-name teacher`, and the client sent
+   `"model": "policy"`; every request was answered `404 Not Found` and the level reported `0 tok/s, ttft 0.01 s`.
+   The client now reads the name from `/v1/models`.
+3. **Wrong endpoint.** The data generator speaks `/v1/chat/completions` (token-in-token-out); the bench used
+   `/v1/completions`. The client now defaults to chat with `return_token_ids`.
+4. **`--spec` / `--extra-args` were lost**: `backend.env` was declared in the Bash backend but never applied, so
+   the first "speculative" arm was an exact duplicate of the baseline. `BashBackend.build_launch_command()` now
+   exports `env` before the command (double-quoted: the sbatch template wraps the command in `bash -c '...'`).
+
+Node state that matters: killed teacher runs leave `VLLM::Worker` processes pinning ~180 GB each. On 2026-12-15
+the two nodes carried `Committed_AS 285 GB` against `CommitLimit 268 GB`; `pkill -9 -f VLLM::Worker` brought
+`Committed_AS` down to 71 GB, and only then did the load succeed.
+
+Start-up measured with the weights warm in the page cache: **1301 s** (cold: 2321 s) — 14 min of shard loading
+(20.5 s/shard cold, 5.6 s/shard warm) plus the Engram host offload and graph capture.
+
+Arms running (both on the four nodes reserved for data generation, `USE_EXCLUDED_NODES=1`):
+
+| arm | flags | levels |
+|---|---|---|
+| baseline | the measured serve block | 8, 32, 64, 192 |
+| spec | `SPEC=dspark5`, `--enable-prefix-caching --max-num-seqs 512` | 8, 32, 64, 192 |
+
+Transfer: the JUPITER→MN5 route is the BSC data movers (`transfer1-4.bsc.es`). A 16-stream rsync reached
+~5 MB/s and stalled on the last 101.5 GB shard; `hpctransfer.py` (present on both clusters) with
+`--jobs 16 --split-size 4G` splits that shard into 42 parts over the four movers. Note the DTN refuses new
+connections from JUPITER for a few minutes after a large burst of them.
