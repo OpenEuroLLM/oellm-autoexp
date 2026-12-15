@@ -439,6 +439,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="extra vLLM flags, appended after the teacher's own (a sweep can override them)")
     ap.add_argument("--engram-across-dp", action="store_true", default=bool(os.environ.get("ENGRAM_ACROSS_DP")),
                     help="override --engram-config to shard the tables over TP x all DP ranks (fork only)")
+    ap.add_argument("--stagger-s", type=int, default=int(os.environ.get("STAGGER_S", "0")),
+                    help="seconds to wait before launching rank>0 (rendezvous ordering)")
     ap.add_argument("--warm-cache", action="store_true", default=bool(os.environ.get("WARM_CACHE")),
                     help="read every safetensors shard with 16 parallel streams before starting the engine")
     ap.add_argument("--no-cleanup", action="store_true", default=bool(os.environ.get("NO_CLEANUP")),
@@ -471,6 +473,11 @@ def main(argv: list[str] | None = None) -> int:
     if not a.no_cleanup:
         print(f"[pool_teacher] cleanup: {kill_stale_workers()}", flush=True)
     nodes, rank = _nodes, _rank
+    if a.stagger_s and rank > 0:
+        # The head's DP store must exist before the headless ranks handshake; starting both at once races
+        # (measured 2026-12-15: the peer waited 45 min for a front-end that was waiting for it).
+        print(f"[pool_teacher] rank {rank}: staggering {a.stagger_s * rank}s", flush=True)
+        time.sleep(a.stagger_s * rank)
     print(f"[pool_teacher] {a.teacher} engine {a.engine} rank {rank}/{len(nodes)} nodes {nodes}", flush=True)
     extra = shlex.split(a.extra_args or "")
     if a.engram_across_dp:
