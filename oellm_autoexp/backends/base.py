@@ -120,7 +120,16 @@ class BashBackend(BaseBackend):
             )
 
     def build_launch_command(self) -> str:
-        return self.config.command
+        # backend.env was declared but never applied: configs that set it (e.g. SPEC / EXTRA_ARGS for
+        # pool_teacher.py) silently ran without it. Export before the command; double quotes only, because the
+        # sbatch template embeds the command in bash -c '...' (see validate).
+        if not self.config.env:
+            return self.config.command
+        exports = []
+        for key, value in self.config.env.items():
+            text = str(value).replace("\\", "\\\\").replace('"', '\\"')
+            exports.append(f'{key}="{text}"')
+        return "export " + " ".join(exports) + "; " + self.config.command
 
 
 __all__ = [
