@@ -165,3 +165,18 @@ def test_chat_generator_noises_multi_turn_user_messages():
     assert rec["meta"]["noise"] and rec["meta"]["noise"]["applied"], rec["meta"]
     first = rec["rows"][0]["messages"][0]["content"]
     assert first != ("I need help planning a weekend trip to Lisbon with my two kids and I am not sure where to start.")
+
+
+def test_latex_survives_verbatim():
+    text = r"Given \(AB = 24\) units and $x^2 + y^2 = z^2$, compute \[ \frac{AB}{CD} \] for me"
+    for seed in range(20):
+        out, _ = noise.noise_text(text, rate=1.0, rng=random.Random(seed))
+        for keep in (r"\(AB = 24\)", "$x^2 + y^2 = z^2$", r"\[ \frac{AB}{CD} \]"):
+            assert keep in out, (seed, keep, out)
+
+
+def test_punct_never_inserts_mid_sentence():
+    for seed in range(20):
+        out, kinds = noise.noise_text("the quick brown fox jumps over the lazy dog", rate=1.0,
+                                      rng=random.Random(seed), kinds=["punct"])
+        assert out == "the quick brown fox jumps over the lazy dog" and not kinds

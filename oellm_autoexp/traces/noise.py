@@ -37,7 +37,12 @@ _KEYBOARD = {
 # Spans that must survive verbatim: fenced code, inline code, URLs, e-mail addresses, paths, numbers, tokens
 # that look like identifiers (snake_case, CamelCase, ALLCAPS, dunder).
 _PROTECTED_RE = re.compile(
-    r"```.*?```"                                    # fenced code block
+    r"\$\$.*?\$\$"                                # display math $$
+    r"|\$[^$\n]*\$"                                # inline math $...$
+    r"|\\\(.*?\\\)"                            # LaTeX inline \( ... \)
+    r"|\\\[.*?\\\]"                            # LaTeX display \[ ... \]
+    r"|\\[a-zA-Z]+\*?(?:\{[^{}]*\})*"           # LaTeX command with arguments
+    r"|```.*?```"                                    # fenced code block
     r"|`[^`\n]*`"                                   # inline code
     r"|https?://\S+|ftp://\S+"                       # URL
     r"|www\.\S+"
@@ -139,11 +144,12 @@ def noise_text(text: str, rate: float = 0.03, rng: random.Random | None = None,
                 out.append(" ")
             continue
         if kind == "punct":
+            # drop a trailing mark, never insert one mid-sentence (it reads as a different question)
             if trail:
-                out.append(lead + core + ("" if trail in ",.;" else trail))
+                out.append(lead + core)
+                applied.append("punct")
             else:
-                out.append(lead + core + rng.choice([",", ".", ""]))
-            applied.append("punct")
+                out.append(chunk)
             pos = end
             continue
         new = _edit(core, kind, rng)
