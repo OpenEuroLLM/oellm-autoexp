@@ -15,4 +15,4 @@ backend:
     data_args_path: /scratch/project_462001516/scaling_laws/sonata_scaling/data_mix/flag-mix-decont-lumi.txt
     tokenizer_model: openeurollm/tokenizer-256k
     # Separate from the multilingual ladder's cache.
-    data_cache_path: /scratch/project_465002530/users/dianaonutu/cache/MEGATRON_262k_sonata # Adjust it to your own directory
+    data_cache_path: /scratch/project_462001516/users/dianaonutu/cache/MEGATRON_262k_sonata # Adjust it to your own directory
