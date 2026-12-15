@@ -34,6 +34,7 @@ teachers:
         --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41
         --language-model-only --kv-cache-dtype fp8 --max-model-len 65536
         --model-loader-extra-config '{"enable_multithread_load": true, "num_threads": 16}'
+        --cpu-distributed-timeout-seconds 5400 --distributed-timeout-seconds 3600
       env: {VLLM_USE_V2_MODEL_RUNNER: "1", VLLM_ENGINE_READY_TIMEOUT_S: "3600",
             PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True",
             # 32 prefetch threads of 64 MB blocks: the loader is the only parallel reader, and a cold GPFS
@@ -79,6 +80,7 @@ teachers:
         --tool-call-parser deepseek_v41 --enable-auto-tool-choice --reasoning-parser deepseek_v41
         --language-model-only --kv-cache-dtype fp8 --max-model-len 65536
         --model-loader-extra-config '{"enable_multithread_load": true, "num_threads": 16}'
+        --cpu-distributed-timeout-seconds 5400 --distributed-timeout-seconds 3600
       env: {VLLM_USE_V2_MODEL_RUNNER: "1", VLLM_ENGINE_READY_TIMEOUT_S: "3600",
             PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True",
             # 32 prefetch threads of 64 MB blocks: the loader is the only parallel reader, and a cold GPFS
