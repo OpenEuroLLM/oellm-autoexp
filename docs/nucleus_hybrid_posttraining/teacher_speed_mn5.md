@@ -87,3 +87,22 @@ Transfer: the JUPITER→MN5 route is the BSC data movers (`transfer1-4.bsc.es`).
 ~5 MB/s and stalled on the last 101.5 GB shard; `hpctransfer.py` (present on both clusters) with
 `--jobs 16 --split-size 4G` splits that shard into 42 parts over the four movers. Note the DTN refuses new
 connections from JUPITER for a few minutes after a large burst of them.
+
+### First full-model numbers (2026-12-15, DSv41-1017, DP8 x EP, 2 nodes / 8 H100, chat API, 512 tokens)
+
+| concurrency | aggregate tok/s | per-request decode tok/s | TTFT |
+|---:|---:|---:|---:|
+| 8 | 392 | 49.9 | 0.20 s |
+| 32 | 1,204 | 38.8 | 0.44 s |
+| 64 | 2,102 | 33.6 | 0.36 s |
+| 192 | **4,896** | 26.4 | 0.65 s |
+
+- **612 tok/s per GPU** at C=192, still rising (the curve had not saturated), i.e. the server is not
+  request-starved at the generator's concurrency.
+- The measured serve block is unchanged: no speculative decoding, `--max-num-batched-tokens 4096`,
+  `--gpu-memory-utilization 0.95`, Engram on host RAM.
+- DSpark + prefix caching + `--max-num-seqs 512` does **not fit**: "No available memory for the cache blocks"
+  (the 7.2 GB drafter plus 512 sequences of KV do not fit in the ~15 GB left per GPU). The re-run uses
+  `--max-num-seqs 256` and drops prefix caching.
+- Planning consequence for generation: 4,896 tok/s aggregate ≈ **17.6 M tokens/hour** per 2-node server;
+  the earlier 5,000 tok/s estimate for two buffer nodes is confirmed.
