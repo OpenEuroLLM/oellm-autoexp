@@ -208,7 +208,7 @@ class Generator:
     def __init__(self, work: str | os.PathLike, teachers: Sequence[TeacherConfig], policy: SamplingPolicy,
                  clients: Mapping[str, Any] | None = None, sandbox_config: Mapping | None = None,
                  episode: Mapping | None = None, web=None, max_items_inflight: int = 512, seed: int = 0,
-                 records_subdir: str = "records"):
+                 records_subdir: str = "records", noise: Mapping | None = None):
         self.work = Path(work)
         self.teachers = {t.name: t for t in teachers}
         self.policy = policy
@@ -223,6 +223,7 @@ class Generator:
         self.max_items_inflight = max_items_inflight
         self.picker = TeacherPicker(teachers, seed)
         self.seed = seed
+        self.noise = dict(noise or {})
         self.records_subdir = records_subdir
         self.counters: dict[str, int] = defaultdict(int)
         self._shard_failures: dict[str, int] = {}
@@ -237,6 +238,12 @@ class Generator:
                             out_path: Path) -> list[dict]:
         msgs = self._messages(item, t)
         seed = stable_hash(self.seed, item.id, t.name, rnd) % (2 ** 31)
+        noise_info = None
+        if self.noise:
+            from .noise import noise_conversation
+
+            ncfg = {"seed": 0, **self.noise}  # content-hashed: the same prompt always gets the same noise
+            msgs, noise_info = noise_conversation(msgs, **ncfg)
         sampling = {**t.sampling, "seed": seed}
         t0 = time.time()
         res = await self.clients[t.name].chat(msgs, n=k, sampling=sampling, extra_body=t.extra_body)
@@ -255,7 +262,7 @@ class Generator:
                 "usage": {"prompt_tokens": res.usage.get("prompt_tokens"),
                           "completion_tokens_request": res.usage.get("completion_tokens"), "n": k},
                 "timing": {"latency_s": round(res.latency_s, 3), "t": round(t0, 1)},
-                "verify": ver, "domain": item.domain, "source": item.source,
+                "verify": ver, "noise": noise_info, "domain": item.domain, "source": item.source,
                 "difficulty": item.meta.get("difficulty"), "agentic": False,
                 "language": item.language, "licence": item.licence,
             }

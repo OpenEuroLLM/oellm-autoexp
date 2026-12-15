@@ -63,6 +63,12 @@ generation:
   think_off: {chat_template_kwargs: {thinking: false}}
   effort_key: reasoning_effort
 
+# Typo noise on USER turns (oellm_autoexp/traces/noise.py), so the student tolerates real user input.
+# rate = probability that an eligible word gets one edit; share = fraction of conversations noised at all.
+# Deterministic per (seed, text): the same prompt always gets the same noise, and every turn of a multi-turn
+# conversation agrees. Code, URLs, paths, numbers and identifiers are never touched.
+noise: {enabled: true, rate: 0.02, share: 0.3, seed: 2026}
+
 # per-generator defaults (synth_data.py run --gen NAME; --kwargs '{...}' overrides)
 generators:
   levels: {low_ratio: 0.4, high_ratio: 1.5, no_think: true}

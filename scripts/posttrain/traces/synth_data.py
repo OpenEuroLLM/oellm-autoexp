@@ -63,6 +63,12 @@ def _teacher(cfg, name, url=None):
                 t["base_urls"] = [u for u in url.split(",") if u]
             g = cfg.get("generation", {})
             kw = {k: g[k] for k in ("think_off", "effort_key") if k in g}
+            noise = dict(cfg.get("noise") or {})
+            if noise.get("enabled") is False:
+                noise = {}
+            noise.pop("enabled", None)
+            if noise:
+                kw["noise"] = noise
             return Teacher.from_config(TeacherConfig.from_dict(t), **kw)
     raise SystemExit(f"teacher {name} not in config")
 

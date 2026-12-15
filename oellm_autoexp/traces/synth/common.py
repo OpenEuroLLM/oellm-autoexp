@@ -81,9 +81,11 @@ class Teacher:
 
     def __init__(self, client: OpenAIClient, name: str = "teacher", sampling: Mapping | None = None,
                  extra_body: Mapping | None = None, think_off: Mapping | None = None,
-                 effort_key: str = "reasoning_effort", seed_salt: int = 0):
+                 effort_key: str = "reasoning_effort", seed_salt: int = 0, noise: Mapping | None = None):
         self.client = client
         self.name = name
+        # typo noise on the user turns (noise.noise_conversation); empty = clean prompts
+        self.noise = dict(noise or {})
         self.sampling = dict(sampling or {"temperature": 1.0, "top_p": 0.95, "max_tokens": 16384})
         self.extra_body = dict(extra_body or {})
         self.think_off = dict(think_off if think_off is not None else {"chat_template_kwargs": {"thinking": False}})
@@ -113,6 +115,10 @@ class Teacher:
         samp = {**self.sampling, **{k: v for k, v in sampling.items() if v is not None}}
         samp["seed"] = self.seed(role, *key)
         msgs = [{"role": m["role"], "content": m.get("content") or ""} for m in messages]
+        if self.noise and role == "assistant":  # the user speaking to the teacher, never the simulator's view
+            from ..noise import noise_conversation
+
+            msgs, _noise_info = noise_conversation(msgs, **self.noise)
         try:
             res = await self.client.chat(msgs, n=1, sampling=samp, extra_body=body)
         except Exception as e:  # noqa: BLE001 - a failed request is a dropped sample, not a crash
