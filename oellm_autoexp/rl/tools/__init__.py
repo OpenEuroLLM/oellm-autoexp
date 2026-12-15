@@ -111,13 +111,49 @@ def truncate(text: str, limit: int) -> str:
     return text[:keep] + f"\n... [truncated {len(text) - keep} of {len(text)} characters]"
 
 
+class _Lazy:
+    """Starts a resource on first attribute access; ``close`` is a no-op before that."""
+
+    def __init__(self, obj):
+        object.__setattr__(self, "_obj", obj)
+        object.__setattr__(self, "_started", False)
+
+    def _ensure(self):
+        if not self._started:
+            self._obj.start()
+            object.__setattr__(self, "_started", True)
+        return self._obj
+
+    def __getattr__(self, name):
+        return getattr(self._ensure(), name)
+
+    def close(self):
+        if self._started:
+            self._obj.stop()
+
+
 class ToolSet:
     def __init__(self, tools: Sequence[Tool]):
         self.tools: dict[str, Tool] = {}
+        self.resources: list[Any] = []
         for tool in tools:
             if tool.name in self.tools:
                 raise ValueError(f"duplicate tool {tool.name}")
             self.tools[tool.name] = tool
+
+    def close(self) -> None:
+        for res in self.resources:
+            try:
+                res.close()
+            except Exception:  # noqa: BLE001 - closing must never mask an episode result
+                pass
+        self.resources.clear()
+
+    def __enter__(self) -> "ToolSet":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
 
     def __contains__(self, name: str) -> bool:
         return name in self.tools
@@ -160,28 +196,58 @@ class ToolSet:
         return result
 
 
-def build_toolset(names: Sequence[str], mock_api_spec: Mapping | None = None) -> ToolSet:
-    """Build a ToolSet from tool names (see ``TOOL_FACTORIES``) plus task mock APIs."""
+def build_toolset(names: Sequence[str], mock_api_spec: Mapping | None = None,
+                  mcp_spec: Sequence[Mapping] | None = None, *, sandbox: Any = None,
+                  workspace: Any = None, web: Any = None,
+                  browser_spec: Mapping | None = None) -> ToolSet:
+    """Build a ToolSet from tool names (see ``TOOL_FACTORIES``) plus mock APIs, MCP servers and the browser."""
     from .exec import EXEC_TOOLS
     from .fs import FS_TOOLS
     from .mock_api import mock_tools
     from .web import WEB_TOOLS
-
     registry = {t.name: t for t in (*FS_TOOLS, *EXEC_TOOLS, *WEB_TOOLS)}
     tools = []
+    want_browser = "browser" in names
     for name in names:
+        if name in ("mcp", "browser"):  # group placeholders, expanded below
+            continue
         if name not in registry:
             raise ValueError(f"unknown tool {name!r}; known: {sorted(registry)}")
         tools.append(registry[name])
     if mock_api_spec:
         tools.extend(mock_tools(mock_api_spec))
-    return ToolSet(tools)
+    if mcp_spec:
+        from .mcp import mcp_tools
+
+        tools.extend(mcp_tools(mcp_spec, sandbox=sandbox, workspace=workspace))
+    ts = ToolSet(tools)
+    if want_browser:
+        from ..browser.tools import browser_tools
+
+        session = _browser_session(web, browser_spec, workspace)
+        ts.resources.append(session)
+        for tool in browser_tools(session):
+            ts.tools[tool.name] = tool
+    return ts
+
+
+def _browser_session(web: Any, spec: Mapping | None, workspace: Any):
+    """The episode's Chrome + offline site, started on first use (``ToolSet.resource``)."""
+    from ..browser.tools import BrowserSession
+
+    spec = dict(spec or {})
+    session = BrowserSession(web, binary=spec.get("binary"), timeout=float(spec.get("timeout_s", 30.0)),
+                             entry_urls=spec.get("entry_urls"),
+                             screenshot_dir=str(workspace.root) if workspace is not None else None)
+    return _Lazy(session)
 
 
 TOOL_GROUPS = {
     "fs": ["list_dir", "read_file", "write_file", "edit_file", "grep", "glob"],
     "exec": ["bash", "python"],
     "web": ["web_search", "web_fetch"],
+    "mcp": ["mcp"],
+    "browser": ["browser"],
 }
 
 

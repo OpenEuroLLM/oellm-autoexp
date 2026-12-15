@@ -85,7 +85,8 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
                  "meta": {"kind": session["family"], "scenario": {"family": session["family"],
                                                                    **(session.get("meta") or {})}}}
     names = expand_tool_names(session.get("tools", ["fs", "exec"]))
-    toolset = build_toolset(names)
+    toolset = build_toolset(names, session.get("mock_api"), session.get("mcp"), web=web,
+                            browser_spec=session.get("browser"))
     schemas = toolset.schemas()
     sb_cfg = dict(sandbox_config or {})
     # neutral identity inside the sandbox (whoami / $USER / $HOSTNAME); ls -l names are scrubbed afterwards

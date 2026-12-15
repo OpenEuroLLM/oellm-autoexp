@@ -333,7 +333,8 @@ class OellmToolUseAgent(_RemoteSandboxMixin, RewardOnlyAgent):
 
     def _toolset(self, task: dict):
         names = expand_tool_names(task.get("tools", self.default_tools))
-        return build_toolset(names, task.get("mock_api"))
+        return build_toolset(names, task.get("mock_api"), task.get("mcp"), web=getattr(self, "web", None),
+                             browser_spec=task.get("browser"))
 
     def task_messages(self, task: dict) -> list[LLMChatMessage]:
         return build_messages(task, self.system_prompt, self._toolset(task).schemas())

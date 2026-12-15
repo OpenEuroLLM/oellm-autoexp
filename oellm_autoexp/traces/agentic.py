@@ -174,7 +174,8 @@ async def run_agentic(task: Mapping[str, Any], client: OpenAIClient, sampling: M
     """One episode of an rl/tasks.py tool task with the teacher; returns the record fields
     (conversation in our format, tools, reward, episode stats, per-turn usage)."""
     names = expand_tool_names(task.get("tools", list(default_tools)))
-    toolset = build_toolset(names, task.get("mock_api"))
+    toolset = build_toolset(names, task.get("mock_api"), task.get("mcp"), web=web,
+                            browser_spec=task.get("browser"))
     schemas = toolset.schemas()
     if task.get("messages"):
         msgs = [dict(m) for m in task["messages"]]
