@@ -86,12 +86,41 @@ class MCPClient:
         self._closed = False
 
     # ---- lifecycle ---------------------------------------------------------------------
+    def _stage_module(self) -> list[str] | None:
+        """In a sandbox, a ``-m module`` server is copied into the workspace and run from there.
+
+        Landlock's read allowlist does not cover the trainer's source tree, so a server started with
+        ``python -m oellm_autoexp...`` could not read its own file. The workspace is writable, and an MCP
+        server must be stdlib-only, so staging the single module file keeps the server working and confined.
+        """
+        if self.sandbox is None or self.workspace is None:
+            return None
+        argv = self.argv
+        if len(argv) < 3 or argv[1] != "-m":
+            return None
+        mod = argv[2]
+        try:
+            import importlib.util
+
+            spec = importlib.util.find_spec(mod)
+            src = getattr(spec, "origin", None) if spec else None
+        except (ImportError, ValueError, ModuleNotFoundError):
+            return None
+        if not src or not os.path.isfile(src):
+            return None
+        stage = os.path.join(str(self.workspace.root), ".mcp")
+        os.makedirs(stage, exist_ok=True)
+        dst = os.path.join(stage, f"{self.name}.py")
+        with open(src, "rb") as fh, open(dst, "wb") as out:
+            out.write(fh.read())
+        return [argv[0], dst, *argv[3:]]
+
     def _spawn_argv(self) -> tuple[list[str], dict[str, str]]:
         if self.sandbox is not None and self.workspace is not None:
             token = f"mcp-{self.name}"
-            argv, env = self.sandbox.build_argv(self.argv, self.workspace, token)
-            env = {**env, **self.env}
-            return argv, env
+            staged = self._stage_module()
+            argv, env = self.sandbox.build_argv(staged or self.argv, self.workspace, token)
+            return argv, {**env, **self.env}
         env = {**os.environ, **self.env}
         return self.argv, env
 
@@ -319,7 +348,11 @@ class MCPPool:
                                timeout_s=self.timeout_s, startup_timeout_s=self.startup_timeout_s)
             try:
                 client.start()
-                for tool in client.list_tools():
+                tools = client.list_tools()
+                if not tools:
+                    raise MCPError(f"MCP server {name!r} exposes no tools"
+                                   + (f" (stderr: {client.stderr_tail(3)})" if client.stderr_tail(3) else ""))
+                for tool in tools:
                     self.tools[tool.exposed_name] = (name, tool)
                 self.clients[name] = client
             except MCPError as exc:

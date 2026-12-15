@@ -52,6 +52,19 @@ class Browser:
         self.ws_url = ""
         self.stderr_tail: list[str] = []
 
+    def _env(self) -> dict[str, str]:
+        """Chrome's shared libraries: the container image lacks NSS/X11/gbm, so they are bundled next to the
+        binary (``<parent of the binary dir>/libs``) and prepended to LD_LIBRARY_PATH."""
+        env = dict(os.environ)
+        cands = [os.environ.get("OELLM_CHROME_LIBS")]
+        if self.binary:
+            root = os.path.dirname(os.path.dirname(os.path.abspath(self.binary)))
+            cands += [os.path.join(root, "libs"), os.path.join(os.path.dirname(os.path.abspath(self.binary)), "libs")]
+        libs = [c for c in cands if c and os.path.isdir(c)]
+        if libs:
+            env["LD_LIBRARY_PATH"] = os.pathsep.join([*libs, env.get("LD_LIBRARY_PATH", "")]).strip(os.pathsep)
+        return env
+
     def start(self) -> "Browser":
         self.profile = tempfile.mkdtemp(prefix="oellm-chrome-")
         argv = [self.binary, "--remote-debugging-port=0", f"--user-data-dir={self.profile}",
@@ -62,7 +75,7 @@ class Browser:
         if self.headless:
             argv.insert(1, "--headless")
         self.proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                                     start_new_session=True)
+                                     start_new_session=True, env=self._env())
         deadline = time.monotonic() + self.timeout
         assert self.proc.stderr is not None
         while time.monotonic() < deadline:
