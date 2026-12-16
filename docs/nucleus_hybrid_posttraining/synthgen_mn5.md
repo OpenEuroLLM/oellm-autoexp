@@ -1,6 +1,7 @@
 # Mass synthetic-data generation on the main run's buffer nodes (MN5)
 
-Written 2026-12-16. Status: **prepared, not enqueued.** The generators are in [`synthetic_data.md`](synthetic_data.md)
+Written 2026-12-16. Status: **tranche 1 enqueued as a test (part A, run `e264.0496`, priority 2, 2 nodes, 12-16
+09:01)**; results in §7. The generators are in [`synthetic_data.md`](synthetic_data.md)
 and [`tool_traces.md`](tool_traces.md). Teacher serving and its measured speed are in
 [`teacher_speed_mn5.md`](teacher_speed_mn5.md).
 
@@ -35,7 +36,16 @@ itself, in `scripts/posttrain/traces/synthgen_run.py`. None of this changes pool
    - our own `/dev/shm` files from this segment are removed (on 12-07 a leftover `/dev/shm` broke the main
      run's NCCL init);
    - a `done` marker is written so the headless rank stops too.
-4. `pool_priority: 5` and `state_events: []`: the pool never retries the run by itself.
+4. `pool_priority: 5` (tranche-1 test runs: 2, below the eval runs, which use ≤ 5) and `state_events: []`: the
+   pool never retries the run by itself.
+5. **Allocation end.** The clients stop 10 min (`--end-margin-s`) before the host's Slurm allocation ends
+   (`squeue -o %e`), so the segment summary and provenance are written before the host job dies.
+
+The same guard and yield wrap any other command: `synthgen_run.py --wrap -- <cmd ...>` (exit 0 without
+running it when misplaced or a reason to yield exists; on a yield reason or a signal the command's process group
+gets SIGTERM, then SIGKILL after 60 s). Since 12-16 (f0e296b5) all `teacher_bench_*_mn5.yaml` and
+`synth_gen_mn5.yaml` run under it, at `pool_priority: 3` instead of 500 (it takes effect once `autoexp_ptraces`
+is re-synced; the runs already queued or running from the old snapshot are unchanged).
 
 **What is left over:** a main run that becomes able to use a node only after an operator re-admits an excluded
 node. The yield covers that case: the main run's queue entry waits more than 120 s, and the generation run
@@ -57,7 +67,10 @@ plus as07r5b03, b09, b11 and b20 (pool list). That is room for 3 two-node server
 | `config/posttrain/traces/synthgen_tranche1.yaml` | the tranche-1 plan: 3 parts, 15 tasks, a total target per task (attempted items), concurrency weights (384 in flight per server) |
 | `config/experiments/korbi/posttrain/synthgen_mn5.yaml` | the pool run: 2 nodes, 5:30 h, priority 5, excluded nodes, snapshot `autoexp_synthgen` |
 | `scripts/posttrain/traces/synthgen_items_mn5.sh` | the items not in `items_v0`: `tool` (fc mock 20k, env 12k and pi 12k sessions; MN5 login) and `longctx` (3,000 FinePDFs docs of 8-56k tokens, fetched on the workstation and streamed to MN5) |
-| `tests/unit/traces/test_synthgen_run.py` | guard, yield, plan → argv, resume count (4 tests, CPU) |
+| `tests/unit/traces/test_synthgen_run.py` | guard, yield, plan → argv, `--wrap`, allocation end (6 tests, CPU) |
+| `scripts/posttrain/traces/synthgen_export.py` | after a part: `synth_data.py` / `tool_traces.py` stats + export per task, `build_chat_mask_data.py` per chat block (the plan's task `block`) into `chat_sft_v1/<block>/synth_ds41_t1` (rebuilt from all parts' exports), `chat_shard_check.py` scan + report on just those dirs, 20 spot rows per block, kept tokens per node-hour per part (`_runs/export_synth_ds41_t1_<parts>.json`). Heavy steps run in the training image. |
+| `config/experiments/korbi/posttrain/synthgen_export_mn5.yaml` | the export as a 1-node pool run (priority 2, excluded nodes, `--wrap` guard, 2 h, snapshot `autoexp_synthexp`) |
+| `tests/unit/traces/test_synthgen_export.py` | end to end on a toy plan with the local tokenizer (CPU) |
 
 ## 3. Tranche 1 (target ~0.5B kept tokens; estimates from the small runs)
 
@@ -94,11 +107,22 @@ cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-moni
   -C $S/config --config-name experiments/korbi/posttrain/synthgen_mn5 aux.part=A --yes  # B, C likewise
 ```
 
-Re-enqueue a part to continue it. After the tranche:
-1. `synth_data.py stats` / `export` per block (and `tool_traces.py stats` / `export` for B);
-2. `build_chat_mask_data.py --out-dir /gpfs/projects/ehpc533/users/korbip/data/anneal_sources/chat_sft_v1/<block>/synth_ds41_t1`
-   (mode flags and levels from the row meta);
-3. `chat_shard_check.py` on the new shards.
+Re-enqueue a part to continue it. The pool config needs `qos: acc_xehpc` (the e264 pool refuses an `acc_ehpc` run; added d33e40b4). Enqueue at a
+priority below the evals: `aux.priority=2`.
+
+After a part (all three steps in one guarded 1-node pool run, `synthgen_export.py`):
+```bash
+cd $R/autoexp_synthexp && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+  --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+  -C $R/autoexp_synthexp/config --config-name experiments/korbi/posttrain/synthgen_export_mn5 aux.parts=A --yes
+```
+1. `synth_data.py stats` / `export` per task (and `tool_traces.py stats` / `export` for B; think mode only);
+2. `build_chat_mask_data.py --out-dir .../anneal_sources/chat_sft_v1/<block>/synth_ds41_t1` per block (mode
+   flags and levels from the row meta; valid 0.002, ≤ 500). Blocks: nothink + chat → B1_general, levels +
+   prob_math / prob_code → B2_reasoning, mtif + prob_if → B3_if, tool_* + prob_tool → B5_tools, bridge →
+   B6_multilingual, longctx → B7_long, safety → B8_safety; identity is exported but not tokenized (placeholders
+   are rendered once the name is decided, `make_identity.py --render`);
+3. `chat_shard_check.py` scan + report on the new shards; spot rows in `_runs/spot_synth_ds41_t1/<block>.jsonl`.
 
 ## 5. Checks done (2026-12-16)
 
@@ -119,13 +143,10 @@ Re-enqueue a part to continue it. After the tranche:
 
 ## 6. Open points
 
-- **Other runs at priority 500:** `teacher_bench_*` and `synth_gen_*` (the teacher-speed track) are enqueued
-  with `pool_priority: 500` and excluded-node use.
-  - A queued one is placed before a main-run restart (150) in the same tick, and can spill onto healthy
-    nodes. **This is a risk to the main run.**
-  - A queued run at priority ≥ 100 also keeps synthgen from starting: it yields.
-  - On 12-16 `e264.0367 teacher_bench_kimik31pro` is PENDING on host003.
+- **Other runs at priority 500:** the `teacher_bench_*` / `synth_gen_*` configs are at priority 3 with the
+  `--wrap` guard since 12-16 (f0e296b5). Runs enqueued earlier from `autoexp_ptraces` keep priority 500 and
+  no guard (12-16 09:00: `e264.0490`, `0494`, `0495` RUNNING on host003; they hold the excluded nodes, so
+  tranche 1 waits for them). A queued run at priority ≥ 100 also keeps synthgen from starting (it yields).
 - The `levels` low level, DeepSeek's reasoning style, and the CH shares are still the user's decisions
   (synthetic_data.md §10).
-- `synth_v0.yaml`'s `ds41flash` entry still names the 1017 revision; the served weights are 1214
-  (teachers.yaml). The provenance records the served weights.
+- `synth_v0.yaml`'s `ds41flash` entries name the served 1214 weights since dfa53fb4 (were 1017).
