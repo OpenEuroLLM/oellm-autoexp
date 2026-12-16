@@ -646,62 +646,85 @@ def job_neardup(cfg: dict) -> None:
 
 
 def job_select(cfg: dict, pool: str) -> None:
+    """Vectorized (numpy) so that pools of 10^7 items stay well under the login's CPU limit: eligible rows in
+    hash-rank order, first occurrence per id and per content key, ``max_per_group`` per group, head of ``target``."""
     import numpy as np
 
     from oellm_autoexp.synthgen import seeds
 
     pc = cfg["pools"][pool]
     seed = int(cfg.get("seed", 2026))
-    rows = []      # (rank, chunk, line, id, key, group)
+    ranks, idh, keyh, grp, chk, lin = [], [], [], [], [], []
     reasons: dict[str, int] = {}
+    total = 0
     for c in pool_chunks(cfg, pool):
         stem = work(cfg, pool, "cand", f"c{c:05d}")
-        side = [ln.rstrip("\n").split("\t") for ln in open(f"{stem}.side.tsv")]
-        filt = [ln.rstrip("\n") for ln in open(f"{stem}.filter.tsv")]
+        filt = open(f"{stem}.filter.tsv").read().split("\n")
         nd = {}
         if Path(f"{stem}.neardup.tsv").exists():
             for ln in open(f"{stem}.neardup.tsv"):
                 a, b = ln.rstrip("\n").split("\t", 1)
                 nd[int(a)] = b
-        for i, (iid, key, g, _lang, _d) in enumerate(side):
-            why = filt[i] or nd.get(i, "")
-            if why:
-                k = why.split(":")[0] if not why.startswith("decon") else "decon"
-                reasons[k] = reasons.get(k, 0) + 1
-                continue
-            rows.append((seeds.item_rank(seed, pool, iid), c, i, iid, key, g))
-    rows.sort()
-    seen_ids, seen_keys, per_group = set(), set(), {}
+        with open(f"{stem}.side.tsv") as fh:
+            for i, ln in enumerate(fh):
+                total += 1
+                why = filt[i] or nd.get(i, "")
+                if why:
+                    k = "decon" if why.startswith("decon") else why.split(":")[0] if not why.startswith(
+                        "neardup") else why
+                    reasons[k] = reasons.get(k, 0) + 1
+                    continue
+                iid, key, g, _rest = ln.split("\t", 3)
+                ranks.append(seeds.item_rank(seed, pool, iid))
+                idh.append(hash(iid))
+                keyh.append(hash(key))
+                grp.append(g)
+                chk.append(c)
+                lin.append(i)
+    n = len(ranks)
+    order = np.argsort(np.array(ranks, np.uint64), kind="stable")
+    keep = np.ones(n, bool)
+    for hh, why in ((np.array(idh, np.int64), "dup_id"), (np.array(keyh, np.int64), "dup_exact")):
+        hs = hh[order]
+        _u, first = np.unique(hs, return_index=True)
+        m = np.zeros(n, bool)
+        m[first] = True
+        dropped = int((keep & ~m).sum())
+        keep &= m
+        if dropped:
+            reasons[why] = reasons.get(why, 0) + dropped
     cap = pc.get("max_per_group")
+    _gu, garr = np.unique(np.array(grp, dtype=str)[order], return_inverse=True)   # group code per sorted row
+    if cap:
+        idx = np.flatnonzero(keep)
+        g = garr[idx]
+        o = np.lexsort((idx, g))
+        gs = g[o]
+        start = np.r_[0, np.flatnonzero(gs[1:] != gs[:-1]) + 1]
+        cum = np.arange(len(gs)) - np.repeat(start, np.diff(np.r_[start, len(gs)]))
+        over = idx[o][cum >= int(cap)]
+        keep[over] = False
+        if len(over):
+            reasons["group_cap"] = reasons.get("group_cap", 0) + int(len(over))
     target = int(pc.get("target") or 0)
-    sel: dict[int, list[int]] = {}
-    kept = 0
-    for _r, c, i, iid, key, g in rows:
-        if iid in seen_ids or key in seen_keys:
-            reasons["dup_exact"] = reasons.get("dup_exact", 0) + 1
-            continue
-        seen_ids.add(iid)
-        seen_keys.add(key)
-        if cap and per_group.get(g, 0) >= int(cap):
-            reasons["group_cap"] = reasons.get("group_cap", 0) + 1
-            continue
-        if target and kept >= target:
-            reasons["over_target"] = reasons.get("over_target", 0) + 1
-            continue
-        per_group[g] = per_group.get(g, 0) + 1
-        sel.setdefault(c, []).append(i)
-        kept += 1
+    pos = np.flatnonzero(keep)
+    if target and len(pos) > target:
+        keep[pos[target:]] = False
+        reasons["over_target"] = reasons.get("over_target", 0) + int(len(pos) - target)
+    sel_rows = order[keep]
+    chk_a, lin_a = np.array(chk, np.int64), np.array(lin, np.int64)
     d = work(cfg, pool, "sel")
     d.mkdir(parents=True, exist_ok=True)
+    sc, sl = chk_a[sel_rows], lin_a[sel_rows]
     for c in pool_chunks(cfg, pool):
-        np.save(d / f"c{c:05d}.npy", np.array(sorted(sel.get(c, [])), np.int64))
-    top = sorted(per_group.items(), key=lambda kv: -kv[1])
-    st = {"pool": pool, "candidates": len(rows) + sum(v for k, v in reasons.items()
-                                                       if k not in ("dup_exact", "group_cap", "over_target")),
-          "eligible": len(rows), "selected": kept, "target": target, "drops": reasons, "groups": len(per_group),
-          "top_groups": top[:20]}
+        np.save(d / f"c{c:05d}.npy", np.sort(sl[sc == c]))
+    gcount = np.bincount(garr[keep], minlength=int(garr.max()) + 1 if n else 0) if n else np.array([], np.int64)
+    gnames = _gu if n else []
+    top = sorted(((str(gnames[i]), int(v)) for i, v in enumerate(gcount) if v), key=lambda kv: -kv[1])
+    st = {"pool": pool, "candidates": total, "eligible": n, "selected": int(keep.sum()), "target": target,
+          "drops": reasons, "groups": len(top), "top_groups": top[:20]}
     (work(cfg, pool) / "select.json").write_text(json.dumps(st, indent=1))
-    log(f"select {pool}: {kept} selected of {len(rows)} eligible; drops {reasons}")
+    log(f"select {pool}: {st['selected']} selected of {n} eligible ({total} candidates); drops {reasons}")
 
 
 def job_write(cfg: dict, pool: str, shard: int) -> None:
