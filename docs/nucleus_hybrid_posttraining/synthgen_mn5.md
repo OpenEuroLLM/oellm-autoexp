@@ -1,7 +1,6 @@
 # Mass synthetic-data generation on the main run's buffer nodes (MN5)
 
-Written 2026-12-16. Status: **tranche 1 enqueued as a test (part A, run `e264.0496`, priority 2, 2 nodes, 12-16
-09:01)**; results in §7. The generators are in [`synthetic_data.md`](synthetic_data.md)
+Written 2026-12-16. Status: **first test (part A, `e264.0496`, 12-16) failed at teacher start-up: no data yet**; see §7. The generators are in [`synthetic_data.md`](synthetic_data.md)
 and [`tool_traces.md`](tool_traces.md). Teacher serving and its measured speed are in
 [`teacher_speed_mn5.md`](teacher_speed_mn5.md).
 
@@ -162,3 +161,32 @@ cd $R/autoexp_synthexp && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_aut
 - The `levels` low level, DeepSeek's reasoning style, and the CH shares are still the user's decisions
   (synthetic_data.md §10).
 - `synth_v0.yaml`'s `ds41flash` entries name the served 1214 weights since dfa53fb4 (were 1017).
+
+## 7. First test on host003 (2026-12-16)
+
+Part A, run `e264.0496`, priority 2, 2 nodes, snapshot `autoexp_synthgen` (dfa53fb4 + a0f2b106).
+
+| step | result |
+|---|---|
+| queue | enqueued 09:01; waited for the priority-500 teacher-speed runs (0490 / 0494 / 0495) that held the excluded nodes; assigned 09:27 when 0490 ended |
+| placement guard | **passed**: as07r1b14 (host exclusion) + as07r5b03 (pool exclusion), both excluded; the main run was not touched |
+| teacher | **did not come up.** Rank 1's 4 headless engine cores: `Did not receive response from front-end process within 45 minutes` (10:13). Rank 0's API server: `Timed out waiting for engine core processes to start ... 3600s` (10:28), its local engines `DistNetworkError: Failed to recv` once rank 1 was gone |
+| exit | clean: `[synthgen] server not up (stop=False, rc=1)`, rc 3, engines terminated on both ranks, no `/dev/shm` files left, no pool retry (`state_events: []`) |
+| cost | 2 nodes × ~62 min ≈ 8.3 GPU-h, 0 tokens |
+
+**The same cross-node DP start-up failure hit every 2-node DS-V4.1-Flash-1214 serve on 12-16**, not only this
+run:
+- `0490` (teacher-speed `synth_gen`): same nodes, same 45-min handshake error, 09:12;
+- `0494` (b09 + b11) and `0495` (b20 + **as07r5b32**): `DistStoreError: Timed out after 3601 seconds waiting
+  for clients. 4/8 clients joined.` 09:39.
+
+All nodes resolve to 10.2.107.x (`getent`), so it is not the multi-homed address case of teacher_speed_mn5.md.
+vLLM logs no INFO lines in these steps, so the start-up phase at which rank 1 lost rank 0 is not visible. This
+is `pool_teacher.py`'s serving path, owned by the teacher-speed track. **Do not re-enqueue a part before a 2-node
+serve has come up again** (each attempt costs about 8 GPU-h and holds 2 excluded nodes that the evals could use).
+
+Side finding: `0495`, a priority-500 run enqueued without the guard, ran on as07r5b32, which is **not** on any
+exclusion list. That is the spill-over risk of §1, now closed in the configs (f0e296b5).
+
+Item files for B and C are ready (12-16; `_items/_manifest.json`: fc 20,000, env 12,000, pi 12,000, longctx
+3,000). Re-synced `autoexp_synthgen` 13:10; `--dry-run` of B and C resolves all 10 tasks (0 done).
