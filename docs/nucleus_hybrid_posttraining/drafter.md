@@ -336,3 +336,41 @@ cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-moni
   fused context-KV buffers rebuilt in their storage, pointer check), so a **re-trained drafter is hot-swapped** into
   live servers in one drafter-only session: `push_drafter.py push --url ... --drafter <dir> --sync-dir <shared>`
   (oellm_disk). Verification stays exact either way; a stale drafter only lowers acceptance.
+
+## II.5 Results
+
+### Tiny model, end to end (pool runs e264.0499 / 0504 / 0508, 2026-12-16, excluded node as07r5b09)
+
+Target: the tiny export of Part I (16 layers, h 256, every 84B layer kind). Drafter: `dspark_tiny.yaml` (2 layers,
+h 256, block 4, Markov rank 64, SWA 64 so the window binds, 32k draft vocabulary + `d2t`; 29 M parameters).
+Data: Part I's 3000 generations (373k tokens), hidden states online from the `extract_hidden_states` server.
+
+- **Trainer:** 4000 steps in 12 min on one H100 (the feature server on another): 40-45k sequence tokens / s, 59 ms
+  per feature request, 0 failed requests. Held-out teacher-forced estimate at step 4000: per-position acceptance
+  0.96 / 0.96 / 0.95 / 0.94, AL estimate 4.59.
+- **vLLM, `method: dspark`, k = 4, probabilistic drafts, bf16 + CUDA graphs** (`spec_decode_check.py`, 48 unseen
+  prompts, 128 tokens):
+
+| drafter (same target) | AL greedy (per position) | AL at T = 1 (per position) |
+|---|---|---|
+| DFlash k = 4 (Part I, hard labels, greedy drafts) | 4.12 (0.90, 0.80, 0.73, 0.69) | 1.30 (0.22, 0.05, 0.02, 0.01) |
+| MTP k = 2 (Part I) | 2.57 | 1.33 |
+| **DSpark k = 4 (this)** | **4.26** (0.94, 0.84, 0.76, 0.71) | **3.44** (0.86, 0.69, 0.52, 0.37) |
+
+  The T = 1 gain comes from the soft labels (the drafter learns the target's distribution, not its argmax) and the
+  probabilistic drafts (accepted with min(1, p / q) instead of p(argmax)). Greedy output: 44/48 identical to no
+  speculation; the no-spec run's own decode vs prefill re-scoring already differs by up to 0.20 nats (bf16 batch
+  noise, as in Part I), so this is not a drafter effect.
+- **Hot swap (push_drafter.py, oellm_disk):** server A started with a perturbed drafter (noise 0.5 x std) and server B
+  with the trained one; 16 prompts x 64 greedy tokens, one at a time:
+
+| server | drafts | accepted | AL | per position | outputs |
+|---|---|---|---|---|---|
+| A, perturbed drafter | 383 | 652 | 2.70 | 0.57, 0.43, 0.36, 0.34 | a6ca92a601c2 |
+| A after the push (0.1 s) | **245** | **792** | **4.233** | 0.914, 0.861, 0.751, 0.706 | a6ca92a601c2 |
+| B, fresh with the trained drafter | 245 | 792 | 4.233 | 0.914, 0.861, 0.751, 0.706 | a6ca92a601c2 |
+
+  The pushed drafter proposes exactly what a fresh server's does (identical counters), and the outputs never change
+  (exact verification). First attempt failed: the reduced-vocabulary loader needs `lm_head` in the same
+  `load_weights` call, so the router now collects `dspark.*` tensors and loads them at `finish_weight_update`, then
+  copies the rebuilt fused context-KV buffers back into the graph-captured storage (vllm `a7bdb80c57`).
