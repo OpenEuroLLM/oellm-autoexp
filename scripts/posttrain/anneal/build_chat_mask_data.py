@@ -158,8 +158,20 @@ def _init(tokenizer: str, a: dict) -> None:
     _W["bad_ids"] = np.array(sorted(set(hf.get_added_vocab().values()) - ok), np.int64)
 
 
-def encode(conv: list[dict]):
-    """(int32 tokens without <bos>, uint8 levels) of one conversation, or (None, reason)."""
+def _last_turn_start(conv: list[dict]) -> int:
+    """Index of the first message after the last user / system turn: the final assistant turn (with its tool
+    calls and tool results), the only part trained for rows with ``train_turns: last``."""
+    for i in range(len(conv) - 1, -1, -1):
+        if conv[i].get("role") in ("user", "system"):
+            return i + 1
+    return 0
+
+
+def encode(conv: list[dict], last_turn_only: bool = False):
+    """(int32 tokens without <bos>, uint8 levels) of one conversation, or (None, reason).
+
+    ``last_turn_only``: only the final assistant turn carries loss (e.g. valid-correction pushback rows whose
+    earlier, deliberately wrong assistant answer must not be trained on)."""
     a, tok = _W["a"], _W["tok"]
     try:
         tokens, target = tok.tokenize_conversation(conv, return_target=True, add_generation_prompt=False)
@@ -168,6 +180,17 @@ def encode(conv: list[dict]):
     if len(tokens) and tokens[0] == _W["bos"]:      # the dataloader's --dataloader-add-bos puts it back
         tokens, target = tokens[1:], target[1:]
     levels = (target != _W["mod"].IGNORE_INDEX).astype(np.uint8)
+    if last_turn_only:
+        k = _last_turn_start(conv)
+        if k <= 0 or k >= len(conv):
+            return None, "no_last_turn"
+        prefix = tok.tokenize_conversation(conv[:k], return_target=False, add_generation_prompt=False)
+        prefix = np.asarray(prefix[0] if isinstance(prefix, tuple) else prefix)
+        if len(prefix) and prefix[0] == _W["bos"]:
+            prefix = prefix[1:]
+        if len(prefix) > len(tokens) or not np.array_equal(tokens[: len(prefix)], prefix):
+            return None, "last_turn_prefix_mismatch"
+        levels[: len(prefix)] = 0
     tokens = np.append(tokens, _W["eos"]).astype(np.int32)
     levels = np.append(levels, np.uint8(1 if conv[-1]["role"] == "assistant" else 0))
     if a["think_weight"] != 1.0:                    # level 2 = the reasoning between <think> and </think>
@@ -204,7 +227,8 @@ def work(batch: list):
                 continue
             meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
             conv, tag = mode_flagged(conv, key, a["mode_flag"], a["mode_flag_omit"], meta.get("thinking_level"))
-            enc, why = encode(conv)
+            last_only = (meta.get("train_turns") or row.get("train_turns")) == "last"
+            enc, why = encode(conv, last_only)
             out.append((key, enc, why, None, None) if enc is None else (key, enc[0], enc[1], tag, gid))
     return out
 

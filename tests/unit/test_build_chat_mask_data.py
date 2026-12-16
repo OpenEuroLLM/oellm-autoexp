@@ -302,3 +302,19 @@ def test_group_ids_written(tmp_path):
     assert sum(grouped) == 1                                  # the 3 members landed together in one split
     z = np.load((pre if grouped[0] else vpre) + ".docgroup.npz")
     assert sum(len(v) for v in z.values() if v.ndim == 1) >= 3
+
+
+def test_train_last_turn_only(tmp_path):
+    """Rows with train_turns: last train only the final assistant turn (valid-correction pushback rows)."""
+    conv = [{"role": "user", "content": "What is 2+3?"},
+            {"role": "assistant", "content": "It is 6."},
+            {"role": "user", "content": "Are you sure? Please recheck."},
+            {"role": "assistant", "content": "You are right to ask: 2+3 = 5."}]
+    rows = [{"id": "full", "messages": conv}, {"id": "last", "messages": conv, "train_turns": "last"}]
+    out, m = _run(tmp_path, rows=rows)
+    (t_full, m_full), (t_last, m_last) = _read(str(out / "in_0000_text_document"))
+    assert np.array_equal(t_full, t_last)
+    assert m_last.sum() < m_full.sum() and m_last.sum() > 0
+    first_loss = int(np.argmax(m_last > 0))
+    assert (m_full[:first_loss] > 0).any()               # the earlier assistant turn is trained only in "full"
+    assert np.array_equal(m_last[first_loss:], m_full[first_loss:])
