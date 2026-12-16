@@ -3,8 +3,6 @@
 import asyncio
 import json
 
-from synthgen_helpers import ROOT
-
 from oellm_autoexp.synthgen import plan as sp
 from oellm_autoexp.synthgen import steps as st
 from oellm_autoexp.synthgen.record import DropReason, Record
@@ -28,8 +26,8 @@ def test_verify_step_agrees_with_rl_verifier(tmp_path):
     spec = {"type": "math", "answer": "42"}
     recs = [_rec(0, "so \\boxed{42}"), _rec(1, "so \\boxed{41}"), _rec(2, "x", keep=False)]
     plan = _plan(tmp_path, [{"class_name": "VerifyStep", "verifiers": [spec]}])
-    out = sp.steps_out = [s.instantiate(st.StepInterface) for s in plan.tasks[0].steps][0].apply(
-        recs, task=plan.tasks[0], plan=plan)
+    step = plan.tasks[0].steps[0].instantiate(st.StepInterface)
+    out = step.apply(recs, task=plan.tasks[0], plan=plan)
     for r in out[:2]:
         want, _ = asyncio.run(compute_reward(spec, visible=r.rows[0]["messages"][-1]["content"] if r.rows else ""))
         assert r.checks["verify:math"] == want
