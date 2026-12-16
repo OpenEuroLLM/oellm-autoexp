@@ -85,7 +85,20 @@ import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "datamix_v8"))
-from split_stages import read_datamix, source_dirs  # noqa: E402
+
+
+def read_datamix(path):
+    """[(weight, prefix)] of a datamix file (split_stages.read_datamix; imported lazily: it needs numpy, and the
+    --verify gate runs in the pool monitor's numpy-free python)."""
+    from split_stages import read_datamix as _rd
+
+    return _rd(path)
+
+
+def source_dirs(report):
+    from split_stages import source_dirs as _sd
+
+    return _sd(report)
 
 MANIFEST_FORMAT = "oellm-anneal-mix-manifest-v1"
 

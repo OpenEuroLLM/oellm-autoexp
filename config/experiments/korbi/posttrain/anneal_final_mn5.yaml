@@ -70,7 +70,7 @@ aux:
   two_phase: "${oc.eval:'\"${aux.late_mix}\" not in (\"None\", \"null\", \"\")'}"
   # the start condition on the mix manifests (anneal_base_mn5 aux.mix_gate); two phases: both from ONE --ramp build
   # whose start_frac = 1 - late_frac (checked in both phases)
-  mix_gate: [python, "${aux.mix_gate_script}", --verify, "${aux.anneal_mix}", "--anneal-tokens=${aux.anneal_tokens}",
+  mix_gate: ["${aux.mix_gate_python}", "${aux.mix_gate_script}", --verify, "${aux.anneal_mix}", "--anneal-tokens=${aux.anneal_tokens}",
              "--late-mix=${oc.eval:'\"${aux.late_mix}\" if ${aux.two_phase} else \"\"'}", "--late-frac=${aux.late_frac}"]
 
 backend:

@@ -75,7 +75,7 @@ aux:
   chat_plan: ${aux.plan_root}/${aux.suite}/${aux.mix_arm}
   stage_datamix: ${aux.anneal_mix}
   # the start condition on the mix's manifest (anneal_base_mn5 aux.mix_gate)
-  mix_gate: [python, "${aux.mix_gate_script}", --verify, "${aux.anneal_mix}", "--anneal-tokens=${aux.anneal_tokens}"]
+  mix_gate: ["${aux.mix_gate_python}", "${aux.mix_gate_script}", --verify, "${aux.anneal_mix}", "--anneal-tokens=${aux.anneal_tokens}"]
   # merge inputs (cooldown_schedule.md §4.2): persistent saves every merge_every steps back from the last step over
   # its last (1 - merge_from) x steps (1.0 = none; the last step is always saved), evenly spaced and ending at the
   # last step as merge_weights.py --n assumes. Offline merges: scripts/posttrain/merge/merge_megatron.py

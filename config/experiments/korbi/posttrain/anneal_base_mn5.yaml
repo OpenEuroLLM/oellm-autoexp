@@ -135,6 +135,8 @@ aux:
   # >= this run's tokens, --check-exists, a ramp's joint caps), its sha256 is the manifest's, and no rebuild failed
   # after it. anneal_micro_mn5 / anneal_final_mn5 set it; ["true"] = no gate (the decay probes: the main run's mix)
   mix_gate_script: ${oc.env:PWD}/scripts/posttrain/anneal/build_anneal_mix.py
+  # the monitor's own interpreter (numpy-free: --verify needs only json / yaml); "python" may not be on its PATH
+  mix_gate_python: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
   mix_gate: ["true"]
 
 backend:

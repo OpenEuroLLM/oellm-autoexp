@@ -53,7 +53,7 @@ aux:
   wavg_from: 0.75
   save_every: 500
   eval_every: 500
-  mix_gate: [python, "${aux.mix_gate_script}", --verify, "${aux.anneal_mix}", "--anneal-tokens=${aux.decay_tokens}",
+  mix_gate: ["${aux.mix_gate_python}", "${aux.mix_gate_script}", --verify, "${aux.anneal_mix}", "--anneal-tokens=${aux.decay_tokens}",
              "--late-mix=${oc.eval:'\"${aux.late_mix}\" if ${aux.two_phase} else \"\"'}", "--late-frac=${aux.late_frac}"]
 
 backend:

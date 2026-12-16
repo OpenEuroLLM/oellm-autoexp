@@ -43,7 +43,6 @@ import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
-import numpy as np
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -111,6 +110,8 @@ class LedgerConfig:
 # ------------------------------------------------------------------------------------------------ inventory
 def idx_tokens(prefix: str) -> tuple[int, int]:
     """(tokens, documents) of a shard from its .idx (sequence lengths), as Megatron reads it."""
+    import numpy as np
+
     with open(prefix + ".idx", "rb") as f:
         head = f.read(34)
     assert head[:9] == b"MMIDIDX\x00\x00", prefix

@@ -46,9 +46,35 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 sys.path.insert(0, HERE)
 sys.path.insert(0, ROOT)
 import build_anneal_mix as bam  # noqa: E402
-from token_ledger import idx_tokens  # noqa: E402
 
 CHAT_RE = re.compile(r"/chat_sft[^/]*/|-masked/|/anneal_sources/G5/|/p05/")
+
+
+
+
+def idx_tokens(prefix: str) -> tuple[int, int]:
+    """(tokens, documents) from a .idx without numpy (the autoexp env on the MN5 login has none)."""
+    import array
+    import struct
+
+    with open(prefix + ".idx", "rb") as f:
+        head = f.read(34)
+        assert head[:9] == b"MMIDIDX\x00\x00", prefix
+        seq_count, doc_count = struct.unpack("<QQ", head[18:34])
+        a = array.array("i")
+        a.frombytes(f.read(4 * seq_count))
+    assert a.itemsize == 4 and len(a) == seq_count, prefix
+    return sum(a), doc_count - 1
+
+
+def read_mix(path: str) -> list[tuple[float, str]]:
+    rows = []
+    for line in open(path):
+        line = line.split("#")[0].strip()
+        if line:
+            w, p = line.split()[:2]
+            rows.append((float(w), p))
+    return rows
 
 
 # ------------------------------------------------------------------------------------------------ typed config
@@ -245,7 +271,7 @@ def check_mix(cfg: PreflightConfig, target: Target, c: dict, rep: Report, root: 
     if not os.path.exists(q):
         rep.add("FAIL", "mix", f"{mix} missing (build_anneal_mix.py)")
         return
-    rows = bam.read_datamix(q)
+    rows = read_mix(q)
     rep.add("PASS", "mix", f"{mix}: {len(rows)} prefixes, weights sum {sum(w for w, _ in rows):.4f}")
     if target.kind != "none":
         tokens = aux.get("decay_tokens", aux.get("anneal_tokens"))
@@ -385,8 +411,8 @@ def check_start(c: dict, rep: Report, root: str) -> None:
                     return f"{k}={P(v, root)}"
                 return P(x, root) if x.startswith("/gpfs/") else x
             cmd = [mp(x) for x in cd["command"]]
-            if cmd and cmd[0] == "python":
-                cmd[0] = sys.executable
+            if cmd and (cmd[0] == "python" or not os.path.exists(cmd[0])):
+                cmd[0] = sys.executable          # e.g. the MN5 autoexp_env path in a local check
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
             msg = (r.stdout + r.stderr).strip().splitlines()
             rep.add("PASS" if r.returncode == 0 else "FAIL", "start: command",
