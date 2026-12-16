@@ -278,3 +278,5 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 - Synthetic chat data against the pool's deficiencies (thinking levels `/think low|medium|high`, no-think, EU bridge, multi-turn IF, safety, identity, long-context QA, persona chat), seed-only regeneration of licence-blocked sets, problem synthesis for RL, tool traces vs the real DS-V4.1-Flash: [`synthetic_data.md`](synthetic_data.md)
 - Masked chat shards v1 on MN5 (`anneal_sources/chat_sft_v1/`: mode flag, unclosed-think / control-token drops; 4.53B tokens, 4.22B loss tokens; OpenThoughts3 -65 %, hygiene check clean, packing sim 100 % kept), the CH group points there: [`datasets.md`](datasets.md) §6.1.
 - Mass synthetic-data generation on the main run's buffer nodes (low-priority pool runs on excluded nodes, placement guard + yield, tranche-1 plan): [`synthgen_mn5.md`](synthgen_mn5.md).
+
+**Todo list for review (2026-12-16)** (status per area, the new capability-evaluation → blind-spot loop, data / anneal / RL / release items with priorities and owners): [`todo.md`](todo.md).

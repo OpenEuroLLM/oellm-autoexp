@@ -1,0 +1,282 @@
+# Post-training todo list (for review)
+
+Written 2026-12-16, from the state of `feat/hybrid-v0.19` at `96f04615`, the docs in this folder and read-only MN5
+checks. It replaces the scattered "open items" sections as the single list to review. Details stay in the linked docs.
+
+- **Priority:** **P0** = blocks the anneal or the next decision, **P1** = needed before the final anneal / RL,
+  **P2** = later or optional.
+- **Who:** **[me]** = I (with agents) can do it now. **[you]** = needs your decision or access. **[compute]** =
+  needs nodes beyond the login GPUs.
+
+## 0. Where we are (one paragraph per area)
+
+- **Single training phase:** this is chat data inside the anneal. The pieces are done:
+  - masked chat format, token-weighted loss (`--loss-token-floor 1`);
+  - chat-aware 64k packing (no cut conversations, related-document groups);
+  - mode flag and thinking levels; epoch caps; late chat ramp;
+  - cooldown tooling: arms K and Dm, trunk + tail, checkpoint merging, online averaging.
+
+  Masked chat pool v1 on MN5: 4.53B tokens (4.22B loss tokens), hygiene check clean. Not launched. Branch
+  checkpoint, fresh-document views and the final mixes are missing ([single_phase_anneal.md](single_phase_anneal.md),
+  [data_plan_overview.md](data_plan_overview.md)).
+- **Teachers:** all four checkpoints are verified on MN5. DeepSeek-V4.1-Flash-1214 is the primary teacher. It
+  serves on 2 nodes at 4.9k tok/s, or 6.3k tok/s with DSpark ([teacher_speed_mn5.md](teacher_speed_mn5.md)).
+- **Synthetic generation:**
+  - generators exist for every deficiency block and were tested on the DeepSeek test endpoint;
+  - tranche 1 (~0.5B kept tokens) is prepared as a low-priority buffer-node run with a placement guard and
+    yield, but not enqueued ([synthgen_mn5.md](synthgen_mn5.md));
+  - browser and MCP environments and prompt-noise augmentation are new ([browser_mcp_env.md](browser_mcp_env.md)).
+- **RL:**
+  - the full stack is tested on the tiny model: vLLM rollouts, NGU, length shaping, routing replay, async RL,
+    RLTLDR, sandbox service, offline web, failure handling;
+  - no learning curve on a trained model yet ([rl_validation.md](rl_validation.md)).
+- **Evals:**
+  - the chat suite (graders validated against the Qwen3 report) and the judge harness exist;
+  - FLAG / fast panel run on MN5;
+  - **our own model has not had a chat/agentic capability evaluation yet**.
+- **Release side:** done so far:
+  - llama.cpp port (tiny parity) and the Q4 recipe (experts Q4_K_M, rest Q8_0, Engram Q4_0; ~97 GB);
+  - AI Act drafts;
+  - the post-training-hub review is adopted.
+
+---
+
+## 1. NEW: capability evaluation → "fill the blind spots" (P0)
+
+Goal: measure what the current model can and cannot do in instruction following, thinking, math and tool use /
+planning, classify the failures, and turn each failure class into a data block with a target volume. This becomes
+the loop that sets the synthetic-data priorities and the anneal mix, instead of guessing.
+
+**1.1 Which models** [me]
+- [ ] **Our checkpoints:**
+  - the newest main-run export (`115000` is `.downstream_ready`; the run has continued past 111,899);
+  - `110000`;
+  - later, every micro-anneal arm.
+- [ ] **References at similar active size:**
+  - Qwen3.5-35B-A3B;
+  - Qwen3-30B-A3B Instruct / Thinking;
+  - `Qwen4-35B-A3B-FP8`, now on MN5;
+  - DeepSeek-V4.1-Flash as the upper bound.
+
+**1.2 Three conditions per checkpoint**, because a pre-anneal base model is not chat-trained [me]
+- [ ] **(a) base:** few-shot / plain-prompt variants (MATH, GSM8K, MGSM, IFEval-raw, BFCL in prompt form).
+- [ ] **(b) chat template as is**, with and without a `<think>` prefill. This shows the think-first habit:
+  today MATH500 is 22 % plain vs 62 % with the prefill.
+- [ ] **(c) after the adaptability probe:** 0.5B tokens of masked chat at constant 0.1× lr
+  (`anneal_adapt_probe_mn5.yaml`, ~36 GPU-h).
+  - This measures what a little chat data unlocks, versus what is genuinely missing.
+  - It is the best predictor of what the anneal's chat share fixes and what needs new data.
+  - [compute]: 64 nodes for ~1 h, or a smaller layout.
+
+**1.3 Benchmarks per capability** [me]
+
+| capability | public | ours / new |
+|---|---|---|
+| instruction following | IFEval, IFBench (held out), Multi-IF (turn 1-3) | mode-flag compliance (`mode_compliance.py`), thinking-level compliance, reply-language compliance per language |
+| thinking | MATH500 / AIME / GPQA in think vs no-think | think-close rate, reasoning-length distribution, truncation / cap hits, language of the reasoning, Rep24 loops |
+| math | MATH500, AIME24/25, GSM8K, MGSM (11 languages) | English vs other-language gap (MGSM-en 54 % vs es 79 % today) |
+| tool calling / planning | BFCL (single, multiple, parallel, multi-turn, irrelevance), τ²-bench (user simulator = a teacher) | held-out splits of our tool environments: web multi-hop, data analysis, repo bug-fix, file system, browser, MCP; pi-harness coding tasks; a planning set (multi-step tasks with checkable plans) |
+| reading comprehension / abstention | SQuAD v2, CoQA | already known: over-abstention 14-24 % |
+| safety | XSTest (both modes) | over-refusal on the synthetic edgy prompts (held out) |
+
+**1.4 Failure taxonomy** [me]
+- [ ] Classify every failed item automatically: programmatic checks first, then a judge from a different family
+  than the teacher (GLM). Classes:
+  - format (no `</think>`, wrong tool JSON, missing stop);
+  - instruction violation (which constraint);
+  - wrong reasoning;
+  - wrong tool / argument choice;
+  - no recovery after a tool error;
+  - planning error (missing or extra step);
+  - language drift;
+  - over-refusal;
+  - truncation;
+  - loop.
+- [ ] Per class, report frequency × (fixable by data?) and the matching data block / generator.
+- [ ] **Output:** `blind_spots.md` with a ranked list (class → block → target kept tokens), refreshed after every
+  micro-anneal.
+
+**1.5 Infrastructure fixes this needs** (from [posttraining_improvement.md](posttraining_improvement.md)) [me]
+- [ ] Chat-suite runs on MN5 pool hosts, with the decode path using the chat view of the export (a decode attempt
+  failed without a chat template).
+- [ ] Explicit scheduler budget for scoring: 8,192 tokens per GPU (4× faster than the old default); test 32k per
+  node.
+- [ ] BFCL with our tool format; a τ²-bench adapter with a teacher as the user simulator; held-out eval splits of
+  our environments (disjoint from RL and data generation).
+- [ ] A versioned gate report:
+  - coverage, seeds, caps;
+  - worst-language rows;
+  - cap-hit and invalid-output counts;
+  - both EOS ids in the served export.
+- [ ] Judge calibration: the 300-500 human-labelled pairs on the [Judge Calibration Bench](https://claude.ai/artifact/M7Yo3Lpfau6HcYoZBxFdBg)
+  before any judge-based selection. [you: who labels]
+
+**Compute:** (a)+(b) on 115000 and three references is one pool run per model, ~1-2 node-h each with the
+measured budgets; (c) as above.
+
+---
+
+## 2. Synthetic data generation (P0 → P1)
+
+- [ ] **Go for tranche 1 on the buffer nodes.** [you] ~0.5B kept tokens, ~160 GPU-h, low priority. It never sits
+  on nodes the main run could use, and yields within 1-3 min to a waiting main run ([synthgen_mn5.md](synthgen_mn5.md) §1).
+  - Before it: build the tool and long-context item files (`synthgen_items_mn5.sh tool|longctx`) [me].
+- [ ] **Fix the priority-500 risk** [me + you].
+  - `teacher_bench_*` / `synth_gen_*` runs are enqueued at `pool_priority: 500` with excluded-node use. They can
+    be placed before a main-run restart (150) and spill onto healthy nodes.
+  - Proposal: move them to ≤ 5 and add the same placement guard. This changes queued runs' config, so it needs
+    your OK if any are queued.
+- [ ] **After tranche 1** [me]:
+  - stats / export per block;
+  - `build_chat_mask_data.py` into `chat_sft_v1/<block>/synth_ds41_t1`;
+  - hygiene check;
+  - a spot-read of 50 samples per block;
+  - update the token ledger.
+- [ ] **Mass run** (+7-34B generated tokens depending on §4.1): a large allocation (~50-100 nodes for a day), not
+  the buffer. [compute][you]
+- [ ] **Generation priorities from §1** [me]: re-rank the blocks by the blind-spot report before the mass run.
+- [ ] **Teacher-side follow-ups** [me]:
+  - per-run ownership of vLLM worker cleanup (no node-wide `pkill -9`);
+  - kept supervised tokens per node-hour as the reported metric;
+  - a short-cohort / long-cohort split (no-think and IF separate from long reasoning).
+- [ ] **GLM-5.3 as the cross-family judge:** serving needs ≥ 5-6 nodes (704 GB) [compute]. Interim: MiniMax on
+  one node for judging-only tasks, if the licence allows that use [you].
+- [ ] **Decisions** [you]:
+  - the low thinking level (accept ≤ 0.6× medium, hard cap, or teacher-condensed);
+  - DeepSeek's telegraphic reasoning style (keep or rewrite);
+  - shares within CH (proposal in [synthetic_data.md](synthetic_data.md) §7).
+
+---
+
+## 3. Data composition for the anneal (P0/P1)
+
+- [ ] **Fix the mix builder's epoch guard** [me]. `--check-exists` overwrites the epoch-cap violation, so an
+  over-cap mix can be written. Validate the joint ramp before publishing either phase, and publish a manifest
+  (files, hashes, budget, checks) that gates the launch ([posttraining_improvement.md](posttraining_improvement.md)).
+- [ ] **Token ledger per phase** [me]: unique / sampled / kept after packing / supervised tokens, effective epochs
+  per source, GPU-h per 1B supervised tokens.
+- [ ] **Pull the fresh licence-clean reserve** [me]: remaining Nemotron-Post-Training v1 shards (+15-25B) and
+  OpenThoughts3 (+18B, expect ~65 % truncation drops), through the builder's hygiene filters.
+- [ ] **The non-synthetic missing groups** [me]:
+  - G2e English worked solutions (MGSM-en gap);
+  - G4 instruction following;
+  - G5 reading comprehension (public RC + synthetic span-QA with 20-25 % unanswerable, against over-abstention);
+  - G7 long documents.
+- [ ] **New validation sets (P0.5):** chat, rc_qa, math_en_solutions, if, per-language [me].
+- [ ] Delete the old chat shards `anneal_sources/chat_sft/` (26 GB) once nothing reads them [you: ok?].
+
+---
+
+## 4. Anneal launch (P0 decisions, then P1 compute)
+
+- [ ] **4.1 Anneal length × chat share** [you]. They are coupled through the chat pool:
+  - 250B at CH 10 % or 500B at CH 5 % ≈ 7-9B generated tokens;
+  - 500B at CH 10 % ≈ 34B.
+- [ ] **4.2 Branch point** [you]. The main run continued past 111,899 (exports 110k, 115k). Anneal from the newest
+  checkpoint instead of 111,899? The protected `branch_111899` copy was never made.
+- [ ] **4.3 Schedule** [you]: run cooldown Tier 1 (arms K + Dm next to M0, +1.9k GPU-h) before fixing the final
+  schedule ([cooldown_schedule.md](cooldown_schedule.md)). The alternative is to go straight to trunk + moderate
+  tail.
+- [ ] **4.4 Further decisions** [you]:
+  - ramp numbers (switch at 0.70, early / late chat share, CH20L block weights);
+  - epoch caps (2× curated / 4× reasoning);
+  - MTP in the anneal (1 depth, weight 0.1-0.3, +~10-17 % FLOPs);
+  - QAT (off by default);
+  - packing plans for mix-ranking arms (off to save ~10-18 node-h?).
+- [ ] **4.5 Readiness** [me]:
+  - one read-only preflight script that resolves every path, sidecar, plan, bundle, export view and snapshot
+    stamp;
+  - protect the branch checkpoint;
+  - build the fresh-document views;
+  - build the mixes and packing plans for the micro arms.
+- [ ] **4.6 Micro-anneals** [compute]: D1 mix arms, CH05 / CH20 / NC / "current pool only", K / Dm, each read out
+  on the §1 capability suite + fixed validation sets + hygiene rows.
+
+---
+
+## 5. RL (P1)
+
+- [ ] **Trained-model canary** [compute][you].
+  - alogin3 (interactive) is broken since 12-11. Options: one 1-node `acc_ehpc` job per arm, or a buffer-node run
+    with the placement guard.
+  - Arms: NGU / plain GRPO / length penalty on the s3 testbed model.
+  - Measure usable mixed-reward groups per GPU-h, sync vs async at equal budgets, rejection / truncation per
+    environment.
+- [ ] **Multi-turn and the deadline** [me]: multi-turn episodes cannot resume across a deadline, so a deadline
+  skews the task mix towards math. Make multi-turn resumable, or exempt it from the deadline.
+- [ ] **Measure routing-replay τ on the 84B** (one `full` collection with the compare flag) [compute].
+- [ ] **RL task pool** [me]:
+  - weight the tool environments + browser / MCP by measured pass rates (0 < p < 1);
+  - add the problem-synthesis output;
+  - RLTLDR on the hard splits [you: try?].
+- [ ] **Judge rewards (J-reward)** stay after RLVR works ([judges.md](judges.md)).
+- [ ] **Decisions** [you]: the learning rate (×1.5-2 suggested after the std-normalization change); async RL as
+  the 84B default (set in the config).
+
+---
+
+## 6. Inference and deployment (P1/P2)
+
+- [ ] **Decode baseline gap** [you]: we measure 91 tok/s at C=1 and 6.4k at C=1024 against your 138.8 / 14.3k.
+  Please send the command line and hardware.
+- [ ] **Drafter** [me after the anneal]:
+  - MTP head (if trained in the anneal), refit-capable in RL;
+  - DFlash trained post hoc for serving at T ≤ 0.6.
+- [ ] **llama.cpp:**
+  - 84B conversion + Q4 recipe KL check (needs a 512 GB RAM node) [compute];
+  - CUDA parity [me];
+  - upstreaming [you];
+  - page-sparse vs dense long context [you].
+- [ ] **INT4:** re-measure the Q4 gap on the annealed model and on chat data [me, after the anneal].
+
+---
+
+## 7. Release, legal, licences (P1, mostly [you])
+
+- [ ] **AI Act:**
+  - provider identity;
+  - licence (Apache-2.0 proposed);
+  - release date;
+  - Code of Practice (copyright chapter only, if signed centrally);
+  - contact mailbox;
+  - data-team inputs D1-D10 ([docs/aiact/open_questions.md](../aiact/open_questions.md)).
+- [ ] **Legal questions:**
+  - seed-only regeneration of licence-blocked sets;
+  - contest-problem provenance (AoPS, Codeforces);
+  - Dolci-Think safety subsets;
+  - Nemotron v2;
+  - Silo-SFT / Dolci-Instruct;
+  - MiniMax licence (as a teacher and as a judge);
+  - Kimi display clause.
+- [ ] **Identity data:** model name and knowledge cutoff.
+- [ ] **Other:** APPS as a reported eval or not (about half of the code RL tasks are dropped for overlapping its
+  test set); HF gates to accept (Big-Math-RL-Verified, xLAM-60k).
+
+---
+
+## 8. Housekeeping (P2)
+
+- [ ] **Delete** [you: ok?]:
+  - the smoke-test checkpoints in `posttrain_gpu_tests/cooldown/` (~10 GB);
+  - the unscrubbed raw pi sessions from the DeepSeek test batch;
+  - the local Llama copy in `~/Work/Research/latent_data`.
+- [ ] **Promote env-var switches** that are still env-only to flags as tracks settle.
+- [ ] **Superseded status tables:** README §1.3 (12-09) and the single-phase readiness table (12-11). Mark them as
+  dated records and point to this list.
+
+---
+
+## Proposed order for the next days
+
+1. **Now, no decisions needed** [me]:
+   - §1 capability evaluation of 115000 + references, conditions (a)+(b);
+   - §3 mix-builder guard + ledger;
+   - §4.5 preflight;
+   - §2 item files for tool / longctx;
+   - §5 multi-turn deadline fix.
+2. **With your go:**
+   - tranche 1 on the buffer nodes (§2);
+   - the adaptability probe (§1.2c);
+   - the RL canary (§5).
+3. **With your decisions on §4.1-4.4:** mixes, packing plans, micro-anneals.
+4. Re-rank generation by the blind-spot report, then the mass generation run.
