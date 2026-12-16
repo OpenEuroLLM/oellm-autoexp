@@ -57,6 +57,7 @@ def sing(argv: list[str]) -> list[str]:
 def run(argv: list[str], out: Path, env: dict | None = None, timeout: float | None = None) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     e = {**os.environ, **ENV, **(env or {})}
+    e.pop("CUDA_DEVICE_MAX_CONNECTIONS", None)  # the pool step sets 1; Megatron-FSDP refuses it (rl phase)
     log(f"run > {out}: {' '.join(argv[-12:])[:300]}")
     with open(out, "a") as f:
         try:
