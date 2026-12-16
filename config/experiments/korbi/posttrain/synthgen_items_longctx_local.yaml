@@ -1,0 +1,21 @@
+# @package _global_
+# longctx item file of synthgen tranche 1: 3,000 FinePDFs-Edu documents (eng_Latn, 8k-56k tokens, not truncated, mean
+# edu >= 2; revision pinned in synthgen_items.py, licence: registry_v0.yaml finepdfs_edu_longctx), fetched on the
+# WORKSTATION (MN5 has no internet) and streamed through ssh into MN5's _items/longctx_docs.jsonl.part (nothing is
+# stored locally); a rerun continues after the ids already there. From the repo root on the workstation:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor \
+#     --config-name experiments/korbi/posttrain/synthgen_items_longctx_local --yes
+# (job.local from synthgen_items_mn5: a detached local process; the workstation env, not MN5's offline HF settings)
+defaults:
+  - synthgen_items_mn5
+  - override /slurm: local
+  - _self_
+
+aux:
+  target: longctx
+  code: ${oc.env:PWD}
+  py: python
+  args: --remote marenostrum_new
+
+job:
+  base_output_dir: ${oc.env:PWD}/output/synthgen_items_longctx

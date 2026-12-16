@@ -1,0 +1,46 @@
+# @package _global_
+# Item files of the synthgen tranche-1 plan that items_v0 does not hold (docs/nucleus_hybrid_posttraining/synthgen_mn5.md
+# §2): scripts/posttrain/traces/synthgen_items.py. CPU only, resumable, idempotent (complete files are only recorded in
+# <out>/_manifest.json). Plain bash, no container.
+#
+# tool (fc_items 20k, sessions_env 12k, sessions_pi 12k in 12 chunks): on the MN5 LOGIN, every tool_traces.py chunk is
+# its own process well under the login's 300 s CPU limit (a chunk of 1,000 sessions ~20 s). job.local: run_autoexp starts
+# it as a detached local process on the login (no Slurm job, no GPU), log in ${aux.out}/_runs/:
+#   R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_rlmt
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     -C $S/config --config-name experiments/korbi/posttrain/synthgen_items_mn5 --yes
+# longctx (3,000 FinePDFs-Edu docs): MN5 has no internet -> synthgen_items_longctx_local.yaml on the workstation.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  target: tool
+  code: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_rlmt
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  out: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items
+  args: --py ${aux.py}
+  time: "01:00:00"
+
+backend:
+  command: PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/synthgen_items.py ${aux.target} --out ${aux.out} ${aux.args}
+
+job:
+  local: true
+  name: synthgen_items_${aux.target}
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 600
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: ${aux.time}
+
+stage: posttrain

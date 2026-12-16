@@ -12,7 +12,7 @@
 out_root: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth
 items:
   v0: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0       # build_synth_items.py (2026-12-14)
-  t1: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items   # synthgen_items_mn5.sh
+  t1: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items   # scripts/posttrain/traces/synthgen_items.py (+ _manifest.json)
 # in-flight requests per part, split over its tasks by `weight` (the server holds 8 x 128 sequences with DSpark)
 concurrency: 384
 # block = the anneal chat block (anneal_groups_v1.yaml CH_<block>) the export goes to: chat_sft_v1/<block>/synth_ds41_t1
