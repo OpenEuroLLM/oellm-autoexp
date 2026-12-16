@@ -51,6 +51,20 @@ class TaskRun:
     # a fresh random continuation is a sample from the same distribution): a killed server loses
     # one segment, not the sample (login-node GPUs, Slurm time limits); None = one request per item
     chunk_tokens: int | None = None
+    # renderer-level settings of the profile (one value per run): text appended after the generation
+    # prompt (e.g. "<think>\n"), the /think | /no_think system line, the thinking level, and extra
+    # chat-template kwargs; prefill text is prepended to each sample before parsing
+    prefill: str | None = None
+    mode_flag: bool = False
+    thinking_level: str | None = None
+    template_kwargs: dict | None = None
+    # episodes (multi-turn tasks): turn / tool-call limits passed to Task.episode
+    max_turns: int | None = None
+    # the first N items of every breakdown group (e.g. MGSM: N per language) instead of the first N overall
+    per_group: int | None = None
+
+
+RENDER_KEYS = ("prefill", "mode_flag", "thinking_level", "template_kwargs")
 
 
 def load_profile(suite: Mapping[str, Any], profile: str, tasks: Sequence[str] | None = None,
@@ -61,7 +75,8 @@ def load_profile(suite: Mapping[str, Any], profile: str, tasks: Sequence[str] | 
         prof = suite["profiles"][profile]
     except KeyError:
         raise KeyError(f"profile {profile!r} not in suite; have {sorted(suite['profiles'])}") from None
-    base = {"thinking": prof.get("thinking", True), **prof.get("sampling", {})}
+    base = {"thinking": prof.get("thinking", True), **prof.get("sampling", {}),
+            **{k: prof[k] for k in RENDER_KEYS if k in prof}}
     runs = []
     for name, cfg in prof["tasks"].items():
         if tasks and name not in tasks:
@@ -128,6 +143,9 @@ def _extra(tr: TaskRun) -> dict | None:
 def generate(task: Task, recs: list[dict], tr: TaskRun, client, renderer, out_dir: Path,
              concurrency: int = 64, seed: int = 0) -> list[dict]:
     """Samples for every record not yet in ``samples.jsonl`` (resumable)."""
+    if getattr(task, "multi_turn", False):
+        return generate_episodes(task, recs, tr, client, renderer, out_dir, concurrency=concurrency,
+                                 seed=seed)
     if tr.chunk_tokens:
         return generate_chunked(task, recs, tr, client, renderer, out_dir,
                                 concurrency=concurrency * max(1, tr.n), seed=seed)
@@ -307,6 +325,71 @@ def generate_chunked(task: Task, recs: list[dict], tr: TaskRun, client, renderer
     return [done[r["id"]] for r in recs if r["id"] in done]
 
 
+# --------------------------------------------------------------------------- multi-turn episodes
+
+
+class TurnGen:
+    """What a multi-turn task's ``episode`` calls per model turn: renders the conversation with the run's
+    renderer (template, prefill, mode flag), generates one completion within the remaining budget and
+    returns {"text", "finish_reason", "completion_tokens", "prompt_tokens"}. ``text`` starts with the
+    prefill, so the caller can append it to the history as the assistant turn as is."""
+
+    def __init__(self, client, renderer, tr: TaskRun, seed: int):
+        self.client, self.renderer, self.tr, self.seed = client, renderer, tr, seed
+        self.prefill = tr.prefill or ""
+
+    def __call__(self, messages: list[dict], tools: list[dict] | None = None, *, key: str,
+                 max_tokens: int | None = None, stop: list[str] | None = None) -> dict:
+        ids = self.renderer.chat(messages, tools)
+        budget = min(max_tokens or self.tr.max_tokens, self.tr.max_tokens)
+        if self.client.max_model_len:
+            budget = min(budget, self.client.max_model_len - len(ids))
+        if budget < 16:
+            return {"text": "", "finish_reason": "context", "completion_tokens": 0, "prompt_tokens": len(ids)}
+        out = self.client.complete(ids, n=1, max_tokens=budget, temperature=self.tr.temperature,
+                                   top_p=self.tr.top_p, top_k=self.tr.top_k, min_p=self.tr.min_p,
+                                   seed=_seed(self.tr.task, key, self.seed), stop=stop, extra=_extra(self.tr))
+        smp = out["samples"][0]
+        text = smp["text"]
+        return {"text": self.prefill + text, "finish_reason": smp.get("finish_reason"),
+                "completion_tokens": self.renderer.count(text), "prompt_tokens": len(ids)}
+
+
+def generate_episodes(task: Task, recs: list[dict], tr: TaskRun, client, renderer, out_dir: Path,
+                      concurrency: int = 64, seed: int = 0) -> list[dict]:
+    """Multi-turn tasks (Multi-IF, BFCL multi-turn, tool environments, planning): ``task.episode(rec, gen,
+    tr, si)`` drives the conversation and returns one sample dict ({"text": last model turn, "finish_reason",
+    "completion_tokens", "turns": [...], ...task fields}). One line per item in samples.jsonl (resumable)."""
+    path = out_dir / "samples.jsonl"
+    done = {r["id"]: r for r in _read_jsonl(path) if len(r.get("samples", [])) >= tr.n or r.get("error")}
+    todo = [r for r in recs if r["id"] not in done]
+    log.info("%s: %d items, %d done, %d episodes to run (n=%d)", tr.task, len(recs), len(done), len(todo), tr.n)
+    gen = TurnGen(client, renderer, tr, seed)
+    lock = threading.Lock()
+
+    def one(rec: dict) -> dict:
+        samples = [task.episode(rec, gen, tr, si) for si in range(tr.n)]
+        return {"id": rec["id"], "samples": samples}
+
+    with path.open("a", encoding="utf-8") as fh, ThreadPoolExecutor(max(1, concurrency)) as ex:
+        futs = {ex.submit(one, r): r for r in todo}
+        for i, fut in enumerate(as_completed(futs), 1):
+            try:
+                row = fut.result()
+            except Exception as e:  # noqa: BLE001
+                log.error("%s/%s: %s", tr.task, futs[fut]["id"], e)
+                if not client.healthy():
+                    raise ServerLost(f"{tr.task}: server lost; rerun to resume") from e
+                continue
+            with lock:
+                fh.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+                fh.flush()
+                done[row["id"]] = row
+            if i % 20 == 0:
+                log.info("%s: %d/%d episodes", tr.task, i, len(todo))
+    return [done[r["id"]] for r in recs if r["id"] in done]
+
+
 # --------------------------------------------------------------------------- judged tasks
 
 
@@ -408,11 +491,21 @@ def grade(task: Task, recs: list[dict], rows: list[dict], tr: TaskRun, out_dir: 
         rec = by_id[row["id"]]
         item = {"id": row["id"], "group": task.group(rec), "grades": [], "error": row.get("error")}
         for si, s in enumerate(row.get("samples", [])):
-            parsed = split_reasoning(s["text"], s.get("finish_reason"), thinking=bool(tr.thinking))
+            text = s["text"]
+            if tr.prefill and not getattr(task, "multi_turn", False) and not text.startswith(tr.prefill):
+                text = tr.prefill + text  # the prompt opened the block: an unclosed one is visible as such
+            parsed = split_reasoning(text, s.get("finish_reason"), thinking=bool(tr.thinking))
             meta = {"finish_reason": s.get("finish_reason"), "think_closed": parsed.think_closed,
                     "completion_tokens": s.get("completion_tokens"),
-                    "reasoning_chars": len(parsed.reasoning or ""), "answer_chars": len(parsed.answer)}
-            if task.is_async:
+                    "reasoning_chars": len(parsed.reasoning or ""), "answer_chars": len(parsed.answer),
+                    **hygiene(parsed, rec)}
+            if getattr(task, "multi_turn", False):
+                try:
+                    g = task.grade_episode(rec, s, tr)
+                except Exception as e:  # noqa: BLE001
+                    g = {"correct": False, "grade_error": repr(e)[:300]}
+                item["grades"].append({**meta, **g})
+            elif task.is_async:
                 item["grades"].append(meta)
                 jobs.append((item, si, parsed, rec))
             else:
@@ -455,6 +548,51 @@ def grade(task: Task, recs: list[dict], rows: list[dict], tr: TaskRun, out_dir: 
     return graded
 
 
+LOOP_N, LOOP_MAX = 24, 2
+
+
+def hygiene(parsed, rec: Mapping[str, Any]) -> dict[str, Any]:
+    """Per-sample chat hygiene: Rep24 loop (some 24-word sequence > 2 times, in reasoning or answer), the
+    language of the visible answer and of the reasoning (fastText LID if $OELLM_LID_MODEL is set, else the
+    stopword heuristic) and whether the answer is in the expected language (records with ``reply_lang`` /
+    ``lang``)."""
+    from oellm_autoexp.traces.synth.common import ngram_loop
+
+    out: dict[str, Any] = {"loop": bool(ngram_loop(parsed.reasoning or "", LOOP_N, LOOP_MAX)
+                                        or ngram_loop(parsed.answer, LOOP_N, LOOP_MAX))}
+    want = rec.get("reply_lang") or rec.get("lang")
+    if want:
+        out["want_lang"] = norm_lang(str(want))
+        out["answer_lang"] = lid(parsed.answer)
+        out["reasoning_lang"] = lid(parsed.reasoning or "")
+        out["lang_ok"] = out["answer_lang"] is None or out["answer_lang"] == out["want_lang"]
+    return out
+
+
+_LANG_ALIASES = {"zh": "zh", "zho": "zh", "chinese": "zh", "en": "en", "eng": "en", "english": "en",
+                 "es": "es", "spa": "es", "spanish": "es", "fr": "fr", "french": "fr", "de": "de", "german": "de",
+                 "ru": "ru", "russian": "ru", "ja": "ja", "japanese": "ja", "th": "th", "thai": "th",
+                 "sw": "sw", "swahili": "sw", "bn": "bn", "bengali": "bn", "te": "te", "telugu": "te",
+                 "it": "it", "italian": "it", "pt": "pt", "portuguese": "pt", "hi": "hi", "hindi": "hi"}
+
+
+def norm_lang(code: str) -> str:
+    c = code.strip().lower().replace("-", "_")
+    return _LANG_ALIASES.get(c, c.split("_")[0][:3] if len(c.split("_")[0]) == 3 else c.split("_")[0])
+
+
+def lid(text: str) -> str | None:
+    """Language of a text (None for < 20 letters, e.g. a bare number)."""
+    if sum(ch.isalpha() for ch in text) < 20:
+        return None
+    try:
+        from oellm_autoexp.traces.lid import detect
+
+        return norm_lang(detect(text[:3000])[0])
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _mean(xs: Sequence[float]) -> float | None:
     return statistics.fmean(xs) if xs else None
 
@@ -478,6 +616,25 @@ def task_metrics(task: Task, graded: list[dict], tr: TaskRun, n_total: int) -> d
     m["truncated_frac"] = _mean([float(s.get("finish_reason") == "length") for s in grades])
     m["think_unclosed_frac"] = _mean([float(not s.get("think_closed", True)) for s in grades])
     m["grade_errors"] = sum(1 for s in grades if s.get("grade_error"))
+    m["loop_frac"] = _mean([float(bool(s.get("loop"))) for s in grades])
+    rc = sorted(s.get("reasoning_chars", 0) for s in grades if s.get("reasoning_chars"))
+    if rc:
+        m["reasoning_chars_p50"] = rc[len(rc) // 2]
+        m["reasoning_chars_p90"] = rc[int(len(rc) * 0.9)]
+    m["think_rate"] = _mean([float(bool(s.get("reasoning_chars"))) for s in grades])
+    lang = [s for s in grades if "lang_ok" in s]
+    if lang:
+        m["lang_ok_frac"] = _mean([float(s["lang_ok"]) for s in lang])
+        per: dict[str, list[float]] = defaultdict(list)
+        for s in lang:
+            per[s["want_lang"]].append(float(s["lang_ok"]))
+        m["lang_ok_by_lang"] = {k: _mean(v) for k, v in sorted(per.items())}
+        rl = [s for s in lang if s.get("reasoning_lang")]
+        if rl:
+            m["reasoning_in_reply_lang_frac"] = _mean([float(s["reasoning_lang"] == s["want_lang"]) for s in rl])
+    extra = getattr(task, "extra_metrics", None)
+    if extra is not None:
+        m.update(extra(items))
     if task.name == "ifeval":
         for key in ("prompt_level_strict_acc", "prompt_level_loose_acc"):
             m[key] = _mean([float(s.get(key, False)) for s in grades])
@@ -526,7 +683,8 @@ def write_summary(out: Path, metrics: list[dict], header: Mapping[str, Any]) -> 
         pk = ", ".join(f"@{k.split('@')[1]} {f(v)}" for k, v in m.items()
                        if k.startswith("pass@") and k != "pass@1")
         maj = next((f"{k} {f(v)}" for k, v in m.items() if k.startswith("maj@")), "-")
-        lines.append(f"| {m['task']} | {m['style']}{'' if m['thinking'] else ' (no think)'} | "
+        mode = {True: "", False: " (no think)", None: " (default)"}.get(m["thinking"], "")
+        lines.append(f"| {m['task']} | {m['style']}{mode} | "
                      f"{m['n']} | {m['items']}/{m['items_expected']} | {f(m['score'])} | "
                      f"{pk or '-'} | {maj} | {f(m['completion_tokens_mean'], False)} | "
                      f"{f(m['truncated_frac'])} | {f(m['think_unclosed_frac'])} |")
@@ -565,7 +723,16 @@ def run_suite(runs: list[TaskRun], data_dir: str, out: Path, client, renderer, *
     metrics = []
     for tr in runs:
         task = get_task(tr.task)
-        recs = task.load(data_dir, tr.limit)
+        recs = task.load(data_dir, None if tr.per_group else tr.limit)
+        if tr.per_group:
+            seen: dict = defaultdict(int)
+            keep = []
+            for r in recs:
+                g = task.group(r)
+                if seen[g] < tr.per_group:
+                    seen[g] += 1
+                    keep.append(r)
+            recs = keep[:tr.limit] if tr.limit else keep
         tdir = out / tr.task
         tdir.mkdir(exist_ok=True)
         if grade_only:

@@ -43,6 +43,12 @@ def main(argv=None) -> int:
     ap.add_argument("--chat-template", default=None, help="template file overriding the tokenizer's")
     ap.add_argument("--thinking", choices=["on", "off", "default"], default=None,
                     help="override the profile's enable_thinking (default: from the profile)")
+    ap.add_argument("--prefill", default=None, help='override the profile\'s prefill (e.g. "<think>\\n"; "" = none)')
+    ap.add_argument("--mode-flag", choices=["on", "off"], default=None,
+                    help="override the profile's mode_flag (/think | /no_think system line)")
+    ap.add_argument("--template-kwargs", default=None,
+                    help="JSON dict of extra chat-template kwargs merged over the profile's (e.g. Qwen4 "
+                         "reasoning_effort)")
     ap.add_argument("--limit", type=int, default=None)
     ap.add_argument("--max-tokens-cap", type=int, default=None)
     ap.add_argument("--n", type=int, default=None, help="override samples per prompt")
@@ -83,14 +89,24 @@ def main(argv=None) -> int:
     if args.thinking is not None:
         for r in runs:
             r.thinking = {"on": True, "off": False, "default": None}[args.thinking]
+    for r in runs:
+        if args.prefill is not None:
+            r.prefill = args.prefill.encode().decode("unicode_escape") or None
+        if args.mode_flag is not None:
+            r.mode_flag = args.mode_flag == "on"
+        if args.template_kwargs:
+            r.template_kwargs = {**(r.template_kwargs or {}), **json.loads(args.template_kwargs)}
     thinking_modes = {r.thinking for r in runs}
     if len(thinking_modes) > 1:
         raise SystemExit("one thinking mode per run (split the profile)")
+    r0 = runs[0]
 
     renderer = None
     if not args.grade_only:
         from chatevals.client import Renderer
-        renderer = Renderer(args.tokenizer, args.chat_template, thinking=thinking_modes.pop())
+        renderer = Renderer(args.tokenizer, args.chat_template, thinking=thinking_modes.pop(),
+                            prefill=r0.prefill, mode_flag=r0.mode_flag, thinking_level=r0.thinking_level,
+                            template_kwargs=r0.template_kwargs)
 
     if args.print_prompts:
         for r in runs:
@@ -109,7 +125,7 @@ def main(argv=None) -> int:
     header = {"label": args.label, "model": args.model or (client.model if client else None),
               "tokenizer": args.tokenizer, "chat_template": args.chat_template,
               "profile": args.profile, "suite": args.suite, "data_dir": args.data_dir,
-              "base_url": args.base_url}
+              "base_url": args.base_url, "renderer": renderer.info() if renderer else None}
     req = tuple(x for x in args.sandbox_require.split(",") if x)
     judge = None
     if any(get_task(r.task).judged for r in runs) and (args.judge_url or os.environ.get("OELLM_JUDGE_URL")):

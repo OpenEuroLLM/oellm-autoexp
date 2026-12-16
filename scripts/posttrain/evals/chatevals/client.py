@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Sequence
+
+
+STOP_TOKEN_IDS = [int(x) for x in os.environ.get("CHATEVALS_STOP_TOKEN_IDS", "").split(",") if x.strip()]
 
 
 class Renderer:
@@ -21,27 +25,93 @@ class Renderer:
     """
 
     def __init__(self, tokenizer_path: str, chat_template: str | None = None,
-                 thinking: bool | None = True, trust_remote_code: bool = True):
+                 thinking: bool | None = True, trust_remote_code: bool = True,
+                 prefill: str | None = None, mode_flag: bool = False,
+                 thinking_level: str | None = None, template_kwargs: dict | None = None):
+        """``prefill``: text appended after the generation prompt unless the template already ends
+        with it (e.g. ``"<think>\\n"``: force thinking on a template that does not open it).
+        ``mode_flag``: render the "/think" / "/no_think" system line (our template's ``mode_flag``;
+        for templates without that switch, ``apply_mode_flag`` puts the same line into the messages).
+        ``template_kwargs``: extra chat-template kwargs (e.g. ``reasoning_effort`` for Qwen4)."""
         from transformers import AutoTokenizer
 
         self.tok = AutoTokenizer.from_pretrained(tokenizer_path, trust_remote_code=trust_remote_code)
         self.template = Path(chat_template).read_text(encoding="utf-8") if chat_template else None
         self.thinking = thinking
+        self.prefill = prefill or None
+        self.mode_flag = bool(mode_flag)
+        self.thinking_level = thinking_level
+        self.template_kwargs = dict(template_kwargs or {})
+        tmpl = self.template or getattr(self.tok, "chat_template", None) or ""
+        self.native_mode_flag = "mode_flag" in str(tmpl)
 
-    def chat_text(self, messages: Sequence[dict[str, Any]], tools: Sequence[dict] | None = None
-                  ) -> str:
-        kw: dict[str, Any] = {"add_generation_prompt": True, "tokenize": False}
+    def _messages(self, messages: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        msgs = [dict(m) for m in messages]
+        if self.mode_flag and not self.native_mode_flag:
+            from oellm_autoexp.hf_export.chat_template import apply_mode_flag
+
+            think = self.thinking is not False
+            msgs = apply_mode_flag(msgs, think, self.thinking_level if think else None)
+        return msgs
+
+    def _kwargs(self, tools: Sequence[dict] | None) -> dict[str, Any]:
+        kw: dict[str, Any] = {"add_generation_prompt": True, **self.template_kwargs}
         if self.template:
             kw["chat_template"] = self.template
         if tools:
             kw["tools"] = list(tools)
         if self.thinking is not None:
             kw["enable_thinking"] = bool(self.thinking)
-        return self.tok.apply_chat_template(list(messages), **kw)
+        if self.mode_flag and self.native_mode_flag:
+            kw["mode_flag"] = True
+            if self.thinking_level and self.thinking is not False:
+                kw["thinking_level"] = self.thinking_level
+        return kw
+
+    def _with_prefill(self, text: str) -> str:
+        if self.prefill and not text.endswith(self.prefill) and not text.endswith(self.prefill.rstrip()):
+            return text + self.prefill
+        return text
+
+    def chat_text(self, messages: Sequence[dict[str, Any]], tools: Sequence[dict] | None = None
+                  ) -> str:
+        msgs = self._messages(messages)
+        try:
+            text = self.tok.apply_chat_template(msgs, tokenize=False, **self._kwargs(tools))
+        except (TypeError, ValueError, NotImplementedError):
+            # tokenizers with a programmatic encoder only (Qwen4's encoding_qwen4): ids, then decode
+            ids = self._encode_ids(msgs, tools)
+            text = self.tok.decode(ids, skip_special_tokens=False)
+        return self._with_prefill(text)
+
+    def _encode_ids(self, msgs, tools) -> list[int]:
+        out = self.tok.apply_chat_template(msgs, tokenize=True, return_dict=True, **self._kwargs(tools))
+        ids = out["input_ids"] if isinstance(out, dict) or hasattr(out, "keys") else out
+        if ids and isinstance(ids[0], list):
+            ids = ids[0]
+        return list(ids)
 
     def chat(self, messages: Sequence[dict[str, Any]], tools: Sequence[dict] | None = None
              ) -> list[int]:
         return list(self.tok.encode(self.chat_text(messages, tools), add_special_tokens=False))
+
+    def info(self) -> dict[str, Any]:
+        """What the run's prompts look like (provenance): template source, prefill, flags, EOS ids."""
+        gen_cfg = {}
+        path = Path(getattr(self.tok, "name_or_path", "")) / "generation_config.json"
+        if path.exists():
+            try:
+                gen_cfg = json.loads(path.read_text())
+            except json.JSONDecodeError:
+                gen_cfg = {}
+        eos = gen_cfg.get("eos_token_id")
+        return {"template": "file" if self.template else ("tokenizer" if getattr(self.tok, "chat_template", None)
+                                                          else "encoder"),
+                "thinking": self.thinking, "prefill": self.prefill, "mode_flag": self.mode_flag,
+                "native_mode_flag": self.native_mode_flag, "thinking_level": self.thinking_level,
+                "template_kwargs": self.template_kwargs,
+                "eos_token_ids": eos if isinstance(eos, list) else ([eos] if eos is not None else []),
+                "tokenizer_eos": getattr(self.tok, "eos_token_id", None)}
 
     def text(self, text: str) -> list[int]:
         return list(self.tok.encode(text, add_special_tokens=True))
@@ -105,6 +175,8 @@ class CompletionClient:
             payload["seed"] = seed
         if stop:
             payload["stop"] = list(stop)
+        if STOP_TOKEN_IDS:  # exports whose generation_config lacks the turn-end id (capeval_run.py)
+            payload["stop_token_ids"] = list(STOP_TOKEN_IDS)
         if extra:
             payload.update(extra)
         err: Exception | None = None

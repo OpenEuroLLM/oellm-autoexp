@@ -124,16 +124,36 @@ def _to_call(obj: Any) -> ToolCall | None:
     return ToolCall(name, args)
 
 
+_XML_FUNC = re.compile(r"<function=([^>\s]+)>\s*(.*?)\s*(?:</function>|\Z)", re.DOTALL)
+_XML_PARAM = re.compile(r"<parameter=([^>\s]+)>\n?(.*?)\n?</parameter>", re.DOTALL)
+
+
+def _xml_call(block: str) -> Any:
+    """Qwen3.5 / Qwen3-Coder / Qwen4 XML calls: <function=NAME><parameter=P>VALUE</parameter></function>.
+    Values are JSON-decoded when they parse (numbers, lists, objects), else kept as strings."""
+    m = _XML_FUNC.search(block)
+    if not m:
+        return None
+    args: dict[str, Any] = {}
+    for p in _XML_PARAM.finditer(m.group(2)):
+        raw = p.group(2).strip()
+        val = _loads_lenient(raw) if raw[:1] in "[{\"-0123456789tfn" else None
+        args[p.group(1)] = raw if val is None and raw not in ("null",) else val
+    return {"name": m.group(1), "arguments": args}
+
+
 def parse_tool_calls(answer: str) -> tuple[list[ToolCall], int, str]:
     """Tool calls in a visible answer.
 
     Returns (calls, n_malformed, remaining content). A block may hold one JSON object or a JSON
-    list of objects; a missing ``</tool_call>`` at the end of the text is tolerated.
+    list of objects, or the XML form of Qwen3.5 / Qwen4 (``<function=..><parameter=..>``); a missing
+    ``</tool_call>`` at the end of the text is tolerated.
     """
     calls: list[ToolCall] = []
     bad = 0
     for m in _TOOL_CALL.finditer(answer):
-        obj = _loads_lenient(m.group(1))
+        body = m.group(1)
+        obj = _xml_call(body) if body.lstrip().startswith("<function=") else _loads_lenient(body)
         objs = obj if isinstance(obj, list) else [obj]
         for o in objs:
             call = _to_call(o)

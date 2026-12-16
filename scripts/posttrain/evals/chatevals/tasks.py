@@ -159,8 +159,11 @@ class GPQATask(Task):
 
 class IFEvalTask(Task):
     name, file = "ifeval", "ifeval.jsonl"
+    styles = ("chat", "raw")
 
     def build(self, rec, style):
+        if style == "raw":  # IFEval-raw (base checkpoints): the prompt as plain text, no template
+            return Request(text=f"{rec['prompt']}\n\n")
         return Request(messages=[{"role": "user", "content": rec["prompt"]}])
 
     def grade(self, rec, parsed, style):
@@ -215,8 +218,14 @@ class LCBTask(Task):
 
 class BFCLTask(Task):
     name, file, breakdown = "bfcl", "bfcl_v3_subset.jsonl", "category"
+    styles = ("chat", "raw")
 
     def build(self, rec, style):
+        if style == "raw":  # BFCL in prompt form (base checkpoints): functions + question as plain text
+            fns = "\n".join(json.dumps(G.bfcl_tool_schema(f), ensure_ascii=False) for f in rec["functions"])
+            user = "\n".join(m["content"] for m in rec["messages"] if m["role"] == "user")
+            return Request(text=f"{BFCL_SYSTEM}\n\nAvailable functions:\n{fns}\n\nQuestion: {user}\n\n"
+                                "Response:\n", stop=["\n\nQuestion:"])
         msgs = [dict(m) for m in rec["messages"]]
         if not msgs or msgs[0]["role"] != "system":
             msgs.insert(0, {"role": "system", "content": BFCL_SYSTEM})
@@ -278,6 +287,11 @@ TASKS: dict[str, Task] = {t.name: t for t in [
     JudgedTask("arenahard_v2", "arenahard_v2.jsonl"),
     JudgedTask("alpacaeval", "alpacaeval.jsonl"),
 ]}
+
+
+from .tasks_cap import register as _register_cap  # noqa: E402  (capeval tasks; imports this module)
+
+_register_cap(TASKS)
 
 
 def get_task(name: str) -> Task:
