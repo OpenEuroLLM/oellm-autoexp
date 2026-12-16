@@ -195,6 +195,19 @@ measured budgets; (c) as above.
 
 ## 4. Anneal launch (P0 decisions, then P1 compute)
 
+- [ ] **4.0 The 2T cooldown with ~20 % chat / agentic data** (user 2026-12-16; [cooldown_2t_plan.md](cooldown_2t_plan.md)):
+  - [x] G4 audit: 493B usable ChatML tokens (356B loss), of which 102B are licence-clean (74B without the
+    empty-prompt CP-v1). ~190B of G4's SFT sets are not ChatML. Truncated traces: marin-ot4 84-94 %, agenttrove
+    24 % (*g4_chat_audit.py, MN5 2026-12-16*).
+  - [x] ledger scenarios `cool2t_ch20_clean` / `_all`: the ChatML G4 sets move into CH as masked views (no double
+    counting). Gap to generate 143 / 119B kept = 139 / 113B generated = 59k / 48k GPU-h = 4.8 / 3.9 fleet days on
+    64 servers (~6-7 days realistic).
+  - [x] schedules (render only): `cool2t_constant128_mn5`, `cool2t_decay_mn5` (`genfirst` | `ramp128`),
+    `cool2t_genfleet_mn5`. Recommendation: A, generate first (wall ≈ 11-14 days, ends ≈ 11.2-11.6T).
+  - [ ] [you] licence scope of the views (clean only, or with Cascade-2 / SWE-ZERO / gpt-oss sets); re-render the
+    clean non-ChatML sets (~77B); drop the truncated / empty-prompt sets from G4; the decay start.
+  - [ ] [me / others] `build_anneal_mix.py` masked-view support; fleet plan S00-S63 + "yield only" guard in
+    `synthgen_run.py`; masked views over the fresh views.
 - [ ] **4.1 Anneal length × chat share** [you]. They are coupled through the chat pool:
   - 250B at CH 10 % or 500B at CH 5 % ≈ 7-9B generated tokens;
   - 500B at CH 10 % ≈ 34B.

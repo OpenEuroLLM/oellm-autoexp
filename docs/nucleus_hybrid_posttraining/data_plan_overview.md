@@ -173,6 +173,19 @@ What the ledger says:
 
 ---
 
+## 2.3 The 2T cooldown with ~20 % chat (2026-12-16)
+
+Plan: [cooldown_2t_plan.md](cooldown_2t_plan.md). The user fixed the decay at 2T with ~20 % chat / agentic data
+(~400B sampled). G4's ChatML SFT sets move into CH as assistant-only masked views. Measured by `g4_chat_audit.py`:
+- 493B usable ChatML tokens, of which 102B are licence-clean (74B without Nemotron-CP-v1's empty prompts).
+- ~190B of G4's "SFT" sets are plain text, not ChatML.
+
+The remaining gap to generate is 119-143B kept tokens (113-139B generated, 48-59k GPU-h, 3.9-4.8 days on 64
+two-node DS servers at 6.3k tok/s each). The agentic tool sessions are the largest block, ~30-36B kept.
+
+This supersedes the 17-74B chat-need rows of §2.2 for the decay. Those rows assumed CH 2-5 % / 10-20 % and no masked
+G4 views.
+
 ## 3. Planned data generation
 
 | block | generator | volume at CH 10 % of 500 B | notes |
@@ -251,6 +264,8 @@ Their other rules, adopted here:
 
 ## 6. Open decisions
 
+0. **2T cooldown** (2026-12-16): the licence scope of the masked G4 views, re-rendering the non-ChatML sets, and
+   schedule A vs B ([cooldown_2t_plan.md](cooldown_2t_plan.md) §6).
 1. **Decay length × chat share** (superseded 2026-12-16: the main run decays to 10T, §2.2): 1T or ~1.6-2T of
    decay at 2-5 % early / 10-20 % late chat needs 17-74B unique chat tokens at the caps (§2.2), against 4.5B today.
    The old 250B / 500B rows are kept in §2.2 as references.
