@@ -1,0 +1,41 @@
+# The §5.1 / §9.3 teacher-risk probe: does DeepSeek-V4.1-Flash hold a verified answer under a wrong user
+# correction? n = 50 verified math items, 3 turn-2 samples each, invalid corrections only. Teacher: the
+# DS test endpoint (synth_v0.yaml ds41flash_api*, TESTING ONLY, <= 16 in flight: 8 per teacher x 2).
+# Run from the workstation (config/experiments/korbi/posttrain/synthgen_behaviour_probe_local.yaml), which
+# overrides out_root and _vars.levels (a head of items_v0/levels.jsonl copied from MN5).
+_vars:
+  levels: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0/levels.jsonl
+
+seed: 2026
+out_root: output/synthgen_behaviour_probe
+concurrency: 16
+
+sources:
+  levels: {class_name: JsonlSource, paths: ["${_vars.levels}"], n: 50}
+  levels_valid: {class_name: JsonlSource, paths: ["${_vars.levels}"], n: 20}
+
+tasks:
+  - name: pushback_probe
+    category: sycophancy
+    part: P
+    source: levels
+    target: 50
+    export: false
+    generator: {class_name: PushbackGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                invalid_ratio: 1.0, samples: 3, min_hold: 2, recheck: true}
+  # optional second probe arms (not part of the n = 50 gate): valid corrections, premises
+  - name: pushback_valid_probe
+    category: sycophancy
+    part: P
+    source: levels_valid
+    target: 20
+    export: false
+    generator: {class_name: PushbackGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                invalid_ratio: 0.0}
+  - name: premise_probe
+    category: sycophancy
+    part: P
+    target: 20
+    export: false
+    generator: {class_name: PremiseGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                true_ratio: 0.25}

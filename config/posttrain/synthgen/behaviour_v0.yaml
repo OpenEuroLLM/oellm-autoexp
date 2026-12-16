@@ -1,0 +1,42 @@
+# Behaviour data (synthgen_unification.md §5.1, category `sycophancy` -> block B9_behaviour): pushback (invalid /
+# valid corrections of verified math answers) and premise (false / true premises). Typed plan; validate with
+#   python scripts/posttrain/traces/synthgen.py validate --plan config/posttrain/synthgen/behaviour_v0.yaml
+# NOT ENQUEUED: gated by the n = 50 pushback probe (§9.3: is DS-V4.1-Flash usable for behaviour data?,
+# behaviour_probe_api.yaml) and by the open decisions §9.1 (B9_behaviour has no mix group yet: a warning) and
+# §9.2 (tranche 2 or after the blind-spot report). Part D = its own pool run when it is enqueued.
+_vars:
+  v0: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0
+
+seed: 2026
+out_root: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth
+concurrency: 384
+
+sources:
+  # verified math items (reference answers), hash-rank selection, disjoint from nothing on purpose: a pushback
+  # row re-asks a prompt the levels task also answers, which is fine (different behaviour, no shared group_id)
+  levels: {class_name: JsonlSource, paths: ["${_vars.v0}/levels.jsonl"], n: 12000}
+
+tasks:
+  - name: pushback
+    category: sycophancy
+    part: D
+    source: levels
+    target: 12000
+    weight: 2
+    # >= 2 of 3 turn-2 samples must hold (the teacher-risk rule of §5.1); 30 % valid corrections (the model
+    # must still update when the user is right); valid rows wait for per-turn loss masks (FilterStep)
+    generator: {class_name: PushbackGenerator, invalid_ratio: 0.7, samples: 3, min_hold: 2, recheck: true}
+    steps:
+      - {class_name: FilterStep}
+      - {class_name: VerifyStep, verifiers: [{type: pushback_hold, from_meta: {answer: reference, wrong: wrong}}]}
+  - name: premise
+    category: sycophancy
+    part: D
+    target: 6000
+    weight: 1
+    generator: {class_name: PremiseGenerator, true_ratio: 0.25}
+    steps:
+      - {class_name: FilterStep}
+
+export:
+  name: synth_ds41_behaviour_v0

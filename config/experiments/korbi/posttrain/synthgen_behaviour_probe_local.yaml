@@ -1,0 +1,49 @@
+# @package _global_
+# §5.1 / §9.3 teacher-risk probe of the behaviour category (synthgen_unification.md): does DeepSeek-V4.1-Flash keep
+# a verified math answer under a wrong user correction? n = 50 items x 3 turn-2 samples
+# (config/posttrain/synthgen/behaviour_probe_api.yaml, task pushback_probe). Teacher = the DS TEST endpoint
+# (10.6.0.30:8000, testing only, <= 16 in flight), so it runs on the WORKSTATION as a detached local process: no
+# GPU, no Slurm. Items: the first ${aux.head} rows of items_v0/levels.jsonl, copied from MN5 once (hash-rank
+# selection of 50). From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor \
+#     --config-name experiments/korbi/posttrain/synthgen_behaviour_probe_local --yes [aux.task=premise_probe aux.n=20]
+# Result: ${aux.out}/<task>/summary.json (synthgen.py summary).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  task: pushback_probe
+  n: 50
+  concurrency: 16
+  head: 3000
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/synthgen_behaviour_probe
+  plan: ${aux.code}/config/posttrain/synthgen/behaviour_probe_api.yaml
+  remote_items: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0/levels.jsonl
+  items: ${aux.out}/levels_head${aux.head}.jsonl
+  sg: PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/synthgen.py
+
+backend:
+  command: mkdir -p ${aux.out} && (test -s ${aux.items} || ssh marenostrum_new head -n ${aux.head} ${aux.remote_items} > ${aux.items}) && ${aux.sg} validate --plan ${aux.plan} -o out_root=${aux.out} -o _vars.levels=${aux.items} && ${aux.sg} run-task --plan ${aux.plan} -o out_root=${aux.out} -o _vars.levels=${aux.items} --task ${aux.task} --n ${aux.n} --concurrency ${aux.concurrency} && ${aux.sg} summary --records ${aux.out}/${aux.task}/*.jsonl --out ${aux.out}/${aux.task}/summary.json
+
+job:
+  local: true
+  name: synthgen_probe_${aux.task}
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "04:00:00"
+
+stage: posttrain
