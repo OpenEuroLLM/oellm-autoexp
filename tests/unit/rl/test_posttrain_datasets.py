@@ -26,7 +26,8 @@ def test_registry_is_consistent():
             assert e.get("reason"), f"{e['name']}: a non-built decision needs a reason"
         if e["decision"] in pd.BUILD_DECISIONS and e.get("build", True) and not e.get("generated"):
             assert len(e["revision"]) == 40, f"{e['name']}: pin the full HF sha"
-            assert e["kind"] in pd.KIND_DIR
+            # anneal_text: built by scripts/posttrain/anneal/collect/collect_sources.py, not by posttrain_data.py
+            assert e["kind"] in pd.KIND_DIR or e["kind"] == "anneal_text", e["name"]
             if e["kind"] == "rl":
                 assert e.get("adapter"), e["name"]
     # nothing non-commercial is built

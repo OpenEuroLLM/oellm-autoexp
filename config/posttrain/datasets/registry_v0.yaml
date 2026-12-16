@@ -663,9 +663,10 @@ datasets:
     reason: "multilingual Aegis adaptations; generator models of the CultureGuard pipeline not named"
   - name: silo_sft_v1
     repo: LumiOpen/Silo-SFT-v1
+    revision: 0ae61151b1156102efe6809fdd304f20c56b710b
     kind: chat
-    licence: see card
-    licence_evidence: https://huggingface.co/datasets/LumiOpen/Silo-SFT-v1
+    licence: cc-by-sa-4.0
+    licence_evidence: https://huggingface.co/datasets/LumiOpen/Silo-SFT-v1 (YAML tag license:cc-by-sa-4.0, HF API 2026-12-16; the Gemma terms of the responses decide)
     provenance: "responses by gemma-4-31B-it (EN reasoning + EU bridge rows); prompts from WildChat, Nemotron, NuminaMath, OpenCodeInstruct, tulu-3 mixture, smoltalk, ... (per-row source)"
     generators: [gemma-4-31B-it]
     decision: exclude
@@ -673,9 +674,10 @@ datasets:
     seed_use: seed_only (regenerated)   # user turns of rows whose prompt source is clean; regen sources silo_en / silo_bridge
   - name: euromultisynth_instruct
     repo: openeurollm/EuroMultiSynth-Instruct
+    revision: dc644a8b901567b2d46ad4b4ccf557afdedaf4a0
     kind: chat
-    licence: see card
-    licence_evidence: https://huggingface.co/datasets/openeurollm/EuroMultiSynth-Instruct
+    licence: apache-2.0
+    licence_evidence: https://huggingface.co/datasets/openeurollm/EuroMultiSynth-Instruct (YAML tag license:apache-2.0, HF API 2026-12-16; the Gemma terms of the responses decide)
     provenance: "35-language synthetic instructions + responses written by Gemma-4"
     generators: [gemma-4]
     decision: exclude
@@ -808,6 +810,8 @@ datasets:
     reason: "no licence on the re-upload; BioASQ data needs registration under its own terms"
   - name: spanqa_synth_v1
     repo: ""
+    revision: "generated (no upstream revision; provenance per row)"
+    generated: true
     kind: anneal_text
     licence: "derived (passages: the licence-clean pretraining sources they are drawn from; questions: the teacher)"
     licence_evidence: docs/nucleus_hybrid_posttraining/anneal_data_collection.md
