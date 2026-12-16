@@ -89,6 +89,18 @@ def test_cpu_equals_gpu(fq, fmt):
     assert torch.equal(fq.fake_quant(w, fmt), fq.fake_quant(w.cuda(), fmt).cpu())
 
 
+@pytest.mark.skipif(not CUDA, reason="needs a GPU")
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float32])
+def test_triton_fake_quant_bit_exact(fq, fmt, dtype):
+    """The QAT Triton kernel (fake_quant_ on CUDA) == the torch reference, bit for bit."""
+    w = _weights("cuda", e=4, n=64, k=256).to(dtype)
+    w[3] *= 1e-3  # another global scale
+    ref = fq.fake_quant(w, fmt)
+    out = fq.fake_quant_(w.clone(), fmt)
+    assert torch.equal(out, ref), float((out != ref).float().mean())
+
+
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_dequantized_values_are_bf16_exact(vq, fmt):
     """e2m1 x scale (x power-of-two global) has <= 6 significant bits: the up-cast is exact in bf16."""
