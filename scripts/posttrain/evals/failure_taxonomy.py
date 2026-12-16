@@ -166,7 +166,13 @@ def collect(root: Path, labels: list[str], data_dir: Path | None, cfg: dict) -> 
                                "capability": caps.get(task, "other"), "id": item["id"], "si": si,
                                "group": item.get("group"), "lang": g.get("want_lang") or rec.get("lang"),
                                "failed": failed(g)}
-                        if row["failed"]:
+                        if not row["failed"] and g.get("lang_ok") is False:
+                            # right answer in the wrong language: a reply-language failure of its own
+                            row.update(failed=True, primary="language_drift", classes=["language_drift"],
+                                       capability="multilingual",
+                                       detail={"lang": f"{g.get('want_lang')}->{g.get('answer_lang')}"},
+                                       text=(texts.get(item["id"]) or [""])[min(si, len(texts.get(item["id"]) or [""]) - 1)][-6000:])
+                        elif row["failed"]:
                             text = (texts.get(item["id"]) or [""] * (si + 1))[si] if si < len(
                                 texts.get(item["id"]) or []) else ""
                             cls, det = classify(task, item.get("group"), g, text, rec, cdir.name)
