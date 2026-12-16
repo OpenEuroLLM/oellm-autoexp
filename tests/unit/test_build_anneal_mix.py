@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import importlib.util
 import os
 import sys
@@ -227,3 +228,105 @@ def test_epoch_caps_and_ramp(tree):
     assert run("--ramp", "r", "--anneal-tokens", "20000") == 2                   # 3.75
     with pytest.raises(SystemExit, match="late arm G5 has G5"):
         run("--ramp", "bad", "--anneal-tokens", "1000")
+
+
+def _published(out):
+    """The production-looking artifacts of a build (failure records excluded)."""
+    if not out.exists():
+        return []
+    return sorted(p.name for p in out.iterdir() if not p.name.endswith(".failed.json"))
+
+
+def test_check_exists_does_not_clear_the_epoch_cap(tree):
+    """--check-exists used to overwrite the epoch violations with the missing-file list: an over-cap mix was written
+    (rc 0). Both checks are independent now: the over-cap build fails with every file present."""
+    tmp, spec = tree
+    d = yaml.safe_load(spec.read_text())
+    d["groups"]["G5"]["extra"][0]["max_epochs"] = 2           # rc: 80 tokens; 0.05 x 10000 / 80 = 6.25 epochs
+    spec.write_text(yaml.safe_dump(d))
+    out = tmp / "out"
+    with pytest.warns(UserWarning):
+        rc = bam.main(["--spec", str(spec), "--out-dir", str(out), "--arm", "G5", "--anneal-tokens", "10000",
+                       "--check-exists"])
+    assert rc == 2
+    assert _published(out) == []
+    assert (out / "t_G5_mn5.failed.json").exists()
+    # and a missing prefix fails even when the caps pass (independent of each other)
+    rel = "coll/webB/megatron-lm/shard_0000_text_document"
+    os.unlink(tmp / "data" / "v8ml-stages/s3" / (rel + ".bin"))
+    with pytest.warns(UserWarning):
+        rc = bam.main(["--spec", str(spec), "--out-dir", str(out), "--arm", "G5", "--anneal-tokens", "1000",
+                       "--check-exists"])
+    assert rc == 2 and _published(out) == []
+    rec = json.loads((out / "t_G5_mn5.failed.json").read_text())
+    assert any("without .idx/.bin" in f for f in rec["failures"])
+
+
+def test_failed_joint_ramp_publishes_nothing(tree):
+    """Each phase alone is under its cap, the sum over both phases is not: no phase file, report, CSV or manifest."""
+    tmp, spec = tree
+    d = yaml.safe_load(spec.read_text())
+    d["groups"]["G5"]["extra"][0]["max_epochs"] = 2
+    d["arms"]["G5E"] = {"boost": {"G5": 0.03}}
+    d["ramps"] = {"r": {"start_frac": 0.5, "early": "G5E", "late": "G5", "min_late_share": {"G5": 0.05}}}
+    spec.write_text(yaml.safe_dump(d))
+    out = tmp / "out"
+    # T = 4000: early 0.03 x 0.5 x 4000 / 80 = 0.75, late 0.05 x 0.5 x 4000 / 80 = 1.25 (each <= 2), sum 2.0 -> pass
+    # T = 5000: 0.9375 + 1.5625 = 2.5 > 2 -> the joint ramp fails
+    with pytest.warns(UserWarning):
+        assert bam.main(["--spec", str(spec), "--out-dir", str(out), "--ramp", "r", "--anneal-tokens", "5000",
+                         "--check-exists"]) == 2
+    assert _published(out) == []
+    with pytest.warns(UserWarning):
+        assert bam.main(["--spec", str(spec), "--out-dir", str(out), "--ramp", "r", "--anneal-tokens", "4000",
+                         "--check-exists"]) == 0
+    names = _published(out)
+    for arm in ("G5E", "G5"):
+        assert f"t_{arm}_mn5.txt" in names and f"t_{arm}_mn5.manifest.json" in names
+        assert not (out / f"t_{arm}_mn5.failed.json").exists()
+    assert not any(".tmp" in n for n in names)
+    early = json.loads((out / "t_G5E_mn5.manifest.json").read_text())
+    late = json.loads((out / "t_G5_mn5.manifest.json").read_text())
+    assert early["build_id"] == late["build_id"] and early["phase"] == "early" and late["phase"] == "late"
+    assert early["mix"]["sha256"] == bam.sha256_file(str(out / "t_G5E_mn5.txt"))
+    st = {c["name"]: c["status"] for c in late["checks"]}
+    assert st == {"ramp_min_late_share": "pass", "epoch_caps": "pass", "files_exist": "pass",
+                  "ramp_joint_epochs": "pass"}
+    joint = next(c for c in late["checks"] if c["name"] == "ramp_joint_epochs")
+    assert joint["epochs"]["G5/rc"] == pytest.approx(2.0)
+    rc_src = next(s for s in late["sources"] if s["source"] == "rc")
+    assert rc_src["epochs"] == pytest.approx(1.25) and rc_src["max_epochs"] == 2
+    # the gate: both phases of one build pass; a phase file alone, a later failed rebuild, an edit or more tokens fail
+    E, L = str(out / "t_G5E_mn5.txt"), str(out / "t_G5_mn5.txt")
+    assert bam.main(["--verify", E, "--late-mix", L, "--late-frac", "0.5", "--anneal-tokens", "4000"]) == 0
+    assert bam.main(["--verify", E, "--late-mix", L, "--late-frac", "0.3"]) == 2
+    assert bam.main(["--verify", E, "--late-mix", L, "--anneal-tokens", "4500"]) == 2
+    assert bam.main(["--verify", E]) == 2
+    with pytest.warns(UserWarning):
+        assert bam.main(["--spec", str(spec), "--out-dir", str(out), "--ramp", "r", "--anneal-tokens", "5000",
+                         "--check-exists"]) == 2
+    assert (out / "t_G5E_mn5.txt").read_text() and bam.verify_manifest(E, late_mix=L)    # the failure invalidates
+    with pytest.warns(UserWarning):
+        assert bam.main(["--spec", str(spec), "--out-dir", str(out), "--ramp", "r", "--anneal-tokens", "4000",
+                         "--check-exists"]) == 0
+    assert bam.verify_manifest(E, late_mix=L) == []
+    with open(E, "a") as f:
+        f.write("1.0 /x\n")
+    assert any("sha256" in p for p in bam.verify_manifest(E, late_mix=L))
+
+
+def test_manifest_gate_one_phase(tree):
+    tmp, spec = tree
+    out = _run(tree, "--arm", "M0", "--path-map", "v8ml-stages/s3=v8ml-fresh/s3", "--check-exists",
+               "--anneal-tokens", "1000")
+    m = str(out / "t_M0_mn5.txt")
+    man = json.loads((out / "t_M0_mn5.manifest.json").read_text())
+    assert man["ok"] and man["anneal_tokens"] == 1000 and man["provenance"]["git_rev"]
+    assert man["inputs"]["spec"]["sha256"] == bam.sha256_file(str(spec))
+    assert bam.verify_manifest(m, anneal_tokens=1000) == []
+    assert bam.verify_manifest(m, anneal_tokens=500) == []           # a shorter run stays under the caps
+    assert bam.verify_manifest(m, anneal_tokens=2000)                # a longer one was never checked
+    # built without --check-exists: the mix exists but the gate refuses it
+    out2 = _run(tree, "--arm", "M0", "--no-tokens")
+    probs = bam.verify_manifest(str(out2 / "t_M0_mn5.txt"))
+    assert any("--check-exists" in p for p in probs) and any("epoch caps" in p for p in probs)

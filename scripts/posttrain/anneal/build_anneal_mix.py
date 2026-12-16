@@ -31,12 +31,33 @@ An arm's ``extra_fractions: {extra name: fraction}`` overrides the spec's group_
 behaviour blocks weighted up in the late chat window).
 
 Outputs per arm: <out-dir>/<mix_name>_<arm>_mn5.txt (weights in %, sum 100), <...>.report.tsv (group, source, share,
-tokens, epochs at --anneal-tokens, the epoch cap), and <out-dir>/<mix_name>_arms.csv (arm, w_<G> ...) for mix_law_fit.py.
+tokens, epochs at --anneal-tokens, the epoch cap), <...>.manifest.json, and <out-dir>/<mix_name>_arms.csv (arm, w_<G>
+...) for mix_law_fit.py.
+
+Publishing (all or nothing). Every arm is built and checked in memory first: the epoch caps, --check-exists (every
+prefix has .idx + .bin) and, with --ramp, the late arm's minimum shares and the caps summed over both phases. The two
+file-level checks are independent (both always run and are both reported). Only if nothing failed are the files
+written, each through a temporary file + rename, the manifests last. A failed build writes NO mix / report / CSV /
+manifest; it writes <...>.failed.json next to each mix it would have written, which invalidates an older manifest
+(the gate refuses a manifest older than a failure record).
+
+Manifest (<...>.manifest.json, format oellm-anneal-mix-manifest-v1): the mix and report paths + sha256, the build id
+(shared by the arms of one call: the two phases of a ramp), anneal tokens (whole anneal), phase (early / late) and
+its scale, the ramp (start_frac, both phase files + sha256), group shares, every source's share / tokens / epochs /
+cap, the checks with their status (pass / fail / warn / skipped / off), the inputs (spec, base datamix, source report
++ sha256, path map, argv) and provenance (git rev + dirty flag, the snapshot's SYNC_STAMP, host). The launch gate:
+    python scripts/posttrain/anneal/build_anneal_mix.py --verify <mix> [--anneal-tokens T] [--late-mix <late mix>
+        --late-frac 0.3]
+exit 0 iff the manifest exists, every check passed (files_exist included: production mixes are built with
+--check-exists), the mix's sha256 matches, no newer failure record exists, T <= the tokens the caps were checked
+at, and two phases come from one ramp build (a ramp phase file alone is refused for a one-phase launch).
+The anneal configs run it as a start condition (anneal_base_mn5 aux.mix_gate).
 
 Epoch caps (hub review, docs/nucleus_hybrid_posttraining/posttraining_hub_review.md §4.3): every EXTRA source has a cap
 (``max_epochs`` on the extra, else its group's ``max_epochs``, else the spec's ``epoch_caps.default``); its epochs =
-share x --anneal-tokens / its tokens. A mix whose extra exceeds its cap is not written (exit 2; ``--epoch-caps warn``
-writes it with a warning, ``off`` skips the check; --no-tokens cannot check). Base-mix sources are not capped.
+share x --anneal-tokens / its tokens. A build with an extra over its cap writes nothing (exit 2; ``--epoch-caps warn``
+writes it with a warning and a non-passing check in the manifest, ``off`` skips the check; --no-tokens cannot check).
+Base-mix sources are not capped.
 
 Chat ramp (``--ramp NAME``, spec ``ramps.<NAME>``: {start_frac, early, late, min_late_share: {G: s}}): the two-phase
 final anneal (anneal_final_mn5 aux.late_mix, aux.late_frac = 1 - start_frac). Builds the early and the late arm, checks
@@ -49,9 +70,14 @@ from __future__ import annotations
 import argparse
 import csv
 import glob
+import hashlib
+import json
 import os
 import re
+import socket
+import subprocess
 import sys
+import time
 import warnings
 from collections import OrderedDict
 
@@ -60,6 +86,8 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "datamix_v8"))
 from split_stages import read_datamix, source_dirs  # noqa: E402
+
+MANIFEST_FORMAT = "oellm-anneal-mix-manifest-v1"
 
 
 def shard_tokens(prefix: str) -> int:
@@ -311,21 +339,138 @@ def epoch_violations(spec: Spec, report, tokens: float, scale: float = 1.0) -> l
     return out
 
 
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def provenance() -> dict:
+    """git rev (+ dirty) of the checkout this script runs from and the snapshot's SYNC_STAMP (sync_to_marenostrum.sh)."""
+    root = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+    out: dict = {"repo": root, "host": socket.gethostname(), "user": os.environ.get("USER", "")}
+    try:
+        out["git_rev"] = subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True,
+                                        timeout=20).stdout.strip() or None
+        st = subprocess.run(["git", "-C", root, "status", "--porcelain", "--untracked-files=no"],
+                            capture_output=True, text=True, timeout=60).stdout
+        out["git_dirty"] = bool(st.strip()) if out["git_rev"] else None
+    except (OSError, subprocess.SubprocessError):
+        out["git_rev"], out["git_dirty"] = None, None
+    stamp = os.path.join(root, "SYNC_STAMP")
+    out["sync_stamp"] = open(stamp).read() if os.path.exists(stamp) else None
+    return out
+
+
+def manifest_path(mix_file: str) -> str:
+    return (mix_file[:-4] if mix_file.endswith(".txt") else mix_file) + ".manifest.json"
+
+
+def failed_path(mix_file: str) -> str:
+    return (mix_file[:-4] if mix_file.endswith(".txt") else mix_file) + ".failed.json"
+
+
+def publish(files: list[tuple[str, str]]) -> None:
+    """Write every (path, text) to a temporary file first, then rename them in order (all-or-nothing up to a crash
+    between two renames; the manifests come last and carry the hashes, so a half-renamed set fails the gate)."""
+    tmp = []
+    try:
+        for path, text in files:
+            t = f"{path}.tmp{os.getpid()}"
+            with open(t, "w") as f:
+                f.write(text)
+            tmp.append((t, path))
+    except BaseException:
+        for t, _ in tmp:
+            if os.path.exists(t):
+                os.unlink(t)
+        raise
+    for t, path in tmp:
+        os.replace(t, path)
+
+
 def write_atomic(path: str, text: str) -> None:
-    with open(path + ".tmp", "w") as f:
-        f.write(text)
-    os.replace(path + ".tmp", path)
+    publish([(path, text)])
 
 
+# ----------------------------------------------------------------------------------------- the launch gate
+def verify_manifest(mix: str, anneal_tokens: float | None = None, late_mix: str | None = None,
+                    late_frac: float | None = None, require_exists: bool = True) -> list[str]:
+    """Problems of a mix for a launch (empty = pass): its manifest exists, all its checks passed (the file check
+    included unless require_exists is False), the mix file's sha256 matches, no failed rebuild is newer than it, the
+    run's anneal tokens <= the tokens the caps were checked at; two phases (late_mix): both manifests come from ONE
+    ramp build whose start_frac = 1 - late_frac, and the mix / late_mix are its early / late arm."""
+    probs: list[str] = []
+
+    def load(path: str):
+        m = manifest_path(path)
+        if not os.path.exists(path):
+            probs.append(f"{path}: mix file missing")
+            return None
+        if not os.path.exists(m):
+            probs.append(f"{path}: no manifest ({m}; built before manifests, or by hand)")
+            return None
+        d = json.load(open(m))
+        if d.get("format") != MANIFEST_FORMAT:
+            probs.append(f"{m}: format {d.get('format')!r} != {MANIFEST_FORMAT}")
+            return None
+        f = failed_path(path)
+        if os.path.exists(f) and os.path.getmtime(f) >= os.path.getmtime(m):
+            probs.append(f"{path}: a rebuild FAILED after this manifest ({f})")
+        if sha256_file(path) != d["mix"]["sha256"]:
+            probs.append(f"{path}: sha256 differs from its manifest (file changed after the build)")
+        for c in d["checks"]:
+            if c["status"] == "fail" or c["status"] == "warn":
+                probs.append(f"{path}: check {c['name']} = {c['status']}: {'; '.join(c.get('detail') or [])[:300]}")
+            if c["name"] == "files_exist" and c["status"] != "pass" and require_exists:
+                probs.append(f"{path}: built without --check-exists")
+            if c["name"] == "epoch_caps" and c["status"] not in ("pass",):
+                probs.append(f"{path}: epoch caps {c['status']} (built with --no-tokens / --epoch-caps off?)")
+        return d
+
+    d = load(mix)
+    if d is None:
+        return probs
+    if anneal_tokens is not None and float(anneal_tokens) > float(d["anneal_tokens"]) * (1 + 1e-9):
+        probs.append(f"{mix}: the run trains {float(anneal_tokens):.4g} tokens, the caps were checked at "
+                     f"{float(d['anneal_tokens']):.4g}")
+    if late_mix:
+        e = load(late_mix)
+        if e is None:
+            return probs
+        r1, r2 = d.get("ramp"), e.get("ramp")
+        if not r1 or not r2:
+            probs.append(f"two phases need mixes of one --ramp build ({mix}: ramp {r1 and r1['name']}, "
+                         f"{late_mix}: ramp {r2 and r2['name']})")
+            return probs
+        if d["build_id"] != e["build_id"]:
+            probs.append(f"{mix} and {late_mix} come from different builds ({d['build_id']} / {e['build_id']})")
+        if d.get("phase") != "early" or e.get("phase") != "late":
+            probs.append(f"phases: {mix} is {d.get('phase')}, {late_mix} is {e.get('phase')} (want early / late)")
+        if late_frac is not None and abs(float(r1["start_frac"]) - (1 - float(late_frac))) > 1e-9:
+            probs.append(f"ramp start_frac {r1['start_frac']} != 1 - late_frac {late_frac}")
+    elif d.get("ramp"):
+        probs.append(f"{mix} is the {d.get('phase')} phase of ramp {d['ramp']['name']}: a one-phase launch would "
+                     "train it over the whole anneal (its caps were checked for its phase only)")
+    return probs
+
+
+# ----------------------------------------------------------------------------------------------- CLI
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--spec", required=True)
+    ap.add_argument("--spec", default="")
     ap.add_argument("--arm", action="append", default=[], help="arm(s) of the spec to build (repeatable)")
     ap.add_argument("--all-arms", action="store_true")
     ap.add_argument("--arm-shares", action="append", default=[],
                     help="NAME:G1=0.3,G2=0.1,... an ad-hoc arm with absolute group shares")
     ap.add_argument("--shares-csv", default="", help="arms from a CSV (arm, w_<G> ... or <G> ...)")
-    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--out-dir", default="")
     ap.add_argument("--suffix", default="_mn5", help="file name: <mix_name>_<arm><suffix>.txt")
     ap.add_argument("--base-datamix", default="", help="override the spec's base_datamix")
     ap.add_argument("--source-report", default="", help="override the spec's source_report")
@@ -337,13 +482,31 @@ def main(argv=None):
                     help="spread a source's weight over its shards by their tokens (needs the .idx files)")
     ap.add_argument("--no-tokens", action="store_true", help="read no .idx (weights from the base mix only)")
     ap.add_argument("--check-exists", action="store_true", help="fail if an output prefix has no .idx / .bin")
-    ap.add_argument("--anneal-tokens", type=float, default=10e9, help="for the epochs column of the report")
+    ap.add_argument("--anneal-tokens", type=float, default=10e9,
+                    help="the anneal's tokens (a --ramp: the whole anneal, both phases) for the epoch caps")
     ap.add_argument("--strict", action="store_true", help="a missing TODO-data extra is an error")
     ap.add_argument("--epoch-caps", default="error", choices=["error", "warn", "off"],
-                    help="extras over their max_epochs at --anneal-tokens: error (mix not written, exit 2) / warn / off")
+                    help="extras over their max_epochs: error (nothing written, exit 2) / warn / off")
     ap.add_argument("--ramp", default="", help="a spec ramp (two-phase chat ramp): build + check its early / late arms; "
                     "--anneal-tokens = the whole anneal's tokens")
+    ap.add_argument("--verify", default="", metavar="MIX",
+                    help="the launch gate: check MIX's manifest (with --anneal-tokens if given explicitly, "
+                    "--late-mix / --late-frac for two phases); exit 0 = pass, 2 = fail")
+    ap.add_argument("--late-mix", default="")
+    ap.add_argument("--late-frac", type=float, default=None)
     a = ap.parse_args(argv)
+
+    if a.verify:
+        explicit_tokens = any(x == "--anneal-tokens" or x.startswith("--anneal-tokens=") for x in (argv or sys.argv[1:]))
+        probs = verify_manifest(a.verify, a.anneal_tokens if explicit_tokens else None, a.late_mix or None,
+                                a.late_frac)
+        for p in probs:
+            print("MIX_MANIFEST FAIL: " + p, file=sys.stderr, flush=True)
+        if not probs:
+            print(f"MIX_MANIFEST PASS {a.verify}" + (f" + {a.late_mix}" if a.late_mix else ""), flush=True)
+        return 2 if probs else 0
+    if not a.spec or not a.out_dir:
+        raise SystemExit("--spec and --out-dir are required (or --verify MIX)")
 
     spec = Spec(a.spec, {"base_datamix": a.base_datamix, "source_report": a.source_report,
                          "data_root": a.data_root})
@@ -367,89 +530,175 @@ def main(argv=None):
         arms.update(read_shares_csv(a.shares_csv, list(spec.groups)))
     ramp = None
     phase_scale: dict[str, float] = {}
+    phase_name: dict[str, str] = {}
     if a.ramp:
         if a.ramp not in spec.ramps:
             raise SystemExit(f"ramp {a.ramp} not in the spec ({list(spec.ramps)})")
         ramp = spec.ramps[a.ramp]
         f0 = float(ramp["start_frac"])
         assert 0 < f0 < 1, f"ramp {a.ramp}: start_frac {f0} not in (0, 1)"
+        assert ramp["early"] != ramp["late"], f"ramp {a.ramp}: early and late arm are the same"
         for key, scale in (("early", f0), ("late", 1.0 - f0)):
             n = ramp[key]
             if n not in spec.arms:
                 raise SystemExit(f"ramp {a.ramp}: arm {n} not in the spec")
             arms[n] = spec.arms[n]
             phase_scale[n] = scale
+            phase_name[n] = key
     if not arms:
         raise SystemExit("no arm selected (--arm / --all-arms / --arm-shares / --shares-csv)")
 
     rows = load_base(spec)
     extras = expand_extras(spec, a.strict, with_tokens)
-    os.makedirs(a.out_dir, exist_ok=True)
-    csv_rows = []
-    violations: dict[str, list[str]] = {}
-    ramp_reports: dict[str, list] = {}
+    caps_on = with_tokens and a.epoch_caps != "off"
+
+    # ---- 1. build and check every arm in memory; nothing is written before every check has run ----
+    built: OrderedDict[str, dict] = OrderedDict()
+    failures: list[str] = []
     for name, arm in arms.items():
         shares, lines, report = build_arm(spec, rows, extras, name, arm, path_map, respread, with_tokens)
         scale = phase_scale.get(name, 1.0)
-        if ramp is not None and name in phase_scale:
-            ramp_reports[name] = report
-            if name == ramp["late"]:
-                for g, lo in (ramp.get("min_late_share") or {}).items():
-                    if shares[g] < float(lo) - 1e-12:
-                        raise SystemExit(f"ramp {a.ramp}: late arm {name} has {g} = {shares[g]:.4f} < {lo}")
-        bad = epoch_violations(spec, report, a.anneal_tokens, scale) if with_tokens and a.epoch_caps != "off" else []
+        checks = []
+        if ramp is not None and name == ramp["late"]:
+            for g, lo in (ramp.get("min_late_share") or {}).items():
+                if shares[g] < float(lo) - 1e-12:
+                    raise SystemExit(f"ramp {a.ramp}: late arm {name} has {g} = {shares[g]:.4f} < {lo}")
+            checks.append({"name": "ramp_min_late_share", "status": "pass",
+                           "detail": [f"{g} = {shares[g]:.4f} >= {lo}" for g, lo in
+                                      (ramp.get("min_late_share") or {}).items()]})
+        # the epoch caps and the file check are independent: both always run, both are reported
+        if caps_on:
+            ev = epoch_violations(spec, report, a.anneal_tokens, scale)
+            st = "pass" if not ev else ("fail" if a.epoch_caps == "error" else "warn")
+            checks.append({"name": "epoch_caps", "status": st, "detail": ev,
+                           "tokens": a.anneal_tokens * scale})
+            if ev:
+                msg = f"arm {name}: epoch caps exceeded at {a.anneal_tokens * scale:.3g} tokens:\n  " + "\n  ".join(ev)
+                if st == "fail":
+                    failures.append(msg)
+                else:
+                    warnings.warn(msg)
+        else:
+            checks.append({"name": "epoch_caps", "status": "off" if a.epoch_caps == "off" else "skipped",
+                           "detail": [] if with_tokens else ["--no-tokens: no token counts"]})
         if a.check_exists:
-            bad = [p for _, p in lines if not (os.path.exists(p + ".idx") and os.path.exists(p + ".bin"))]
-            if bad:
-                raise SystemExit(f"arm {name}: {len(bad)} prefixes without .idx/.bin, e.g. {bad[0]}")
-        out = os.path.join(a.out_dir, f"{spec.mix_name}_{name}{a.suffix}.txt")
+            missing = [p for _, p in lines if not (os.path.exists(p + ".idx") and os.path.exists(p + ".bin"))]
+            checks.append({"name": "files_exist", "status": "fail" if missing else "pass",
+                           "detail": missing[:20], "n_prefixes": len(lines), "n_missing": len(missing)})
+            if missing:
+                failures.append(f"arm {name}: {len(missing)} prefixes without .idx/.bin, e.g. {missing[0]}")
+        else:
+            checks.append({"name": "files_exist", "status": "skipped", "detail": ["no --check-exists"]})
+        built[name] = {"shares": shares, "lines": lines, "report": report, "scale": scale, "checks": checks}
+
+    # ---- 2. the joint ramp (epochs summed over both phases), before anything is published ----
+    if ramp is not None:
+        if caps_on:
+            tot: dict[tuple[str, str], list] = {}
+            for name in (ramp["early"], ramp["late"]):
+                for g, s, sh, ntok, _, ext in built[name]["report"]:
+                    if ext and ntok:
+                        t = tot.setdefault((g, s), [0.0, ntok])
+                        t[0] += sh * phase_scale[name]
+            merged = [(g, s, sh, ntok, 0, True) for (g, s), (sh, ntok) in tot.items()]
+            ev = epoch_violations(spec, merged, a.anneal_tokens)
+            st = "pass" if not ev else ("fail" if a.epoch_caps == "error" else "warn")
+            joint = {"name": "ramp_joint_epochs", "status": st, "detail": ev, "tokens": a.anneal_tokens,
+                     "epochs": {f"{g}/{s}": sh * a.anneal_tokens / ntok for (g, s), (sh, ntok) in tot.items()}}
+            if ev:
+                msg = f"ramp {a.ramp}: epoch caps exceeded over the whole anneal:\n  " + "\n  ".join(ev)
+                if st == "fail":
+                    failures.append(msg)
+                else:
+                    warnings.warn(msg)
+        else:
+            joint = {"name": "ramp_joint_epochs", "status": "off" if a.epoch_caps == "off" else "skipped",
+                     "detail": []}
+        for name in (ramp["early"], ramp["late"]):
+            built[name]["checks"].append(joint)
+
+    os.makedirs(a.out_dir, exist_ok=True)
+    outs = {name: os.path.join(a.out_dir, f"{spec.mix_name}_{name}{a.suffix}.txt") for name in built}
+    if failures:
+        for msg in failures:
+            print(msg, file=sys.stderr, flush=True)
+        print(f"-> NOTHING written ({len(built)} arm(s): {', '.join(built)}); a .failed.json next to each mix "
+              "invalidates an older manifest", file=sys.stderr, flush=True)
+        for name, out in outs.items():
+            rec = {"format": MANIFEST_FORMAT + "-failed", "arm": name, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                   "anneal_tokens": a.anneal_tokens, "ramp": a.ramp or None, "failures": failures,
+                   "argv": list(argv) if argv is not None else sys.argv[1:]}
+            write_atomic(failed_path(out), json.dumps(rec, indent=1) + "\n")
+        return 2
+
+    # ---- 3. publish: every mix / report / the arms CSV, then the manifests (atomic renames) ----
+    files: list[tuple[str, str]] = []
+    texts: dict[str, dict] = {}
+    for name, b in built.items():
+        out = outs[name]
+        mix_text = "".join(f"{w:.10f} {p}\n" for w, p in b["lines"])
         rep = ["group\tsource\tshare_pct\ttokens_B\tshards\textra\tepochs_at_anneal\tmax_epochs"]
-        for g, s, sh, ntok, nsh, ext in report:
-            ep = f"{sh * scale * a.anneal_tokens / ntok:.3f}" if ntok else ""
+        for g, s, sh, ntok, nsh, ext in b["report"]:
+            ep = f"{sh * b['scale'] * a.anneal_tokens / ntok:.3f}" if ntok else ""
             cap = spec.extra_cap.get(s) if ext else None
             rep.append(f"{g}\t{s}\t{100 * sh:.4f}\t{'' if ntok is None else f'{ntok / 1e9:.3f}'}\t{nsh}\t{int(ext)}"
                        f"\t{ep}\t{'' if cap is None else f'{cap:g}'}")
-        write_atomic(out[:-4] + ".report.tsv", "\n".join(rep) + "\n")
-        if bad:
-            violations[name] = bad
-            msg = f"arm {name}: epoch caps exceeded at {a.anneal_tokens * scale:.3g} tokens:\n  " + "\n  ".join(bad)
-            if a.epoch_caps == "error":
-                print(msg + "\n  -> mix NOT written", file=sys.stderr, flush=True)
-                continue
-            warnings.warn(msg)
-        write_atomic(out, "".join(f"{w:.10f} {p}\n" for w, p in lines))
-        csv_rows.append((name, shares))
-        print(f"{name:8s} " + " ".join(f"{g}={100 * v:5.2f}" for g, v in shares.items()) +
-              f"  {len(lines)} shards -> {out}", flush=True)
+        rep_text = "\n".join(rep) + "\n"
+        files += [(out, mix_text), (out[:-4] + ".report.tsv", rep_text)]
+        texts[name] = {"mix": sha256_text(mix_text), "report": sha256_text(rep_text)}
     groups = list(spec.groups)
     path = os.path.join(a.out_dir, f"{spec.mix_name}_arms.csv")
     old = OrderedDict()
     if os.path.exists(path):     # keep arms built earlier (D1 then D2 in two calls)
         for r in csv.DictReader(open(path)):
             old[r["arm"]] = r
-    for name, shares in csv_rows:
-        old[name] = {"arm": name, **{f"w_{g}": f"{shares[g]:.8f}" for g in groups}}
-    write_atomic(path, "arm," + ",".join(f"w_{g}" for g in groups) + "\n" +
-                 "".join(",".join([r["arm"]] + [str(r.get(f"w_{g}", "")) for g in groups]) + "\n"
-                         for r in old.values()))
-    if ramp is not None and with_tokens and a.epoch_caps != "off" and len(ramp_reports) == 2:
-        # epochs summed over both phases, per extra
-        tot: dict[tuple[str, str], list] = {}
-        for name, report in ramp_reports.items():
-            for g, s, sh, ntok, _, ext in report:
-                if ext and ntok:
-                    t = tot.setdefault((g, s), [0.0, ntok])
-                    t[0] += sh * phase_scale[name]
-        merged = [(g, s, sh, ntok, 0, True) for (g, s), (sh, ntok) in tot.items()]
-        bad = epoch_violations(spec, merged, a.anneal_tokens)
-        if bad:
-            msg = f"ramp {a.ramp}: epoch caps exceeded over the whole anneal:\n  " + "\n  ".join(bad)
-            if a.epoch_caps == "error":
-                print(msg, file=sys.stderr, flush=True)
-                return 2
-            warnings.warn(msg)
-    if violations and a.epoch_caps == "error":
-        return 2
+    for name, b in built.items():
+        old[name] = {"arm": name, **{f"w_{g}": f"{b['shares'][g]:.8f}" for g in groups}}
+    files.append((path, "arm," + ",".join(f"w_{g}" for g in groups) + "\n" +
+                  "".join(",".join([r["arm"]] + [str(r.get(f"w_{g}", "")) for g in groups]) + "\n"
+                          for r in old.values())))
+    build_id = time.strftime("%Y%m%dT%H%M%S") + "-" + sha256_text("".join(t["mix"] for t in texts.values()))[:12]
+    prov = provenance()
+    inputs = {"spec": {"path": os.path.abspath(a.spec), "sha256": sha256_file(a.spec)},
+              "base_datamix": {"path": spec.base_datamix, "sha256": sha256_file(spec.base_datamix)},
+              "source_report": {"path": spec.source_report, "sha256": sha256_file(spec.source_report)},
+              "data_root": spec.data_root, "path_map": [list(x) for x in path_map], "respread_tokens": respread,
+              "with_tokens": with_tokens, "epoch_caps": a.epoch_caps,
+              "argv": list(argv) if argv is not None else sys.argv[1:]}
+    for name, b in built.items():
+        out = outs[name]
+        ramp_info = None
+        if ramp is not None and name in phase_scale:
+            ramp_info = {"name": a.ramp, "start_frac": float(ramp["start_frac"]),
+                         "min_late_share": ramp.get("min_late_share") or {},
+                         "early": {"arm": ramp["early"], "path": outs[ramp["early"]],
+                                   "sha256": texts[ramp["early"]]["mix"]},
+                         "late": {"arm": ramp["late"], "path": outs[ramp["late"]],
+                                  "sha256": texts[ramp["late"]]["mix"]}}
+        sources = []
+        for g, s, sh, ntok, nsh, ext in b["report"]:
+            cap = spec.extra_cap.get(s) if ext else None
+            sources.append({"group": g, "source": s, "share": sh, "tokens": ntok, "shards": nsh, "extra": bool(ext),
+                            "epochs": (sh * b["scale"] * a.anneal_tokens / ntok) if ntok else None,
+                            "max_epochs": cap})
+        ok = all(c["status"] in ("pass",) for c in b["checks"])
+        man = {"format": MANIFEST_FORMAT, "build_id": build_id, "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+               "arm": name, "mix_name": spec.mix_name, "ok": ok,
+               "mix": {"path": out, "sha256": texts[name]["mix"], "prefixes": len(b["lines"])},
+               "report": {"path": out[:-4] + ".report.tsv", "sha256": texts[name]["report"]},
+               "anneal_tokens": a.anneal_tokens, "phase": phase_name.get(name), "phase_scale": b["scale"],
+               "phase_tokens": a.anneal_tokens * b["scale"], "ramp": ramp_info,
+               "group_shares": dict(b["shares"]), "sources": sources, "checks": b["checks"],
+               "inputs": inputs, "provenance": prov}
+        files.append((manifest_path(out), json.dumps(man, indent=1) + "\n"))
+    publish(files)
+    for name, out in outs.items():
+        if os.path.exists(failed_path(out)):
+            os.unlink(failed_path(out))
+        b = built[name]
+        print(f"{name:8s} " + " ".join(f"{g}={100 * v:5.2f}" for g, v in b["shares"].items()) +
+              f"  {len(b['lines'])} shards -> {out} (+ manifest, checks: " +
+              ", ".join(f"{c['name']}={c['status']}" for c in b["checks"]) + ")", flush=True)
     return 0
 
 
