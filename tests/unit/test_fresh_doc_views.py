@@ -197,3 +197,14 @@ def test_views_keep_exactly_the_unconsumed_training_documents(blend):
     prefix = entry.prefixes[1]
     view = Index(os.path.join(phase["out_root"] + "-long", os.path.relpath(prefix, phase["view_root"])) + ".idx")
     assert len(view.lengths) and (np.asarray(view.lengths) >= 40).all()
+
+
+def test_main_preset_up_to_the_decay_start():
+    """--preset main --consumed-to N: phase 2 consumed to N, the plan windows that start below N, optional out tag."""
+    d = fdv.main_preset(125000, "-125000")
+    p1, p2 = d["phases"]
+    assert p2["consumed_to"] == 125000 and p1["consumed_to"] == 23691
+    assert [p.rsplit("_g", 1)[1] for p in d["plans"]] == ["51000", "61000", "71000", "81000", "91000", "101000",
+                                                         "111000", "121000"]
+    assert p2["out_root"].endswith("/v8ml-fresh-125000/s3") and p1["out_root"].endswith("/v8ml-fresh-125000/s1")
+    assert fdv.PRESETS["main_111899"]["phases"][1]["consumed_to"] == 111899      # the preset itself is unchanged

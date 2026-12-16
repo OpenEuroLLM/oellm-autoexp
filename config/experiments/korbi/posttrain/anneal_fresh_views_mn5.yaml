@@ -1,0 +1,62 @@
+# @package _global_
+# Fresh-document views of the main run's data stream (P0.2; scripts/posttrain/anneal/fresh_doc_views.py): replay the
+# main run's sampler up to aux.consumed_to (= the decay start: the anneal mix then trains on documents the run has
+# not seen) and write .idx views of the unconsumed documents of every shard (.bin hard-linked) under
+# data/v8ml-fresh${aux.out_tag}/s{1,3}; aux.kind=long writes the >= 32k-token documents only (G7_long_docs,
+# data/v8ml-fresh${aux.out_tag}-long). CPU (~2 GB of blend indices + one dataset index per task), the training image
+# for Megatron's sampler code; aux.ntasks tasks per node split the shards (--part / --nparts from SLURM_PROCID /
+# SLURM_NTASKS), a re-run resumes (shards with .fresh.json are skipped). [PENDING: the decay start; prepare only]
+#   cd $R/autoexp_<snapshot> && scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor \
+#       --monitor-state-dir $R/pool_state --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/<pool> \
+#       --config-name experiments/korbi/posttrain/anneal_fresh_views_mn5 --yes aux.consumed_to=<decay start> \
+#       [aux.kind=long] [aux.dry=--dry-run]
+# Then build the mixes on them: build_anneal_mix.py ... --path-map v8ml-stages/s3=v8ml-fresh${aux.out_tag}/s3
+# (and the spec's G7_long_docs glob -> v8ml-fresh${aux.out_tag}-long/s3).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: marenostrum_hybrid
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  consumed_to: 125000
+  kind: full                      # full | long
+  out_tag: ""                     # e.g. -125000 to keep views of several decay starts apart
+  min_doc_tokens: "${oc.eval:'32768 if \"${aux.kind}\" == \"long\" else 0'}"
+  out_suffix: "${oc.eval:'\"-long\" if \"${aux.kind}\" == \"long\" else \"\"'}"
+  dry: ""
+  ntasks: 8
+  time: "08:00:00"
+  hybrid_env: /gpfs/projects/ehpc533/users/korbip/hybrid_v019
+  sif: MegatronTraining-hybrid-ep_x86_64_202610161948.sif
+
+backend:
+  command: >-
+    python scripts/posttrain/anneal/fresh_doc_views.py --preset main --consumed-to ${aux.consumed_to}
+    --out-tag=${aux.out_tag} --min-doc-tokens ${aux.min_doc_tokens} --out-suffix=${aux.out_suffix} ${aux.dry}
+  env:
+    PYTHONPATH: ".:submodules/Megatron-LM"
+    OMP_NUM_THREADS: "4"
+
+job:
+  name: fresh_views_${aux.consumed_to}_${aux.kind}
+  base_output_dir: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/fresh_views/${aux.consumed_to}_${aux.kind}
+  est_steps: 1
+  est_step_time_s: 7200
+  metadata:
+    pool_priority: 5
+    pool_use_excluded_nodes: true
+  state_events: []
+
+slurm:
+  sbatch:
+    nodes: 1
+    ntasks_per_node: ${aux.ntasks}
+    time: ${aux.time}
+
+stage: fresh_views
+
+container:
+  image: ${aux.hybrid_env}/container/${aux.sif}

@@ -6,6 +6,8 @@ hard-linked, as scripts/datamix_v8/split_stages.py writes its stage views).
     # the main run at 111,899 (both phases, the cross-document packing plans of 51,000-111,899), on a CPU node
     # (~2 GB of blend indices + one dataset's index at a time; NOT on a login node: 300 s CPU limit)
     python scripts/posttrain/anneal/fresh_doc_views.py --preset main_111899 [--part i --nparts n] [--dry-run]
+    # the main run up to its decay start (2026-12-16 plan; typed job: anneal_fresh_views_mn5.yaml)
+    python scripts/posttrain/anneal/fresh_doc_views.py --preset main --consumed-to <decay start> [--out-tag -<start>]
     # any phase by hand (repeat --phase; keys as below)
     python scripts/posttrain/anneal/fresh_doc_views.py --data-cache-path <cache> \
         --phase "name=p2,datamix=<file>,seq=65536,gbs=1024,start=23691,end=236733,ref_dp=512,ref_mbs=1,\
@@ -79,6 +81,25 @@ PRESETS = {
         plans=[f"{PLANS}/q3e256_g51000"] + [f"{PLANS}/q3e128p2_g{k}000" for k in (61, 71, 81, 91, 101, 111)],
     ),
 }
+
+
+def main_preset(consumed_to: int, out_tag: str = "") -> dict:
+    """The main run consumed up to ``consumed_to`` (user 2026-12-16: the main run continues to its decay start; the
+    anneal mix's fresh views = the documents not consumed before the decay start). Phase 2's plans: q3e256 for
+    51k-61k, then the q3e128p2 window of every 10k start below ``consumed_to`` (the windows the main config lists;
+    check its packing_plan_path for a replaced window, e.g. a *_clash* variant, and pass --plans instead)."""
+    d = {k: v for k, v in PRESETS["main_111899"].items()}
+    phases = [dict(ph) for ph in d["phases"]]
+    phases[1]["consumed_to"] = int(consumed_to)
+    if out_tag:
+        for ph in phases:
+            ph["out_root"] = ph["out_root"].replace("/v8ml-fresh/", f"/v8ml-fresh{out_tag}/")
+    d["phases"] = phases
+    d["plans"] = [f"{PLANS}/q3e256_g51000"] + [f"{PLANS}/q3e128p2_g{k}000" for k in range(61, 1000, 10)
+                                              if k * 1000 < int(consumed_to)]
+    return d
+
+
 _INT_KEYS = ("seq", "gbs", "start", "end", "ref_dp", "ref_mbs", "ref_gbs", "consumed_to")
 
 
@@ -294,7 +315,10 @@ def run_phase(ph: dict, cache: str, plans: list[str], a) -> list[dict]:
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--preset", choices=sorted(PRESETS), default=None)
+    ap.add_argument("--preset", choices=sorted(PRESETS) + ["main"], default=None,
+                    help="main = the main run up to --consumed-to (the decay start)")
+    ap.add_argument("--consumed-to", type=int, default=0, help="--preset main: the main run's last consumed step")
+    ap.add_argument("--out-tag", default="", help="--preset main: write to v8ml-fresh<TAG>/ (e.g. -125000)")
     ap.add_argument("--phase", action="append", default=[], help="key=value,... (see the module doc)")
     ap.add_argument("--only-phase", default="", help="comma-separated phase names to run (default all)")
     ap.add_argument("--data-cache-path", default=None)
@@ -306,7 +330,11 @@ def main(argv=None):
     ap.add_argument("--nparts", type=int, default=int(os.environ.get("SLURM_NTASKS", 1)))
     ap.add_argument("--dry-run", action="store_true", help="replay and count, write nothing")
     a = ap.parse_args(argv)
-    preset = PRESETS[a.preset] if a.preset else {}
+    if a.preset == "main":
+        assert a.consumed_to > 23691, "--preset main needs --consumed-to <the decay start>"
+        preset = main_preset(a.consumed_to, a.out_tag)
+    else:
+        preset = PRESETS[a.preset] if a.preset else {}
     phases = [parse_phase(p) for p in a.phase] or [dict(p) for p in preset.get("phases", [])]
     if not phases:
         raise SystemExit("no phase (--preset or --phase)")
