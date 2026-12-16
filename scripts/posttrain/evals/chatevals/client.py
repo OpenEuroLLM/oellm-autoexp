@@ -186,6 +186,9 @@ class CompletionClient:
                 choices = sorted(out["choices"], key=lambda c: c.get("index", 0))
                 return {"samples": [{"text": c.get("text", ""),
                                      "finish_reason": c.get("finish_reason"),
+                                     # vLLM: the stop string / token id that ended it (None = EOS)
+                                     **({"stop_reason": c["stop_reason"]} if c.get("stop_reason") is not None
+                                        else {}),
                                      **({"token_ids": c["token_ids"]} if c.get("token_ids") is not None
                                         else {})} for c in choices],
                         "usage": out.get("usage", {})}
