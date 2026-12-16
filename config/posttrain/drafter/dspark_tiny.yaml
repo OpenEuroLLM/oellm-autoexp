@@ -46,6 +46,7 @@ serve:
   train_extra: "--enforce-eager --no-enable-chunked-prefill --max-num-batched-tokens 4096"
 tiny:
   train_minutes: 14
+  reuse_drafter: true        # a trained dspark_latest exists: only the serve + refit checks
   prompts: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/drafter/mtp2/prompts.json
   num_prompts: 48
   max_tokens: 128

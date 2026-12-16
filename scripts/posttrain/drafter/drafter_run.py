@@ -60,6 +60,10 @@ def image_argv(cmd: list[str], python: bool) -> list[str]:
 
 
 PROCS: list[subprocess.Popen] = []
+# the model switches vllm_server.sh sets (graph-safe mHC / Engram paths): for the offline LLM checks
+SERVE_ENV = {"OELLM_MHC_IMPL": "triton", "OELLM_LOCAL_EXPERT_LOAD": "1", "OELLM_ENGRAM_DECODE_IMPL": "batched",
+             "OELLM_FUSION_IMPL": "triton", "OELLM_ENGRAM_TABLES": "uva", "OELLM_DECODE_KERNELS": "triton",
+             "OELLM_DECODE_GRAPHS": "0"}
 
 
 def spawn(cmd: list[str], logf: Path, env: dict | None = None, python: bool = False) -> subprocess.Popen:
@@ -250,20 +254,21 @@ def stage_eval(a, cfg: dict, nodes: list[str], rank: int, deadline: float) -> in
 
 def stage_tiny(a, cfg: dict, nodes: list[str], rank: int, deadline: float) -> int:
     """Train on the tiny export (server GPU 0, trainer GPU 1), then vLLM none vs dspark with spec_decode_check.py."""
-    rc = stage_train(a, cfg, nodes, rank, min(deadline, time.time() + 60 * float(cfg.get("tiny", {}).get(
-        "train_minutes", 12))), tiny=True)
-    stop_procs()
-    if rc or STOP.is_set():
-        return rc
     t = cfg.get("tiny", {})
     name = a.tag or "dspark"
     drafter = Path(a.work) / "train" / name / "dspark_latest"
+    if not (t.get("reuse_drafter") and (drafter / "model.safetensors").exists()):
+        rc = stage_train(a, cfg, nodes, rank, min(deadline, time.time() + 60 * float(t.get("train_minutes", 12))),
+                         tiny=True)
+        stop_procs()
+        if rc or STOP.is_set():
+            return rc
     logs = Path(a.work) / "logs" / f"{name}_{a.rid}"
     run = ["python", "scripts/posttrain/infer/spec_decode_check.py", "run", "--model", a.model,
            "--prompts-file", t["prompts"], "--num-prompts", str(t.get("num_prompts", 48)), "--max-tokens",
            str(t.get("max_tokens", 128)), "--max-num-seqs", "16", "--max-batched", "2048", "--gpu-mem", "0.3",
            "--sampled", *shlex.split(t.get("check_extra", ""))]
-    env = {"CUDA_VISIBLE_DEVICES": "0"}
+    env = {"CUDA_VISIBLE_DEVICES": "0", **SERVE_ENV}
     for arm, extra in (("none", ["--spec", "none"]),
                        ("dspark", ["--spec", "dspark", "--draft-model", str(drafter), "--k",
                                    str(cfg["arch"]["block_size"]), "--spec-json",
