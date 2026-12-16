@@ -1868,6 +1868,33 @@ The handoff patch needs either the recompute-compatible redesign (§3.1) or reco
   - **Next:** GPTQ with 10x damping, clip search and ~4x the calibration tokens; keep / sensitivity on the RTN asym
     clip base; then the QAT decision (int4 fake-quant in BF16 at the end of the main run, recovers ~40 % at s3).
 
+- **2026-12-16, Q1b: calibrated int4 done properly** (same export and evaluation batches as Q1, reproduced to 4
+  digits; one node of e264 host003's buffer as pool run mn5-pool-e264.0491, 77 min;
+  `config/experiments/korbi/campaign_3b_hybrid_midtraining/q1b_int4_quant_probe_pool_mn5.yaml`, results in
+  `docs/campaign_3b_hybrid_midtraining_results/q1b_int4_v4b_105000/`). Calibration 4 x 16 x 2k per short domain
+  (655k tokens, ~9k per expert):
+
+  | arm (experts int4 asym g128, 43.6 GB) | mean ΔNLL | multilingual |
+  |---|---:|---:|
+  | RTN + clip search (Q1's best) | +0.0055 | +0.0124 |
+  | GPTQ, 1 % damping (4x data only) | +0.0051 | +0.0119 |
+  | GPTQ, 10 % damping | +0.0048 | +0.0116 |
+  | **GPTQ, 10 % damping + clip search** | **+0.0041** | +0.0097 |
+  | that + the 5 % most damaged experts per layer at FP8 (45.7 GB) | +0.0039 | +0.0096 |
+  | that + Engram int4 asym per row (45 GB instead of 85) | +0.0049 | +0.0099 (math +0.0066) |
+
+  - Q1's GPTQ loss was calibration overfit: 4x the tokens alone takes it below RTN; damping and clip search add the
+    rest. Calibrated int4 is ~25 % cheaper than the best RTN and below the 0.005 bar.
+  - Per 8-layer group (GPTQ best on that group only): +0.0003 / +0.0005 / +0.0008 / +0.0007 / +0.0009 / +0.0009 for
+    layers 0-7 ... 40-47 -- additive again (sum +0.0041). The deepest 16 layers at FP8 would save ~0.0018 for +13.5 GB
+    of experts (57 GB); FP8 for the 5 % most damaged experts saves only 0.0002 for +2.1 GB.
+  - Engram int4 adds +0.0009 on top (also additive), mostly math (+0.003).
+  - **Decision input:** post-training int4 of everything (experts GPTQ-calibrated, Engram per row) costs ~+0.005,
+    multilingual ~+0.01. QAT at the end of the main run is the remaining lever (recovered ~40 % at s3); a depth-mixed
+    layout (deepest layers at FP8) is the cheap PTQ alternative.
+  - The run needed no Slurm budget (pool buffer node); its GPTQ results (`gptq/gptq_asym128_clip_d0.1_<layer>.pt`,
+    packed int4 + scales + zeros) are a ready int4 expert checkpoint for the offload-engine kernel work.
+
 ## References
 
 - Soft-MTP: https://arxiv.org/abs/2610.38331 (code: github.com/JaydenTeoh/Soft-MTP)
