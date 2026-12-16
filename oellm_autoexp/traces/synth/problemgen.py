@@ -310,23 +310,27 @@ async def gen_tool(teacher, it: Mapping, u: Usage, sandbox) -> dict:
 async def run(teacher, aux, items: Sequence[Mapping], n: int | None = 20, seed: int = 0, skip: set = frozenset(),
               concurrency: int = 4, on_record=None, domain: str = "math", k: int = 3, min_agree: int = 2,
               **_) -> list[dict]:
-    """``domain``: math (items = seed problems with "prompt"), code, if, tool (no items needed)."""
+    """``domain``: math (items = seed problems with "prompt"), code / if / tool: topic items ({"id", "topic"
+    [, "level"]} / {"id", "theme"}, cool2t_items.py kind ``topics``) or, without items, topics from the seed."""
     rng = random.Random(seed)
     n = n or 20
     sandbox = _sandbox() if domain in ("code", "tool") else None
     if domain == "math":
         todo, fn = math_items(items, n, seed), lambda it: gen_math(teacher, it, Usage(), k, min_agree)
     elif domain == "code":
-        todo = [{"id": f"c{seed}_{i}", "topic": CODE_TOPICS[i % len(CODE_TOPICS)],
-                 "level": rng.choice(["easy", "medium", "medium", "hard"])} for i in range(n)]
+        todo = [dict(it) for it in items if it.get("topic")] or [
+            {"id": f"c{seed}_{i}", "topic": CODE_TOPICS[i % len(CODE_TOPICS)],
+             "level": rng.choice(["easy", "medium", "medium", "hard"])} for i in range(n)]
         fn = lambda it: gen_code(teacher, it, Usage(), sandbox)  # noqa: E731
     elif domain == "if":
         from .topics import TOPICS
 
-        todo = [{"id": f"i{seed}_{i}", "topic": rng.choice(TOPICS)} for i in range(n)]
+        todo = [dict(it) for it in items if it.get("topic")] or [
+            {"id": f"i{seed}_{i}", "topic": rng.choice(TOPICS)} for i in range(n)]
         fn = lambda it: gen_if(teacher, it, Usage())  # noqa: E731
     elif domain == "tool":
-        todo = [{"id": f"t{seed}_{i}", "theme": TOOL_THEMES[i % len(TOOL_THEMES)]} for i in range(n)]
+        todo = [dict(it) for it in items if it.get("theme")] or [
+            {"id": f"t{seed}_{i}", "theme": TOOL_THEMES[i % len(TOOL_THEMES)]} for i in range(n)]
         fn = lambda it: gen_tool(teacher, it, Usage(), sandbox)  # noqa: E731
     else:
         raise ValueError(domain)

@@ -37,7 +37,10 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
               skip: set = frozenset(), concurrency: int = 8, on_record=None, min_user_turns: int = 2,
               max_user_turns: int = 4, en_frac: float = 0.7, think_frac: float = 0.5,
               noise: Mapping | None = None, **_) -> list[dict]:
-    scen = [scenario(k, seed, en_frac, think_frac) for k in range((n or 100) + len(skip))]
+    # spec items (cool2t_items.py kind ``specs``, chat): {"id", "persona", "goal" | "task", "lang", "think",
+    # "topic"} are the scenarios; without items the scenarios come from the seed
+    scen = ([{**it, "id": str(it["id"])} for it in items if str(it["id"]) not in skip][: n or None] if items else
+            [scenario(k, seed, en_frac, think_frac) for k in range((n or 100) + len(skip))])
 
     async def one(sc):
         u = Usage()
@@ -45,8 +48,9 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
                                                   "seed": aux.seed(sc["id"], "user")},
                             extra_body={**aux.extra_body, **aux.think_off})
         persona = f"{sc['persona']}. You write in {lang_name(sc['lang'])}."
-        goal = (f"You {CHAT_TASKS[sc['task']]}. Pick a concrete, realistic situation that fits who you are, and "
-                f"ask follow-up questions or for changes based on the assistant's answers.")
+        topic = f" The topic: {sc['topic']}." if sc.get("topic") else ""
+        goal = (f"You {sc.get('goal') or CHAT_TASKS[sc['task']]}.{topic} Pick a concrete, realistic situation that "
+                f"fits who you are, and ask follow-up questions or for changes based on the assistant's answers.")
         system = sim.system(persona, goal)
         msgs: list[dict] = []
         users: list[str] = []
