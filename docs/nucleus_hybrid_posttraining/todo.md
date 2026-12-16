@@ -79,8 +79,8 @@ the loop that sets the synthetic-data priorities and the anneal mix, instead of 
   - DeepSeek-V4.1-Flash as the upper bound.
 
 **1.2 Three conditions per checkpoint**, because a pre-anneal base model is not chat-trained [me]
-- [ ] **(a) base:** few-shot / plain-prompt variants (MATH, GSM8K, MGSM, IFEval-raw, BFCL in prompt form).
-- [ ] **(b) chat template as is**, with and without a `<think>` prefill. This shows the think-first habit:
+- [x] **(a) base:** few-shot / plain-prompt variants (MATH, GSM8K, MGSM, IFEval-raw, BFCL in prompt form).
+- [x] **(b) chat template as is**, with and without a `<think>` prefill. This shows the think-first habit:
   today MATH500 is 22 % plain vs 62 % with the prefill.
 - [ ] **(c) after the adaptability probe:** 0.5B tokens of masked chat at constant 0.1× lr
   (`anneal_adapt_probe_mn5.yaml`, ~36 GPU-h).
@@ -100,7 +100,7 @@ the loop that sets the synthetic-data priorities and the anneal mix, instead of 
 | safety | XSTest (both modes) | over-refusal on the synthetic edgy prompts (held out) |
 
 **1.4 Failure taxonomy** [me]
-- [ ] Classify every failed item automatically: programmatic checks first, then a judge from a different family
+- [x] Classify every failed item automatically: programmatic checks first, then a judge from a different family
   than the teacher (GLM). Classes:
   - format (no `</think>`, wrong tool JSON, missing stop);
   - instruction violation (which constraint);
@@ -112,12 +112,12 @@ the loop that sets the synthetic-data priorities and the anneal mix, instead of 
   - over-refusal;
   - truncation;
   - loop.
-- [ ] Per class, report frequency × (fixable by data?) and the matching data block / generator.
-- [ ] **Output:** `blind_spots.md` with a ranked list (class → block → target kept tokens), refreshed after every
+- [x] Per class, report frequency × (fixable by data?) and the matching data block / generator.
+- [x] **Output:** `blind_spots.md` with a ranked list (class → block → target kept tokens), refreshed after every
   micro-anneal.
 
 **1.5 Infrastructure fixes this needs** (from [posttraining_improvement.md](posttraining_improvement.md)) [me]
-- [ ] Chat-suite runs on MN5 pool hosts, with the decode path using the chat view of the export (a decode attempt
+- [x] Chat-suite runs on MN5 pool hosts, with the decode path using the chat view of the export (a decode attempt
   failed without a chat template).
 - [ ] Explicit scheduler budget for scoring: 8,192 tokens per GPU (4× faster than the old default); test 32k per
   node.
@@ -130,6 +130,8 @@ the loop that sets the synthetic-data priorities and the anneal mix, instead of 
   - both EOS ids in the served export.
 - [ ] Judge calibration: the 300-500 human-labelled pairs on the [Judge Calibration Bench](https://claude.ai/artifact/M7Yo3Lpfau6HcYoZBxFdBg)
   before any judge-based selection. [you: who labels]
+
+**Status 2026-12-16** ([blind_spots.md](blind_spots.md)): harness, taxonomy and the first segment are done. amb_115000 base + chat and Qwen3.5 chat are measured (20 GPU-h). Still open: think / nothink, 110000, Qwen3-2507 and Qwen4 (needs a newer vLLM). The judge pass and τ²-bench are deferred (no node capacity). The judge-only 1.1 and 1.5 items stay open.
 
 **Compute:** (a)+(b) on 115000 and three references is one pool run per model, ~1-2 node-h each with the
 measured budgets; (c) as above.

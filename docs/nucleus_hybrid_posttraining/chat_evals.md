@@ -233,3 +233,13 @@ until the GPU has `VLLM_GPU_MEM` free (commit 9b337e6a).
 - the remaining MATH failures are wrong values; `math_verify` 0.9 is used on MN5 (`pylibs_flag`);
 - IFEval strict vs loose behaves as in lm-eval: the gap is 3–4 points, and the most failed instructions are no_comma, forbidden_words and number_words;
 - LiveCodeBench failures are wrong answers (119), runtime errors and time limits, with no sandbox or harness errors.
+
+## 8. Capability eval (capeval) on top of this harness
+
+See [`blind_spots.md`](blind_spots.md) (2026-12-16). It adds:
+- **Suite and conditions:** suite `config/eval_tasks/capeval_v1.yaml` with the conditions base, chat, think-prefill and nothink.
+- **New tasks:** GSM8K, MGSM few-shot, IFBench, Multi-IF, SQuAD v2, CoQA, XSTest, modeflag, BFCL multi-turn, our held-out tool environments, planning and pi_coding.
+- **Renderer options:** prefill, mode flag and template kwargs. A template that opens `<think>` itself is parsed as a prefill.
+- **Per-sample hygiene:** Rep24 loops, and the answer and reasoning language.
+- **Pool driver:** `capeval_run.py`, with synthgen's guard and yield, one node, priority 5.
+- **Launch:** `chat_launch.py config/evals/capeval_mn5.yaml` (`runner: capeval`).
