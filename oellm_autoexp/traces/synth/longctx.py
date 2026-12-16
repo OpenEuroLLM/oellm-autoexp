@@ -3,7 +3,7 @@ a reasonable length (no RULER templates, no 1-token answers, no document echoes)
 
 Documents: long PDFs from FinePDFs (ODC-BY; the pretraining source of G1 / G7) in English and EU languages,
 8k-56k tokens so a conversation (document + 2-3 questions + answers) fits one 64k sequence. :func:`fetch_finepdfs_docs`
-range-reads one row group per parquet file (no full shard download). Other licence-clean long documents
+range-reads row groups of the parquet files (no full shard download; FinePDFs or FinePDFs-Edu at a pinned revision). Other licence-clean long documents
 (Wikipedia articles from the netem store, public-domain books) fit the same ``{"id", "text", "lang"}`` items.
 
 Per document:
@@ -33,36 +33,88 @@ FINEPDFS_LANG = {"eng_Latn": "en", "deu_Latn": "de", "fra_Latn": "fr", "spa_Latn
                  "nld_Latn": "nl", "pol_Latn": "pl", "por_Latn": "pt", "swe_Latn": "sv", "ces_Latn": "cs"}
 
 
+FINEPDFS_REPO = "HuggingFaceFW/finepdfs"
+# FinePDFs-Edu (the top 10 % of FinePDFs by the edu classifier): ~10 docs per row group pass the default filter
+# (8k-56k tokens, not truncated, mean edu >= 2) against ~1 in FinePDFs, so 3,000 docs read ~300 row groups
+FINEPDFS_EDU_REPO = "HuggingFaceFW/finepdfs-edu"
+
+
 def fetch_finepdfs_docs(lang: str, n: int, min_tokens: int = 8000, max_tokens: int = 56000, min_edu: float = 2.0,
-                        files: int = 2, seed: int = 0) -> Iterator[dict]:
+                        files: int = 2, seed: int = 0, repo: str = FINEPDFS_REPO, revision: str | None = None,
+                        rounds: int = 1, skip_ids: set | None = None) -> Iterator[dict]:
     """Up to ``n`` documents of FinePDFs ``lang`` (e.g. eng_Latn) with token_count in range, not truncated, a
-    mean FineWeb-Edu score >= min_edu; reads one random row group of each of the first ``files`` train files."""
+    mean FineWeb-Edu score >= min_edu. Reads one random row group of each of the first ``files`` train files
+    per round (``rounds`` passes, no row group twice); the metadata columns first, the text only of row groups
+    with a new candidate. ``repo`` / ``revision`` pin the dataset (FinePDFs or FinePDFs-Edu); ids in
+    ``skip_ids`` are skipped and not counted (resume an append-only file)."""
     import pyarrow.parquet as pq
     from huggingface_hub import HfFileSystem
 
+    import time
+
     fs = HfFileSystem()
     rng = random.Random(stable_hash(seed, lang))
+    root = f"datasets/{repo}{'@' + revision if revision else ''}/data/{lang}/train"
+    paths = sorted(p for p in fs.ls(root, detail=False) if p.endswith(".parquet"))[:files]
+    meta_cols = ("id", "token_count", "is_truncated", "fw_edu_scores")
+    skip = set(skip_ids or ())
+    seen_rg: set = set()
+    num_rgs: dict = {}
+
+    def read(path, rg, cols):
+        # HF range reads fail transiently (closed client, 5xx): retry with a fresh file system
+        nonlocal fs
+        for attempt in range(6):
+            try:
+                pf = pq.ParquetFile(fs.open(path, block_size=8 << 20))
+                num_rgs[path] = pf.metadata.num_row_groups
+                if rg is None:
+                    return None
+                names = pf.schema_arrow.names
+                return pf.read_row_group(rg, columns=[c for c in cols if c in names]).to_pylist()
+            except Exception:  # noqa: BLE001
+                if attempt == 5:
+                    raise
+                time.sleep(min(60, 5 * 2 ** attempt))
+                fs = HfFileSystem(skip_instance_cache=True)
+
     got = 0
-    for k in range(files):
-        path = f"datasets/HuggingFaceFW/finepdfs/data/{lang}/train/000_{k:05d}.parquet"
-        pf = pq.ParquetFile(fs.open(path, block_size=8 << 20))
-        rg = rng.randrange(pf.metadata.num_row_groups)
-        cols = [c for c in ("text", "id", "url", "token_count", "is_truncated", "fw_edu_scores")
-                if c in pf.schema_arrow.names]
-        tb = pf.read_row_group(rg, columns=cols).to_pylist()
-        rng.shuffle(tb)
-        for r in tb:
-            tc = r.get("token_count") or len(r["text"]) // 4
-            edu = r.get("fw_edu_scores") or []
-            edu_mean = sum(edu) / len(edu) if edu else 0.0
-            if not (min_tokens <= tc <= max_tokens) or r.get("is_truncated") or edu_mean < min_edu:
+    for _ in range(rounds):
+        for path in paths:
+            if path not in num_rgs:
+                read(path, None, ())
+            free = [g for g in range(num_rgs[path]) if (path, g) not in seen_rg]
+            if not free:
                 continue
-            yield {"id": f"finepdfs:{lang}:{r['id']}", "text": r["text"], "url": r.get("url"), "token_count": tc,
-                   "lang": FINEPDFS_LANG.get(lang, lang[:2]), "edu": round(edu_mean, 2),
-                   "licence": "odc-by (FinePDFs)", "source": f"finepdfs_{lang}", "file": path, "row_group": rg}
-            got += 1
-            if got >= n:
-                return
+            rg = rng.choice(free)
+            seen_rg.add((path, rg))
+            meta = read(path, rg, meta_cols)
+            keep = []
+            for i, r in enumerate(meta):
+                tc = r.get("token_count") or 0
+                edu = r.get("fw_edu_scores") or []
+                edu_mean = sum(edu) / len(edu) if edu else 0.0
+                if not (min_tokens <= tc <= max_tokens) or r.get("is_truncated") or edu_mean < min_edu:
+                    continue
+                keep.append((i, tc, edu_mean))
+            order = list(range(len(keep)))
+            rng.shuffle(order)
+            keep = [keep[j] for j in order]
+            doc_id = lambda i: f"finepdfs:{lang}:{meta[i]['id']}"  # noqa: E731
+            if not any(doc_id(i) not in skip for i, _, _ in keep):
+                continue
+            text = read(path, rg, ("text", "url"))
+            for i, tc, edu_mean in keep:
+                if doc_id(i) in skip:
+                    continue
+                yield {"id": doc_id(i), "text": text[i]["text"], "url": text[i].get("url"), "token_count": tc,
+                       "lang": FINEPDFS_LANG.get(lang, lang[:2]), "edu": round(edu_mean, 2),
+                       "licence": "odc-by (FinePDFs; CommonCrawl terms of use)",
+                       "source": f"{repo.split('/')[-1].replace('-', '_')}_{lang}", "repo": repo,
+                       "revision": revision, "file": path, "row_group": rg}
+                got += 1
+                if got >= n:
+                    return
 
 
 QUESTIONS = """Below is a long document. Write {k} questions a reader might ask an assistant about it.

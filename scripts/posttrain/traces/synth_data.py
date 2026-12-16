@@ -281,7 +281,7 @@ def cmd_lc_docs(a):
     n = 0
     for lang in a.langs:
         for d in fetch_finepdfs_docs(lang, a.per_lang, a.min_tokens, a.max_tokens, a.min_edu, a.files,
-                                     a.seed):
+                                     a.seed, repo=a.repo, revision=a.revision, rounds=a.rounds):
             append_jsonl(a.out, d)
             n += 1
     print(n, "docs ->", a.out)
@@ -366,7 +366,10 @@ def main(argv=None):
     p.add_argument("--min-tokens", type=int, default=8000)
     p.add_argument("--max-tokens", type=int, default=56000)
     p.add_argument("--min-edu", type=float, default=2.0)
-    p.add_argument("--files", type=int, default=2, help="parquet files per language (one row group each)")
+    p.add_argument("--files", type=int, default=2, help="parquet files per language (one row group each per round)")
+    p.add_argument("--rounds", type=int, default=1, help="row groups per file")
+    p.add_argument("--repo", default="HuggingFaceFW/finepdfs", help="or HuggingFaceFW/finepdfs-edu")
+    p.add_argument("--revision", default=None, help="pin the dataset revision (commit sha)")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_lc_docs)
