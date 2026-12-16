@@ -7,7 +7,7 @@
 #   R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_fp4
 #   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
 #     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
-#     -C $S/config --config-name experiments/korbi/posttrain/fp4_serving_mn5 aux.tag=a aux.phases=tests,kernel,q4eval --yes
+#     -C $S/config --config-name experiments/korbi/posttrain/fp4_serving_mn5 aux.tag=a 'aux.phases="tests,kernel,q4eval"' --yes
 #   # the 84B serving arms (needs the q4eval tokens for the logprob comparison):
 #   ... aux.tag=serve aux.phases=serve aux.time=04:00:00
 #
@@ -57,5 +57,6 @@ slurm:
   sbatch:
     nodes: ${aux.nodes}
     time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
 
 stage: posttrain
