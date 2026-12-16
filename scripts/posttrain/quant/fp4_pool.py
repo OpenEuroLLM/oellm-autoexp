@@ -85,7 +85,7 @@ def phase_kernel(a, work: Path) -> dict:
     for e in a.kernel_experts.split(","):
         out = work / f"bench_E{e}.json"
         rc = run(py(["scripts/posttrain/quant/fp4_moe_bench.py", "--experts", e, "--ms", a.kernel_ms,
-                     "--formats", a.formats] + (["--tune"] if a.tune else []) + ["--out", str(out)]),
+                     "--formats", a.formats, "--qat-cost"] + (["--tune"] if a.tune else []) + ["--out", str(out)]),
                  work / f"bench_E{e}.log", {"CUDA_VISIBLE_DEVICES": "0"}, timeout=3600)
         res[e] = rc
     return res

@@ -53,6 +53,7 @@ def main() -> None:
     ap.add_argument("--ms", default="1,4,16,64,128,256,512,1024")
     ap.add_argument("--formats", default="nvfp4m,mxfp4")
     ap.add_argument("--tune", action="store_true", help="also time FP4_CANDIDATES")
+    ap.add_argument("--qat-cost", action="store_true", help="time Megatron's fake quantization of the stacks")
     ap.add_argument("--out", default="")
     a = ap.parse_args()
 
@@ -142,6 +143,31 @@ def main() -> None:
                   f"  | max rel err vs own bf16 {max(row['err'].values()):.2e}" +
                   (f"  | tuned {json.dumps(row.get('tuned'))}" if a.tune else ""), flush=True)
             res["rows"].append(row)
+    if a.qat_cost:  # Megatron's QAT fake quantization of this rank's expert bucket (torch reference path)
+        import importlib.util
+        import sys
+        from pathlib import Path
+
+        path = Path(__file__).resolve().parents[3] / "submodules/Megatron-LM/megatron/core/quantization/int4_fake_quant.py"
+        spec = importlib.util.spec_from_file_location("int4_fake_quant", path)
+        fq = importlib.util.module_from_spec(spec)
+        sys.modules["int4_fake_quant"] = fq
+        spec.loader.exec_module(fq)
+        res["qat_ms"] = {}
+        for fmt in [f for f in a.formats.split(",") if f] + ["q4_k"]:
+            def qat(fmt=fmt):
+                for w in (w1, w2):
+                    fq.fake_quant_(w.clone(), fmt)
+            qat()
+            torch.cuda.synchronize()
+            s, e = torch.cuda.Event(True), torch.cuda.Event(True)
+            s.record()
+            for _ in range(3):
+                qat()
+            e.record()
+            torch.cuda.synchronize()
+            res["qat_ms"][fmt] = round(s.elapsed_time(e) / 3, 1)
+        print(f"QAT fake quant of {E} experts (w13 + w2, incl. a clone), ms: {res['qat_ms']}", flush=True)
     if a.out:
         json.dump(res, open(a.out, "w"), indent=1)
 
