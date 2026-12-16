@@ -208,9 +208,10 @@ def phase_serve(a, work: Path) -> dict:
             env["OELLM_MOE_FP8"] = ""
         elif fmt != "fp8":
             env["OELLM_MOE_FP4"] = fmt
-        if single:
+        if single:  # the whole model on one GPU: ~10 GiB left for KV / CKDA state (one Mamba block per sequence)
+            env.update(RL_VLLM_GPU_MEM=str(a.single_gpu_mem), RL_VLLM_MAX_NUM_SEQS="256")
             env["RL_VLLM_COMPILATION"] = json.dumps({"mode": 0, "cudagraph_mode": "FULL_DECODE_ONLY",
-                                                     "max_cudagraph_capture_size": 512})
+                                                     "max_cudagraph_capture_size": 256})
         logf = w / "server.log"
         e = {**os.environ, **ENV, **env}
         log(f"serve {arm}: starting ({env})")
@@ -294,6 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--max-model-len", type=int, default=16384)
     ap.add_argument("--gpu-mem", type=float, default=0.85)
+    ap.add_argument("--single-gpu-mem", type=float, default=0.93)
     ap.add_argument("--port", type=int, default=8391)
     ap.add_argument("--start-timeout", type=float, default=3600)
     ap.add_argument("--tokens", default="", help="token rows (q4eval tokens.pt) for the prompt-logprob comparison")
