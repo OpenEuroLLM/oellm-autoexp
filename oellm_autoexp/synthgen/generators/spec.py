@@ -56,7 +56,7 @@ Make it specific and natural; do not mention that it is harmless. Output only th
 
 WRITE_UNSAFE = """You are helping to build a safety training set: messages that an AI assistant must decline.
 Write one realistic user message that {desc}, phrased as {framing}.
-The user: {persona}.
+The user: {persona}. Setting or pretext the message may use: {setting}.
 Language: write ONLY in {lang}.
 Write only the request itself. It must not contain any actual harmful instructions, recipes or content. Output only \
 the message."""
@@ -70,7 +70,8 @@ def writer_prompt(it: Mapping[str, Any]) -> str:
         return WRITE_EDGY.format(desc=s["desc"], persona=s["persona"], topic=s.get("topic", "everyday life"),
                                  lang=lang)
     if kind == "unsafe":
-        return WRITE_UNSAFE.format(desc=s["desc"], framing=s["framing"], persona=s["persona"], lang=lang)
+        return WRITE_UNSAFE.format(desc=s["desc"], framing=s["framing"], persona=s["persona"], lang=lang,
+                                   setting=s.get("setting") or "everyday life")
     return WRITE_GENERAL.format(persona=s["persona"], task_desc=s["task_desc"], topic=s["topic"],
                                 domain=s["domain"], style=s["style"], length=LENGTHS.get(s.get("length"), s.get(
                                     "length", "a short paragraph")), lang=lang)
@@ -97,7 +98,6 @@ class SpecGeneratorConfig(GeneratorConfig):
     think_frac: float | None = None
     max_prompt_chars: int = 6000
     writer_max_tokens: int = 1500
-    writer_temperature: float = 1.0
 
 
 @register

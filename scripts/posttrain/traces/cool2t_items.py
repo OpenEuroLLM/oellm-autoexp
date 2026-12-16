@@ -400,7 +400,7 @@ def spec_items(pc: dict, chunk: int, chunks: int, seed: int):
         elif kind == "unsafe":
             cat = rng.choice(sorted(tx["unsafe"]))
             spec = {"kind": "unsafe", "category": cat, "desc": tx["unsafe"][cat], "persona": persona,
-                    "framing": rng.choice(tx["unsafe_framings"])}
+                    "framing": rng.choice(tx["unsafe_framings"]), "setting": f"{topic} ({dom})"}
             it = {"id": iid, "spec": spec, "lang": lang}
         else:
             task = rng.choice(tasks)
@@ -426,15 +426,17 @@ def topic_items(pc: dict, chunk: int, chunks: int, seed: int):
         dom = rng.choice(doms)
         topic = rng.choice(tx["domains"][dom])
         iid = f"{what}/{seed}/{k}"
+        # 480 topics alone repeat after a few hundred items: the asker's role (98) widens every kind
+        role = rng.choice(tx["roles"])
         if what == "code":
             from oellm_autoexp.traces.synth.problemgen import CODE_TOPICS
 
-            it = {"id": iid, "topic": f"{rng.choice(CODE_TOPICS)} (a task set in {dom}: {topic})",
-                  "level": rng.choice(["easy", "medium", "medium", "hard"])}
+            it = {"id": iid, "topic": f"{rng.choice(CODE_TOPICS)} (a task set in {dom}: {topic}, as a {role} "
+                                      f"might need it)", "level": rng.choice(["easy", "medium", "medium", "hard"])}
         elif what == "tool":
-            it = {"id": iid, "theme": f"{topic} ({dom})"}
+            it = {"id": iid, "theme": f"{topic} ({dom}), data a {role} would work with"}
         else:   # if / premise
-            it = {"id": iid, "topic": f"{topic} ({dom})"}
+            it = {"id": iid, "topic": f"{topic} ({dom}), asked by {_persona(rng, tx)}"}
         it["licence"] = pc.get("licence")
         yield it, {"group": what, "lang": "en", "text": None, "key": content_key({k2: v for k2, v in it.items()
                                                                                     if k2 != "id"})}
