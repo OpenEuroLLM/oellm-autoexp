@@ -55,7 +55,8 @@ def image_argv(cmd: list[str], python: bool) -> list[str]:
     inner = f'cd {shlex.quote(str(ROOT))} && source {SETUP} >/dev/null && exec ' + (
         '"$INFER_PY" "$@"' if python else '"$@"')
     sing = pt.pick_singularity() or "singularity"
-    return [sing, "exec", "--nv", "-B", "/gpfs", str(pt.SIF), "bash", "-c", inner, "bash", *cmd]
+    return [sing, "exec", "--nv", "-B", "/gpfs", str(pt.SIF), "bash", "-c", inner, "bash",
+            *(cmd[1:] if python else cmd)]
 
 
 PROCS: list[subprocess.Popen] = []
