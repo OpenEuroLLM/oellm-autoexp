@@ -208,8 +208,13 @@ measured budgets; (c) as above.
     `cool2t_genfleet_mn5`. Recommendation: A, generate first (wall ≈ 11-14 days, ends ≈ 11.2-11.6T).
   - [ ] [you] licence scope of the views (clean only, or with Cascade-2 / SWE-ZERO / gpt-oss sets); re-render the
     clean non-ChatML sets (~77B); drop the truncated / empty-prompt sets from G4; the decay start.
-  - [ ] [me / others] `build_anneal_mix.py` masked-view support; fleet plan S00-S63 + "yield only" guard in
-    `synthgen_run.py`; masked views over the fresh views.
+  - [x] `build_anneal_mix.py` masked views (`--view-scope clean|all`, arms `cool2t_early/late`, ramp `cool2t`;
+    ledger = builder exactly on MN5); fleet plan `cool2t_fleet.yaml` sharded S00-S63 (+ merge); `synthgen_run.py
+    --placement yield_only`; masked-view job `anneal_masked_views_mn5` (dry-run only) (*12-16; cooldown_2t_plan.md §7*).
+  - [ ] [after the decay start] fresh views (`anneal_fresh_views_mn5 aux.out_tag=-<start>`) -> masked views
+    (`anneal_masked_views_mn5 aux.fresh_tag=-<start>`) -> `build_anneal_mix.py --ramp cool2t --check-exists`.
+  - [ ] fleet item pools for ~140B kept (today: tranche-1 pools, ~0.5B); re-render job for the clean non-ChatML sets
+    (needs downloads + a G4->CH replace rule in the builder; §7.4).
 - [ ] **4.1 Anneal length × chat share** [you]. They are coupled through the chat pool:
   - 250B at CH 10 % or 500B at CH 5 % ≈ 7-9B generated tokens;
   - 500B at CH 10 % ≈ 34B.

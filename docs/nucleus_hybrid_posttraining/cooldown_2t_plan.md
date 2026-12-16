@@ -281,12 +281,113 @@ Order of work for A:
    - Drop or down-weight both in the decay's G4, not only in CH.
    - Runaway reasoning (> 12k tokens) is 13-66 % of several Nemotron sets: keep (64k sequences) or apply the hub's
      48k-character drop?
-4. **`build_anneal_mix.py` does not implement `masked_views` yet.** Only the ledger models it. The mix builder needs
-   the same move: per-source CH extras on `v8ml-fresh-masked/s3/<source>` and G4 without them.
-5. **Fleet prerequisites** (not my files):
-   - a synthgen plan `config/posttrain/synthgen/cool2t_fleet.yaml` with parts S00-S63 (item shards per server);
-   - a "yield only" guard mode in `synthgen_run.py`. Today the placement guard exits on the healthy nodes a 128-node
-     main run frees; with the main run on 128 of 264 nodes it keeps ≥ 136. `aux.guard_flags` is empty until then, so
-     the fleet exits safely.
+4. ~~`build_anneal_mix.py` does not implement `masked_views` yet.~~ Done 12-16 (§7).
+5. ~~Fleet prerequisites: a sharded plan S00-S63 and a "yield only" guard mode.~~ Done 12-16 (§7). Still open: the
+   item pools of the fleet plan are tranche-1 scale (~0.5B kept); the cooldown needs ~250x more items per category.
 6. The CH block weights, 17 % / 27 %, and the 0.70 switch are planning values. They are not fitted (micro-arm readouts).
 7. The decay start (A: the end of the 128-node constant segment) and the moment of the switch to 128 nodes.
+
+## 7. Prerequisites: implementation status (2026-12-16, evening)
+
+| prerequisite | status | where |
+|---|---|---|
+| mix builder: G4 ChatML sets as masked views in CH (licence scope switch, no double counting, epoch caps, manifest) | **done** (5bb3c235) | `build_anneal_mix.py` (spec `masked_views`, arm `masked_views`, `--view-scope clean\|all`, `--view-path-map`, `--audit`); arms `cool2t_early` / `cool2t_late`, ramp `cool2t` in `anneal_groups_v1.yaml` |
+| ledger = builder | **done** | `token_ledger.py` uses the builder's selection / move functions; its "today" split pins the view fraction like the builder |
+| masked views job (mask_chatml_shards.py over the fresh views of the chosen sets) | **done, dry-run only** | `build_masked_views.py`, job `anneal_masked_views_mn5.yaml` (guarded pool run, `aux.fresh_tag`, `aux.scope`, `aux.dry=--dry-run`) |
+| generation plan sharded into 64 parts | **done** (7e29d860) | synthgen `shards` / `part: shards`, merge, `config/posttrain/synthgen/cool2t_fleet.yaml`; synthgen_unification.md §10.6 |
+| "yield only" guard mode | **done** (8c43f37d) | `synthgen_run.py --placement excluded_only\|yield_only` (default excluded_only); `cool2t_genfleet_mn5 aux.placement`; synthgen_mn5.md §1 |
+| re-render of the licence-clean non-ChatML sets (§6.2) | **not done** (§7.4) | |
+| item pools for ~140B kept tokens | **open** | the fleet plan runs on tranche-1 pools (~0.5B kept) |
+
+### 7.1 The masked views in the builder
+
+- **Selection** (`select_view_sources`): ChatML token share ≥ 0.5 in the audit.
+  - `clean`: registry decision ok / ok_attribution.
+  - `all`: every decision except exclude / text.
+  - Minus `masked_views.exclude` (Nemotron-Competitive-Programming-v1 in both scopes); or an explicit `sources` list.
+- **Move**: the moved sets leave G4. G4 loses their base weight's part of its share, and the freed share goes pro rata
+  to the other non-fixed groups with a share > 0 (fixed = the arm's fixed groups + the groups its `shares` sets).
+  This is the ledger's model.
+- **Views**: per set, its base shards mapped by `--view-path-map` (default `v8ml-stages/s3=v8ml-fresh-masked/s3`;
+  for the decay `v8ml-stages/s3=v8ml-fresh-<start>-masked/s3`). Named `CHv:<set>`.
+  - They take `fraction` of CH (per scope: `{clean: 0.42, all: 0.55}` early, `{clean: 0.30, all: 0.40}` late), or
+    all of CH if no other chat block exists yet. The other existing CH blocks share the rest by their fractions.
+  - Split by usable tokens: view shard tokens × the audit's usable / view-token ratio (marin-ot4-math: 0.14).
+  - `CH_v8_sft_masked` (the same documents) is dropped. Cap: `masked_views.max_epochs` = 2 on usable tokens (joint
+    over a `--ramp`).
+  - Missing view files are an error unless `--no-tokens`.
+- **Manifest**: `masked_views` = scope, fraction, split, moved sets, exclude, path map, usable ratios, audit path +
+  sha256.
+- `--all-arms` skips arms with views (they are built by `--arm` / `--ramp`), so the micro-arm builds are unchanged.
+- Build for the decay (after the fresh + masked views exist):
+  `build_anneal_mix.py --spec config/posttrain/anneal_groups_v1.yaml --ramp cool2t --anneal-tokens 2e12
+  --view-scope clean --view-path-map v8ml-stages/s3=v8ml-fresh-<start>-masked/s3
+  --path-map v8ml-stages/s3=v8ml-fresh-<start>/s3 --check-exists --out-dir ...`
+
+### 7.2 Fleet sharding and placement
+
+- `cool2t_fleet.yaml`: `shards: 64`, 11 tasks with `part: shards`.
+  - Server k (`cool2t_genfleet_mn5 aux.server=k`) serves shard S<k> of every task.
+  - Item shard = a hash of the item id. The 64 shards partition each task's first `target` items.
+  - Outputs go to `<out_root>/<task>/shards/S<k>/`. Every shard resumes on its own.
+  - `synthgen.py shards` reports progress. `synthgen.py merge` (or `synthgen_export.py --parts shards`) builds
+    `<task>/<stem>.jsonl` plus a `_merged.json` summary.
+- `aux.placement=yield_only` only while the main run trains on 128 nodes. The default `excluded_only` makes a fleet
+  run on healthy nodes exit at once.
+
+### 7.3 Tests and checks
+
+Local CPU tests (workstation, 12-16):
+- `tests/unit/test_mix_views.py`: 7 tests. They cover the clean scope (no double counting: the stage shards of a
+  moved set are not in the mix), the `all` scope with its own fraction, and missing view files. Also: a view over its
+  cap publishes nothing, `--no-tokens`, the selection rules, and the view build job (dry run, refusal of a missing
+  fresh view, build, the builder reading the view).
+- **Ledger and builder agree** on the sampled tokens of every group / source / block, for both scopes
+  (`test_ledger_and_builder_agree`).
+- With `test_build_anneal_mix.py` + `test_token_ledger.py`: 21 passed.
+- `tests/unit/synthgen/` 75 passed (9 new sharding tests); `tests/unit/traces/test_synthgen_run.py` 8 passed
+  (2 new placement tests); `test_synthgen_export.py` 1 passed.
+
+On MN5 (login node, snapshot `autoexp_coolprep` = 7e29d860, CPU only, nothing submitted):
+- `build_anneal_mix.py --ramp cool2t --no-tokens --anneal-tokens 2e12 --view-scope clean|all`. G5 / G7 have no data
+  yet, so the builder refuses their shares; they got stand-in shard globs in a scratch copy of the spec (weights only).
+  The builder's mixes against the ledger's `ledger_v1_cool2t.json`:
+
+  | scope / phase | moved sets | max \|group share diff\| | max \|view split diff\| | G4 | views / CH |
+  |---|---:|---:|---:|---:|---:|
+  | clean early | 6 (= ledger) | 8e-17 | 2e-11 | 15.07 % | 0.42 |
+  | clean late | 6 | 8e-17 | 2e-11 | 12.94 % | 0.30 |
+  | all early | 17 (= ledger) | 8e-17 | 3e-12 | 10.55 % | 0.55 |
+  | all late | 17 | 8e-17 | 3e-12 | 9.07 % | 0.40 |
+
+  Outputs: `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/ledger/coolprep_check/{clean,all}/`.
+- `build_masked_views.py --dry-run --count-tokens --fresh-tag=-125000` (12 s, 19 s CPU each):
+  - clean: 6 sets / 6 view prefixes (Cascade-SFT Stage-1 30.7B, Stage-2 38.3B, hermes 0.4B, marin-ot4 code 7.1B /
+    math 24.6B / science 2.0B);
+  - all: 17 sets / 21 prefixes.
+  - Stage-view tokens = the audit's view tokens. 0 fresh views exist (the decay start is not set).
+  - Plans: `coolprep_check/masked_views_plan_{clean,all}.json`.
+- Note: the clean scope moves the marin-ot4 math / code sets, whose truncated traces (84 / 94 %) get weight 0 in
+  their views. They are thereby out of the decay entirely: G4 loses them, and their views carry only the 3.4 / 0.3B
+  intact documents. That answers §6.3 for these two sets.
+- Renders (`run_autoexp --dry-run --dry-run-root`):
+  - `anneal_masked_views_mn5 aux.dry=--dry-run`: 1 node, acc_xehpc, `synthgen_run.py --wrap --` around the image
+    python;
+  - `cool2t_genfleet_mn5 aux.placement=yield_only`: 64 jobs, part S07 = `--part S07 ... --placement yield_only`.
+
+Not tested:
+- the mask build at scale (time per 100B tokens unknown; `mask_chatml_shards.py` has run on test shards only);
+- a sharded plan in a real pool run;
+- `--placement yield_only` against a live pool.
+
+### 7.4 Not done / open
+
+- **Re-render of the licence-clean non-ChatML sets (§6.2, ~77B)**: not prepared. What it needs:
+  - Only openthoughts-4-code-qwen3-32b-32k has its HF copy on MN5 (`v8_sources/hf/laion`; tokenize_gt.py already
+    renders it as a ChatML pair). OpenThoughts3-1.2M, openthoughts3-glm4.7, OpenScience, AceReason-1.1-SFT and
+    OmniThought ×2 must be downloaded on the workstation (disk is tight) and transferred.
+  - Field mappings: new `tokenize_gt.py` SOURCES entries under new names, e.g. `<set>-chatml`.
+  - Then `mask_chatml_shards.py`.
+  - The builder needs a "replace" rule: the re-rendered set enters CH and its text copy leaves G4, as with the
+    masked views. Today a CH extra would double count.
+- Item pools for the cooldown volume (the fleet plan's targets); the user's decisions in §6.1 / §6.3 / §6.6 / §6.7.

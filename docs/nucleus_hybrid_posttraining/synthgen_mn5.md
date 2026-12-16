@@ -46,6 +46,15 @@ gets SIGTERM, then SIGKILL after 60 s). Since 12-16 (f0e296b5) all `teacher_benc
 `synth_gen_mn5.yaml` run under it, at `pool_priority: 3` instead of 500 (it takes effect once `autoexp_ptraces`
 is re-synced; the runs already queued or running from the old snapshot are unchanged).
 
+**Placement modes** (`synthgen_run.py --placement`, also `--wrap --placement MODE --`; 12-16, 8c43f37d):
+- `excluded_only` (default): the guard above. Every config that does not set it keeps this behaviour.
+- `yield_only`: for the 2T cooldown fleet while the main run trains on 128 nodes of a 264-node host
+  (cooldown_2t_plan.md §4). Healthy, non-excluded nodes are allowed. The run does not start while ANY run of priority
+  ≥ 100 is queued unassigned (no 120 s grace at start), or on a host `exit` / `signal` / `freeze` marker or its own
+  `stop` / `preempt` marker. While running it yields exactly as in `excluded_only`. Set it only at an enqueue made
+  while the main run is on 128 nodes (`cool2t_genfleet_mn5 aux.placement=yield_only`).
+- Tests: `tests/unit/traces/test_synthgen_run.py::test_placement_modes`, `::test_wrap_and_run_placement_flag`.
+
 **What is left over:** a main run that becomes able to use a node only after an operator re-admits an excluded
 node. The yield covers that case: the main run's queue entry waits more than 120 s, and the generation run
 stops within about 1-3 min.

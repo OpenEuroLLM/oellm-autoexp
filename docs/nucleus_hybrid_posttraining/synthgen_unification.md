@@ -664,3 +664,26 @@ issue. For the mass run, take easier verified items (turn-1 pass rate is already
 off, to get far below ~35k generated tokens per kept row. Not probed: the valid-correction half and `premise`.
 Their probe tasks are in the plan (`pushback_valid_probe`, `premise_probe`; run with `aux.task=... aux.n=20`).
 Outputs: `output/synthgen_behaviour_probe/pushback_probe/{pushback.jsonl,summary.json}` on the workstation.
+
+### 10.6 Fleet sharding (2026-12-16, for the 2T cooldown fleet)
+
+A plan with `shards: N` (and `shard_part`, default `S{:02d}`) splits every task with `part: shards` over the parts
+S00..S(N-1), one per fleet server (`cool2t_genfleet_mn5.yaml` `aux.server=k` serves part S<k>).
+
+| piece | rule |
+|---|---|
+| item -> shard | `seeds.item_shard(id, N)` = a hash of the item id only: independent of file order, selection order, seed and the other tasks |
+| shard target | the shard's items among the task's first `target` selected items, so the N shards partition the task exactly (sum of targets = target) |
+| shard items | the task's full selection (base task seed) restricted to the shard, same order; materialized to `_items/<task>.<part>.s<seed>.jsonl`; a sharded task needs `selection: hash_rank` |
+| source-less tasks (chat, problems) | `target / N` per shard and a per-shard seed `derive(task seed, "shard", k)` |
+| seeds | item shards keep the task seed: request seeds stay a function of (task seed, item), whichever server attempts the item |
+| outputs | `<out_root>/<task>/shards/<part>/<stem>.jsonl`, the driver's `_provenance.jsonl` next to it; resumable per shard (append-only, distinct ids counted) |
+| names | a shard task is `<task>.<part>` (`task_by_name` resolves it, so native clients' `run-task --task pb.S07` works) |
+| merge | `plan.merge_shards` / `synthgen.py merge`: the shard files concatenated (lines unchanged) into `<out_root>/<task>/<stem>.jsonl` (atomic), `_merged.json` = per-shard target / attempted / records / kept / segments, missing and incomplete shards, cross-shard duplicate ids, sha256; re-runnable, refuses a file it did not write (`--force`). `synthgen_export.py --parts shards` merges first; the node-hour metric sums the shard parts' segments |
+| validation | `shards > 0` for `part: shards`; no pass-through source; shard part names unique and not used as explicit parts; `shard_of` / `shard` / `shards` only set by the expansion |
+| status | `synthgen.py shards --plan P [--per-shard]` |
+
+The fleet plan is `config/posttrain/synthgen/cool2t_fleet.yaml` (64 shards, 11 tasks on the tranche-1 item pools;
+the cooldown volume needs ~250x larger pools: open). Tests: `tests/unit/synthgen/test_synthgen_shards.py` (9, CPU,
+fake teacher: partition, file-order independence, five invalid plans, a pushback task over 4 shards with a
+stopped-and-resumed shard and the merge = the unsharded task's head-10 items, the driver's view of part S03, CLI).

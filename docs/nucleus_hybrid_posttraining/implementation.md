@@ -287,3 +287,4 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 - FP4 (NVFP4 / MXFP4) expert serving on H100 + matching QAT: [`fp4_serving.md`](fp4_serving.md).
 - 2T cooldown with ~20 % chat / agentic data: G4 chat audit, masked-view ledger, generation budget, 128/256-node schedules: [cooldown_2t_plan.md](cooldown_2t_plan.md).
 - Capability evaluation → failure taxonomy → data blocks (capeval: base / chat / think / nothink conditions, held-out tool envs, guarded low-priority pool runs, `failure_taxonomy.py`): [`blind_spots.md`](blind_spots.md).
+- 2T cooldown prerequisites (masked views in the mix builder + view job, 64-shard fleet plan + merge, `--placement yield_only`): [cooldown_2t_plan.md](cooldown_2t_plan.md) §7.
