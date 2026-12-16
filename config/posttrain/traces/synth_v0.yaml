@@ -35,10 +35,10 @@ teachers:
   - name: ds41flash
     model: teacher
     base_urls: []
-    repo: deepseek-ai/DeepSeek-V4.1-Flash-1017
-    revision: 08c8657f02291e11b6f6b63e0e16014f8e748518
+    repo: deepseek-ai/DeepSeek-V4.1-Flash-1214
+    revision: 1589ebaad349c28fa53ee02584ff0b48c1728522
     engine: our vLLM fork 0.32 (DeepseekV41ForCausalLM, FP4 experts, Engram cpu_offload)
-    # 1017 card: temperature 1.0, top_p 1.0; reasoning_effort 1-100 (template default 75 = high)
+    # 1214 (served weights since 2026-12-15, teachers.yaml), same card as 1017: temperature 1.0, top_p 1.0; reasoning_effort 1-100 (template default 75 = high)
     sampling: {temperature: 1.0, top_p: 1.0, max_tokens: 32768}
     extra_body: {chat_template_kwargs: {thinking_mode: thinking, reasoning_effort: 60}}
     send_reasoning: true
@@ -47,8 +47,8 @@ teachers:
   - name: ds41flash_nothink
     model: teacher
     base_urls: []
-    repo: deepseek-ai/DeepSeek-V4.1-Flash-1017
-    revision: 08c8657f02291e11b6f6b63e0e16014f8e748518
+    repo: deepseek-ai/DeepSeek-V4.1-Flash-1214
+    revision: 1589ebaad349c28fa53ee02584ff0b48c1728522
     engine: our vLLM fork 0.32
     sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 4096}
     extra_body: {chat_template_kwargs: {thinking_mode: chat}}
