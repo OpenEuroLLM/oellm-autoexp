@@ -255,7 +255,8 @@ def cmd_assemble(a) -> None:
                         negs.setdefault(pid, []).append({"question": q["question"], "answer": None,
                                                          "from": other, "sim": round(s, 3)})
                         n_neg += 1
-                        break
+                        if len(negs[pid]) >= a.negs_per_passage:
+                            break
     with open(a.out, "w") as f:
         for pid in ids:
             p = passages[pid]
@@ -297,6 +298,9 @@ def main(argv=None) -> None:
     s.add_argument("--max-answer-words", type=int, default=12)
     s.add_argument("--sim-lo", type=float, default=0.15, help="min cosine of the negative's source passage")
     s.add_argument("--sim-hi", type=float, default=0.8, help="max cosine (near-duplicates may answer it)")
+    s.add_argument("--negs-per-passage", type=int, default=2,
+                   help="unanswerable candidates per passage (from its nearest passages); the RC renderer then "
+                        "samples them down to rc.unanswerable_rate")
     s.add_argument("--block", type=int, default=2000, help="passages compared at once")
     a = ap.parse_args(argv)
     if a.cmd == "passages":

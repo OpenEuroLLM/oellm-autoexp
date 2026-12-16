@@ -45,6 +45,18 @@ sources:
     repo: google-research-datasets/tydiqa
     revision: da78f23f9119363459acbaf46bf89426ff26c259
     files: ["primary_task/train-*.parquet"]
-    valid_fraction: 0.01
+    valid_fraction: 0.02
     valid_max_tokens: 800000
-    options: {rc: {unanswerable_langs: [english]}}   # the English abstention phrase only on English items
+    options:
+      rc:
+        unanswerable_answers_by_lang:      # the abstention answer in the item's language
+          arabic: ["النص لا يذكر ذلك."]
+          bengali: ["লেখাটিতে এটি বলা নেই।"]
+          finnish: ["Teksti ei kerro sitä.", "Tähän ei löydy vastausta tekstistä."]
+          indonesian: ["Teks tidak menyebutkannya.", "Jawabannya tidak ada dalam teks."]
+          japanese: ["本文には書かれていません。"]
+          korean: ["본문에는 나와 있지 않습니다."]
+          russian: ["В тексте об этом не говорится.", "Ответа на этот вопрос в тексте нет."]
+          swahili: ["Maandishi hayasemi hivyo."]
+          telugu: ["పాఠ్యంలో ఇది చెప్పబడలేదు."]
+          thai: ["ข้อความไม่ได้ระบุไว้"]

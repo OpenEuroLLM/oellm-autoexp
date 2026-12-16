@@ -246,3 +246,11 @@ def test_specs_load():
         assert all(s.adapter in adapters.ADAPTERS for s in spec.sources)
         assert all(s.revision or not s.repo for s in spec.sources)      # every HF source pinned
     assert build_p05_valid.load_sets(str(root / "p05_valid.yaml"))
+
+
+def test_render_abstention_in_item_language():
+    it = adapters.RCItem("f", "Helsinki on Suomen pääkaupunki.", [adapters.QA("Kuka?", None, "none")], lang="finnish")
+    (d,) = list(rc_render.render([it], {"chatml_fraction": 0.0,
+                                        "unanswerable_answers_by_lang": {"finnish": ["Teksti ei kerro sitä."]}}))
+    s, e = d.spans[0]
+    assert d.text[s:e] == "Teksti ei kerro sitä."

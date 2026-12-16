@@ -9,7 +9,7 @@ source with few keeps all of them. Sources with none (TweetQA) stay at 0 % -- th
 Formats (hash-picked per document): plain-text templates (context, then "Question: / Answer:" pairs, as the recall
 evaluations read) and a ``chatml_fraction`` of ChatML conversations (user 1 = instruction + context + question 1,
 one question per later turn). The answer is the verbatim span where the source gives one; unanswerable questions
-get one of ``unanswerable_answers``. Loss spans (the answers) are recorded for the held-out shards' sidecars.
+get one of ``unanswerable_answers`` (``unanswerable_answers_by_lang`` for items in another language). Loss spans (the answers) are recorded for the held-out shards' sidecars.
 """
 
 from __future__ import annotations
@@ -66,11 +66,13 @@ def render(items: Iterable[RCItem], opts: dict | None = None) -> Iterator[Doc]:
     per_doc = int(o.get("qas_per_doc", 4))
     chat_frac = float(o.get("chatml_fraction", 0.5))
     neg = list(o.get("unanswerable_answers", UNANSWERABLE))
+    neg_lang = {k: list(v) for k, v in (o.get("unanswerable_answers_by_lang") or {}).items()}
     for it in items:
         for c in range(0, len(it.qas), per_doc):
             qas = it.qas[c:c + per_doc]
             key = f"{it.id}#{c // per_doc}"
-            ans = [q.answer if q.answer is not None else pick(neg, f"{key}|{q.question}", "neg") for q in qas]
+            negs = neg_lang.get(it.lang, neg)
+            ans = [q.answer if q.answer is not None else pick(negs, f"{key}|{q.question}", "neg") for q in qas]
             meta = {"lang": it.lang, "qas": len(qas), "unanswerable": sum(q.answer is None for q in qas)}
             decon = it.context + "\n" + "\n".join(q.question for q in qas)
             if hash_frac(key, "chat") < chat_frac:
