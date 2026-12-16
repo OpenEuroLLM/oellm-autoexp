@@ -10,9 +10,17 @@ required_megatron_flags: [--weight-avg-shape, --loss-token-floor, --dataloader-l
 # the new P0.5 fixed validation sets (README §2 P0.5) where the anneal configs expect them (aux.extra_valid_paths)
 p05_valid:
   chat: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/chat_text_document
+  chat_reasoning: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/chat_reasoning_text_document
   rc_qa: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/rc_qa_text_document
   math_en_solutions: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/math_en_solutions_text_document
   if: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/if_text_document
+  lang_deu: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_deu_text_document
+  lang_fra: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_fra_text_document
+  lang_spa: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_spa_text_document
+  lang_ita: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_ita_text_document
+  lang_pol: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_pol_text_document
+  lang_nld: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_nld_text_document
+  lang_por: /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_por_text_document
 # eval export views the post-training evals read (chat template + both stop ids)
 exports:
   - /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_115000

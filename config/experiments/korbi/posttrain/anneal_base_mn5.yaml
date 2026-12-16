@@ -103,9 +103,25 @@ aux:
     - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/math_text_document
     - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/reasoning_text_document
     - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/long_64k_text_document
-  extra_valid_paths: []
-  extra_valid_names: []
-  extra_valid_seqs: []
+  # the P0.5 sets (built 2026-12-16 by scripts/posttrain/anneal/collect/build_p05_valid.py, list in
+  # v8ml-valid/p05/p05_sets.txt; docs/nucleus_hybrid_posttraining/anneal_data_collection.md). chat / chat_reasoning /
+  # rc_qa / math_en_solutions / if carry .lossmask sidecars (assistant-only loss: needs aux.chat_sidecar true),
+  # lang_* are plain held-out flag-ml text. Literal paths (see valid_paths).
+  extra_valid_paths:
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/chat_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/chat_reasoning_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/rc_qa_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/math_en_solutions_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/if_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_deu_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_fra_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_spa_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_ita_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_pol_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_nld_text_document
+    - /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/lang_por_text_document
+  extra_valid_names: [chat, chat_reasoning, rc_qa, math_en_solutions, if, lang_deu, lang_fra, lang_spa, lang_ita, lang_pol, lang_nld, lang_por]
+  extra_valid_seqs: [4096, 65536, 4096, 4096, 4096, 4096, 4096, 4096, 4096, 4096, 4096, 4096]
   # masked chat documents: sidecar flag + per-group training loss (first matching regex wins; plain regexes, no
   # shell metacharacters -- they go onto the command line)
   chat_sidecar: true

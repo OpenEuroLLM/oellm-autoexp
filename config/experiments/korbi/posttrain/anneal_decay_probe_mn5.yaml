@@ -43,6 +43,10 @@ aux:
   save_every: 500
   # the main run's own stream has no masked datasets: skip the per-dataset sidecar stat (904 shards x every rank)
   chat_sidecar: false
+  # no P0.5 sets: their loss-mask sidecars need the sidecar flag (the main run's own stream: the seven sets only)
+  extra_valid_paths: []
+  extra_valid_names: []
+  extra_valid_seqs: []
   loss_groups: null
   loss_token_floor: 0.0         # the main run's per-micro-batch mean (its stream is unmasked text)
   chat_plan_on: false                # no chat in the main run's stream; it keeps the main run's own (group) plans
