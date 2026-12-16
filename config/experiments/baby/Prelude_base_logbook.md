@@ -1,4 +1,4 @@
-Prelude-base run oellm-9B protocol
+Prelude-base run protocol
 ===
 
 # Basic infos
