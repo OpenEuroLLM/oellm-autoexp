@@ -31,7 +31,7 @@
 #   position would be (111,899 - 23,691) x 256 = 22.6M samples into a (end - 23,691) x 256 dataset: an index ~150x
 #   larger than needed.) The variable-batch flag stays on: it is what re-expresses the scheduler's progress as
 #   iteration x 256 on load, so lr_decay_iters / lr_wsd_decay_iters stay in iterations (anneal_base_mn5 header).
-# - Packing: the arm's chat-aware plan (aux.chat_plans, anneal_packing.md): masked chat samples as whole
+# - Packing: the arm's chat-aware plan (aux.chat_plan_on, anneal_packing.md): masked chat samples as whole
 #   conversations (plain packing cuts 14 % of the reasoning loss tokens), text samples untouched with plain document
 #   masking (--dataloader-inter-document-masking: every document its own attention / CKDA / Engram segment). No
 #   semantic text plans (they need the arm's stream extracted + embedded per mix; identical masking across arms keeps
@@ -74,6 +74,8 @@ aux:
   anneal_mix: ${aux.mix_dir}/${aux.mix_name}_${aux.mix_arm}_mn5.txt
   chat_plan: ${aux.plan_root}/${aux.suite}/${aux.mix_arm}
   stage_datamix: ${aux.anneal_mix}
+  # the start condition on the mix's manifest (anneal_base_mn5 aux.mix_gate)
+  mix_gate: [python, "${aux.mix_gate_script}", --verify, "${aux.anneal_mix}", "--anneal-tokens=${aux.anneal_tokens}"]
   # merge inputs (cooldown_schedule.md §4.2): persistent saves every merge_every steps back from the last step over
   # its last (1 - merge_from) x steps (1.0 = none; the last step is always saved), evenly spaced and ending at the
   # last step as merge_weights.py --n assumes. Offline merges: scripts/posttrain/merge/merge_megatron.py
@@ -89,7 +91,7 @@ backend:
     phase_transition_iterations: "23691,${aux.branch_it}"
     phase_transition_variable_batch: true
     moe_router_bias_update_rate: ${aux.bias_rate}
-    packing_plan_path: ${oc.concat:${aux.chat_plans},${aux.text_plans}}
+    packing_plan_path: ["${aux.chat_plan}"]
     packing_plan_boundaries: group
     dataloader_inter_document_masking: true
     dataloader_index_bundle: null
@@ -125,7 +127,8 @@ sweep:
         - aux.arm: G6
         # ---- chat share (single phase): no chat / 5 % / 20 % (M0 = 10 %) ----
         - aux.arm: NC
-          aux.chat_plans: []  # no chat in its mix: no plan
+          aux.chat_plan_on: false  # no chat in its mix: no plan
+          backend.megatron.packing_plan_path: null
         - aux.arm: CH05
         - aux.arm: CH20
         # ---- D2: Dirichlet arms around the D1 winners (mix files from mix_law_fit.py --propose-dirichlet) ----

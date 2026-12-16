@@ -45,7 +45,7 @@ aux:
   chat_sidecar: false
   loss_groups: null
   loss_token_floor: 0.0         # the main run's per-micro-batch mean (its stream is unmasked text)
-  chat_plans: []                # no chat in the main run's stream; it keeps the main run's own (group) plans
+  chat_plan_on: false                # no chat in the main run's stream; it keeps the main run's own (group) plans
 
 job:
   est_step_time_s: 17.0

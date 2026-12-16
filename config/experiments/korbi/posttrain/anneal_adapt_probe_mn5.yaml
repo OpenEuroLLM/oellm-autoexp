@@ -36,7 +36,7 @@ aux:
   anneal_tokens: 0.5e9
   probe_lr_frac: 0.1
   warmup: 20
-  chat_plans: []
+  chat_plan_on: false
   eval_every: ${aux.steps}
   merge_from: 1.0
 
@@ -50,6 +50,7 @@ backend:
     exit_interval: ${aux.steps}
     save_extra_steps: ["${aux.steps}"]
     phase_transition_iterations: null
+    packing_plan_path: null
     phase_transition_variable_batch: false
     lr: "${oc.eval:'${aux.lr} * ${aux.probe_lr_frac}'}"
     min_lr: "${oc.eval:'${aux.lr} * ${aux.probe_lr_frac}'}"

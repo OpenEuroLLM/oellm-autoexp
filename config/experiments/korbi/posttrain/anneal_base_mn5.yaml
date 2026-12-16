@@ -117,13 +117,21 @@ aux:
   # (plain packing cuts them: -14 % of the reasoning loss tokens, -72 % of the 32-60k long-context answers), text
   # samples untouched, related-document groups (.docgroup.npz) with attention across their conversations
   # (--packing-plan-boundaries group; = document masking for everything else). Built BEFORE the launch (the run
-  # waits for <chat_plan>/complete.json); anneal_final_mn5 / anneal_micro_mn5 load aux.chat_plans + aux.text_plans,
-  # aux.chat_plans=[] switches it off (the decay probes; the micro arm NC without chat).
+  # waits for <chat_plan>/complete.json); anneal_final_mn5 / anneal_micro_mn5 load the plan (backend.megatron.packing_plan_path),
+  # aux.chat_plan_on=false switches the start condition's wait off (the decay probes; the micro arm NC without chat);
+  # the plan itself is backend.megatron.packing_plan_path: ["${aux.chat_plan}"] in anneal_micro / anneal_final, null =
+  # none, [<chat plan>, <text plan>, ...] for optional semantic text plans. (A literal list in backend.megatron: a list
+  # with interpolated elements that travels through aux -- oc.concat / oc.eval -- reaches Megatron's argument list
+  # detached from the root: "aux.chat_plan not found", every micro / final render failed before 2026-12-16.)
   plan_root: ${aux.posttrain_root}/packing_plans
   chat_plan: ${aux.plan_root}/${aux.suite}/${aux.arm}
-  chat_plans: ["${aux.chat_plan}"]
-  # optional semantic text plans of the same blend (cross_doc_seqs pipeline with extract_doc_stream --skip-chat)
-  text_plans: []
+  chat_plan_on: true
+  # the launch gate on the mix manifest (build_anneal_mix.py --verify, a start condition evaluated by the pool
+  # monitor -- hence the absolute path into THIS snapshot): the mix was built with all checks passing (epoch caps at
+  # >= this run's tokens, --check-exists, a ramp's joint caps), its sha256 is the manifest's, and no rebuild failed
+  # after it. anneal_micro_mn5 / anneal_final_mn5 set it; ["true"] = no gate (the decay probes: the main run's mix)
+  mix_gate_script: ${oc.env:PWD}/scripts/posttrain/anneal/build_anneal_mix.py
+  mix_gate: ["true"]
 
 backend:
   megatron:
@@ -175,9 +183,12 @@ job:
     conditions:
       - class_name: FileExistsCondition
         path: ${job.base_output_dir}/ckpt/latest_checkpointed_iteration.txt
-      # the chat-aware packing plan (aux.chat_plans): build_chat_packing_plan.py writes complete.json last
+      # the chat-aware packing plan (aux.chat_plan_on): build_chat_packing_plan.py writes complete.json last
       - class_name: FileExistsCondition
-        path: "${oc.eval:'\"${aux.chat_plan}/complete.json\" if len(${aux.chat_plans}) else \"${job.base_output_dir}/ckpt/latest_checkpointed_iteration.txt\"'}"
+        path: "${oc.eval:'\"${aux.chat_plan}/complete.json\" if ${aux.chat_plan_on} else \"${job.base_output_dir}/ckpt/latest_checkpointed_iteration.txt\"'}"
+      # the mix manifest gate (aux.mix_gate)
+      - class_name: CommandCondition
+        command: ${aux.mix_gate}
   metadata:
     # NOT the main run: side by side with other arms, below the main run (150) and above evals (60) / exports (50)
     pool_singleton: null

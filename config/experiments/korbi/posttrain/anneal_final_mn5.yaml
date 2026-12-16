@@ -9,12 +9,13 @@
 # Data: like anneal_micro_mn5, a new blend entered as a new phase at the branch iteration ("23691,111899",
 # train_iters = aux.end: the phase's dataset is exactly steps x 1024 samples, data position from 0). The reference
 # layout stays the main run's 512 x 1 (divides gbs 1024): any node count reads the same samples per step.
-# Packing: chat-aware plans ON (aux.chat_plans, docs/nucleus_hybrid_posttraining/anneal_packing.md): every masked chat
+# Packing: chat-aware plans ON (aux.chat_plan_on, docs/nucleus_hybrid_posttraining/anneal_packing.md): every masked chat
 # sample is served as whole conversations (+ related-document groups with attention across them), text samples are
 # untouched (document masking). Build the plan of THIS blend + phase before enqueueing (the start condition waits for
 # its complete.json): render with --dry-run, then scripts/posttrain/anneal/prepare_anneal_chat_plan.py cache / plan /
 # check --sbatch <rendered sbatch>. Optional semantic text plans (cross_doc_seqs with extract_doc_stream --skip-chat):
-#   aux.text_plans=[<plan dir>,...] aux.index_bundle=<bundle prefix>; aux.chat_plans=[] switches the chat plan off.
+#   'backend.megatron.packing_plan_path=[<chat plan>,<text plan>,...]' aux.index_bundle=<bundle prefix>; no plan:
+#   aux.chat_plan_on=false backend.megatron.packing_plan_path=null.
 #
 # Single training phase: the mix carries the masked chat group CH (build_anneal_mix.py default_shares; the sidecar
 # flag + per-group losses come from anneal_base_mn5). More chat late in the decay = a TWO-PHASE anneal:
@@ -55,9 +56,8 @@ aux:
   stage_datamix: "${oc.eval:'\"${aux.late_mix}\" if ${aux.two_phase} and int(${aux.phase}) == 2 else \"${aux.anneal_mix}\"'}"
   save_every: 500
   eval_every: 500
-  # chat-aware packing plan of this blend + phase (anneal_base_mn5 aux.chat_plans; build it first, anneal_packing.md)
+  # chat-aware packing plan of this blend + phase (anneal_base_mn5 aux.chat_plan_on; build it first, anneal_packing.md)
   chat_plan: "${aux.plan_root}/${aux.suite}/${aux.arm}${oc.eval:'\"_p\" + str(${aux.phase}) if ${aux.two_phase} else \"\"'}"
-  packing_plans: ${oc.concat:${aux.chat_plans},${aux.text_plans}}
   packing_boundaries: group
   index_bundle: null
   # two-phase option (header): null = one phase over the whole decay
@@ -66,6 +66,10 @@ aux:
   phase: 1
   late_start: "${oc.eval:'${aux.end} - int(${aux.late_frac} * ${aux.steps})'}"
   two_phase: "${oc.eval:'\"${aux.late_mix}\" not in (\"None\", \"null\", \"\")'}"
+  # the start condition on the mix manifests (anneal_base_mn5 aux.mix_gate); two phases: both from ONE --ramp build
+  # whose start_frac = 1 - late_frac (checked in both phases)
+  mix_gate: [python, "${aux.mix_gate_script}", --verify, "${aux.anneal_mix}", "--anneal-tokens=${aux.anneal_tokens}",
+             "--late-mix=${oc.eval:'\"${aux.late_mix}\" if ${aux.two_phase} else \"\"'}", "--late-frac=${aux.late_frac}"]
 
 backend:
   megatron:
@@ -75,7 +79,7 @@ backend:
     phase_transition_iterations: "${oc.eval:'\"23691,${aux.branch_it},${aux.late_start}\" if ${aux.two_phase} else \"23691,${aux.branch_it}\"'}"
     phase_transition_variable_batch: true
     exit_interval: "${oc.eval:'${aux.late_start} if ${aux.two_phase} and int(${aux.phase}) == 1 else ${aux.end}'}"
-    packing_plan_path: ${aux.packing_plans}
+    packing_plan_path: ["${aux.chat_plan}"]
     packing_plan_boundaries: ${aux.packing_boundaries}
     dataloader_inter_document_masking: true
     dataloader_index_bundle: ${aux.index_bundle}
