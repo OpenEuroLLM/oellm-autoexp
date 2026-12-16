@@ -265,7 +265,8 @@ def stage_tiny(a, cfg: dict, nodes: list[str], rank: int, deadline: float) -> in
     env = {"CUDA_VISIBLE_DEVICES": "0"}
     for arm, extra in (("none", ["--spec", "none"]),
                        ("dspark", ["--spec", "dspark", "--draft-model", str(drafter), "--k",
-                                   str(cfg["arch"]["block_size"])])):
+                                   str(cfg["arch"]["block_size"]), "--spec-json",
+                                   json.dumps(t.get("spec", {"draft_sample_method": "probabilistic"}))])):
         p = spawn(run + extra + ["--out", str(Path(a.work) / f"tiny_{arm}.json")], logs / f"check_{arm}.log", env,
                   python=True)
         while p.poll() is None and not STOP.is_set():

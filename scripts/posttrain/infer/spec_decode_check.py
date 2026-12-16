@@ -91,6 +91,8 @@ def run(a) -> int:
             spec["model"] = a.draft_model
         if a.spec in ("ngram", "ngram_gpu"):
             spec.update(prompt_lookup_min=a.lookup_min, prompt_lookup_max=a.lookup_max)
+        if a.spec_json:  # more speculative-config keys, e.g. {"draft_sample_method": "probabilistic"}
+            spec.update(json.loads(a.spec_json))
     kw = dict(
         model=a.model, trust_remote_code=True, skip_tokenizer_init=True, max_model_len=a.max_model_len,
         gpu_memory_utilization=a.gpu_mem, max_num_seqs=a.max_num_seqs, max_num_batched_tokens=a.max_batched,
@@ -202,6 +204,7 @@ def main() -> int:
     r.add_argument("--spec", default="none", help="none | ngram | ngram_gpu | mtp | oracle | repeat | <any vLLM method>")
     r.add_argument("--oracle-ref", default="", help="--spec oracle: the reference run's json")
     r.add_argument("--k", type=int, default=3)
+    r.add_argument("--spec-json", default="", help="extra speculative-config keys (json)")
     r.add_argument("--draft-model", default="", help="the drafter checkpoint (--spec dflash / eagle3 / draft_model)")
     r.add_argument("--lookup-min", type=int, default=2)
     r.add_argument("--lookup-max", type=int, default=4)
