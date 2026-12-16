@@ -45,7 +45,7 @@ log_events:
       class_name: FinishAction
       reason: "Training finished"
   - name: finish
-    pattern: ".*validation loss.*on test set.*"
+    pattern: ".*validation loss.*on (validation|test) set.*"
     pattern_type: regex
     action:
       class_name: FinishAction
@@ -420,6 +420,24 @@ log_events:
     action:
       class_name: RestartAction
       reason: "Inactive Log"
+  - name: connection_failure
+    pattern: "Application launch failed: Communication connection failure"
+    pattern_type: substring
+    action:
+      class_name: RestartAction
+      reason: "Connection failure"
+  - name: segmentation_fault
+    pattern: "Fatal Python error: Segmentation fault"
+    pattern_type: substring
+    action:
+      class_name: RestartAction
+      reason: "Segmentation fault"
+  - name: node_failure
+    pattern: "CANCELLED AT .* DUE TO NODE FAILURE"
+    pattern_type: regex
+    action:
+      class_name: RestartAction
+      reason: "Node failure"
 
 state_events:
   - name: "failed"

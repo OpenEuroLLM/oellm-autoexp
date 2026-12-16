@@ -26,7 +26,7 @@ log_events:
       class_name: FinishAction
       reason: "Training finished"
   - name: finish
-    pattern: ".*validation loss.*on test set.*"
+    pattern: ".*validation loss.*on (validation|test) set.*"
     pattern_type: regex
     action:
       class_name: FinishAction
