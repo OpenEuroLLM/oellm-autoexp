@@ -332,3 +332,7 @@ via `synthgen_export.py`).
 3. The shares of §7 and the regen sources' legal status (§3).
 4. Tool traces: fix the host-detail leaks and the missing per-request seeds before the mass run (§6).
 
+**Typed generators (2026-12-16):** every generator here has a typed adapter in `oellm_autoexp/synthgen/generators/`
+(options = the real `run()` kwargs, checked by a test); `synth_data.py run` validates `--kwargs` against it, sends
+the noise block only to `chat` (levels crashed on it before) and salts request seeds with `--seed`. New behaviour
+generators `pushback` / `premise` (sycophancy): [synthgen_unification.md](synthgen_unification.md) §10.

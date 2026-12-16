@@ -162,6 +162,9 @@ measured budgets; (c) as above.
   - a short-cohort / long-cohort split (no-think and IF separate from long reasoning).
 - [ ] **GLM-5.3 as the cross-family judge:** serving needs ≥ 5-6 nodes (704 GB) [compute]. Interim: MiniMax on
   one node for judging-only tasks, if the licence allows that use [you].
+- [x] **Typed generation config** [me] (done 12-16): `oellm_autoexp/synthgen` + `synthgen.py validate / plan / run-task`;
+  tranche 1 as a typed plan with identical commands; pushback / premise generators + the DS probe
+  ([synthgen_unification.md](synthgen_unification.md) §10). Open: the §9 decisions listed there.
 - [ ] **Decisions** [you]:
   - the low thinking level (accept ≤ 0.6× medium, hard cap, or teacher-condensed);
   - DeepSeek's telegraphic reasoning style (keep or rewrite);

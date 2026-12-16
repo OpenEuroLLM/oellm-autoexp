@@ -190,3 +190,10 @@ exclusion list. That is the spill-over risk of §1, now closed in the configs (f
 
 Item files for B and C are ready (12-16; `_items/_manifest.json`: fc 20,000, env 12,000, pi 12,000, longctx
 3,000). Re-synced `autoexp_synthgen` 13:10; `--dry-run` of B and C resolves all 10 tasks (0 done).
+
+**Typed plans (2026-12-16, [synthgen_unification.md](synthgen_unification.md) §10).** `synthgen_run.py` and
+`synthgen_export.py` also read typed plans (`config/posttrain/synthgen/*.yaml`, validated at load);
+`config/posttrain/synthgen/tranche1.yaml` is this tranche as a typed plan with the same client commands. The
+experiment config still defaults to the old plan file (the tranche runs from it); to switch, enqueue with
+`aux.plan=${aux.snapshot}/config/posttrain/synthgen/tranche1.yaml` after a snapshot sync. Check a plan with
+`python scripts/posttrain/traces/synthgen.py validate --plan P` and `... plan --plan P --part A`.
