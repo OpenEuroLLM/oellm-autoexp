@@ -276,12 +276,12 @@ class ServerFeatures:
                     pass
 
     def get(self) -> dict:
-        while not STOP.is_set():
+        while True:  # keeps waiting after a stop signal: the loop leaves at the next step boundary (all ranks)
             try:
                 return self.q.get(timeout=5)
             except queue.Empty:
-                pass
-        raise SystemExit(0)
+                if STOP.is_set() and not any(t.is_alive() for t in self.threads):
+                    raise SystemExit(0)
 
 
 def crop(s: dict, max_len: int, window: int) -> dict:
@@ -497,7 +497,16 @@ def main(argv: list[str] | None = None) -> int:
     gen = torch.Generator().manual_seed(tr.seed * 7919 + rank + step)
     t0, toks_seen, last_save = time.time(), 0, step
     model.train()
-    while step < tr.steps and time.time() < t_end and not STOP.is_set():
+    def should_stop() -> bool:
+        """The same decision on every rank (a rank that leaves the loop alone would hang the others' all-reduce)."""
+        flag = float(STOP.is_set() or time.time() >= t_end or step >= tr.steps)
+        if world > 1:
+            t = torch.tensor([flag], device=dev)
+            torch.distributed.all_reduce(t, op=torch.distributed.ReduceOp.MAX)
+            flag = float(t.item())
+        return flag > 0
+
+    while not should_stop():
         items = [src.get() for _ in range(tr.batch_seqs)]
         bt = {k: v.to(dev, non_blocking=True) for k, v in make_batch(items, A, tr.anchors, gen,
                                                                        tr.block_min).items()}
