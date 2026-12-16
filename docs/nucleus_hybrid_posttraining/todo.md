@@ -8,6 +8,15 @@ checks. It replaces the scattered "open items" sections as the single list to re
 - **Who:** **[me]** = I (with agents) can do it now. **[you]** = needs your decision or access. **[compute]** =
   needs nodes beyond the login GPUs.
 
+**Rule for every item (user, 2026-12-16):**
+- Each subtask is a Python script plus a typed config with a specific backend (`config/backend/`), or the
+  bash backend if small, launched with `run_autoexp`.
+- Everything that uses GPUs on MN5 runs through the pool job interface. On the main run's host that means
+  priority ≤ 5, excluded nodes, and synthgen's placement guard + yield.
+- No ad-hoc login-node GPU runs.
+- Existing ad-hoc pieces (e.g. the login-node eval loops, `synthgen_items_mn5.sh`) get converted when they
+  are next used.
+
 ## 0. Where we are (one paragraph per area)
 
 - **Single training phase:** this is chat data inside the anneal. The pieces are done:
