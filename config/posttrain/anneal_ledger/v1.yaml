@@ -78,7 +78,7 @@ scenarios:
       - {name: late, frac: 0.3, arm: CH20L, shares: {CH: 0.20, G5: 0.03, G7: 0.03}, extras: [CH, G2, G4, G5, G7]}
   # ---- micro arms (10B each; K / Dm train on M0's mix) ----
   - {name: micro_NC, tokens: 1.0e10, reference: true, phases: [{name: all, frac: 1.0, arm: NC}]}
-  - {name: micro_M0 (= K, Dm), tokens: 1.0e10, reference: true, phases: [{name: all, frac: 1.0, arm: M0}]}
+  - {name: micro_M0_K_Dm, tokens: 1.0e10, reference: true, phases: [{name: all, frac: 1.0, arm: M0}]}
   - {name: micro_CH05, tokens: 1.0e10, reference: true, phases: [{name: all, frac: 1.0, arm: CH05}]}
   - {name: micro_CH20, tokens: 1.0e10, reference: true, phases: [{name: all, frac: 1.0, arm: CH20}]}
   - name: micro_CH20L_ramp
