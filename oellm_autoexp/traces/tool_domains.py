@@ -557,7 +557,10 @@ def _bank(rng: random.Random, kind: str, sid: str, persona: str) -> Scenario | N
     for typ, num in zip(("checking", "savings") + (("joint",) if rng.random() < 0.5 else ()), nums):
         st["accounts"][f"{typ[:3].upper()}-{num}"] = {
             "type": typ, "owner": owner, "balance": round(rng.uniform(80, 9000), 2)}
-    st["accounts"][f"CHE-{nums[3]}"] = {"type": "checking", "owner": _name(rng),
+    other = _name(rng)
+    while other == owner:  # the name pool is small: a "foreign" account of the owner broke fc-pool at n=20k
+        other = _name(rng)
+    st["accounts"][f"CHE-{nums[3]}"] = {"type": "checking", "owner": other,
                                         "balance": round(rng.uniform(100, 9000), 2)}
     for num in rng.sample(range(1000, 10000), 2):
         st["cards"][str(num)] = {"type": rng.choice(["debit", "credit"]), "frozen": False}
