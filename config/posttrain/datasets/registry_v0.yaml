@@ -817,3 +817,15 @@ datasets:
     build: false
     reason: "not generated yet (needs a teacher run)"
     collect: config/posttrain/anneal_collect/g5_synthetic.yaml
+# ============================================================== synthgen seed documents (synth/_items/)
+  - name: finepdfs_edu_longctx
+    repo: HuggingFaceFW/finepdfs-edu
+    revision: 9cfabe2127faca99b3d5c4dc6d1fcb397399ebde
+    kind: chat
+    licence: odc-by
+    licence_evidence: https://huggingface.co/datasets/HuggingFaceFW/finepdfs-edu#licensing-information (ODC-By 1.0, "also subject to CommonCrawl's Terms of Use"; same for HuggingFaceFW/finepdfs @220bac3acbf07789502c621d2d33952f51ac7f86)
+    provenance: "PDFs from 105 CommonCrawl snapshots (2013 - 2025-02, robots.txt respected at crawl time; PII / opt-out form on the FinePDFs card), text-extracted and deduplicated by HuggingFace; -edu = the top 10 % by their edu classifier. Only the eng_Latn subset is used: 3,000 docs of 8k-56k tokens, not truncated, mean edu >= 2 (the pretraining source of G1 / G7)."
+    generators: []
+    decision: ok_attribution
+    build: false
+    reason: "not a posttrain_data.py build: seed documents of the synthgen longctx block (scripts/posttrain/traces/synthgen_items.py longctx -> synth/_items/longctx_docs.jsonl); the generated conversations keep the document (cite FinePDFs, ODC-By)"
