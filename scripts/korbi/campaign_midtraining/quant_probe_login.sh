@@ -11,7 +11,6 @@ OUT=$2
 shift 2
 ROOT=$(pwd)
 SCRIPTS=${Q1_SCRIPTS:-$ROOT/scripts/korbi/campaign_midtraining}  # dev copies for a test
-module load singularity/4.1.5 >/dev/null 2>&1
 SIF=${Q1_SIF:-/gpfs/projects/ehpc533/users/korbip/hybrid_v019/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif}
 mkdir -p "$OUT"
 cat SYNC_STAMP > "$OUT/sync_stamp.txt" 2>/dev/null
@@ -30,13 +29,21 @@ for s in web_en multilingual code math reasoning long_64k; do DATA="$DATA${DATA:
 [ -n "${Q1_DATA_SPEC:-}" ] && DATA=$Q1_DATA_SPEC
 # the image's own cache paths (/workspace/cache) are read-only: every cache explicitly, inside the container
 C=/gpfs/projects/ehpc533/users/korbip/hybrid_v019/cache
-ENVS=(--env "PYTHONPATH=$ROOT:$ROOT/flash-linear-attention:$ROOT/submodules/cute_kernels"
-      --env "HF_HOME=$C/hf" --env "HF_MODULES_CACHE=$C/hf/modules" --env "TORCHINDUCTOR_CACHE_DIR=$C/inductor"
-      --env "TRITON_CACHE_DIR=$C/triton" --env TORCHINDUCTOR_FX_GRAPH_CACHE=1 --env OMP_NUM_THREADS=2
-      --env OELLM_HF_PIPELINE=0 --env CC=gcc --env CXX=g++ --env HF_HUB_OFFLINE=1 --env TRANSFORMERS_OFFLINE=1)
+KV=("PYTHONPATH=$ROOT:$ROOT/flash-linear-attention:$ROOT/submodules/cute_kernels"
+    "HF_HOME=$C/hf" "HF_MODULES_CACHE=$C/hf/modules" "TORCHINDUCTOR_CACHE_DIR=$C/inductor"
+    "TRITON_CACHE_DIR=$C/triton" TORCHINDUCTOR_FX_GRAPH_CACHE=1 OMP_NUM_THREADS=2
+    OELLM_HF_PIPELINE=0 CC=gcc CXX=g++ HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1)
+# on the login node every python runs in its own container; inside a job step (already in the image) directly
+if [ -n "${SINGULARITY_CONTAINER:-}${APPTAINER_CONTAINER:-}" ]; then
+  RUN=(env "${KV[@]}" python3)
+else
+  module load singularity/4.1.5 >/dev/null 2>&1
+  RUN=(singularity exec --nv --bind /gpfs)
+  for kv in "${KV[@]}"; do RUN+=(--env "$kv"); done
+  RUN+=("$SIF" python3)
+fi
 py() {
-  singularity exec --nv --bind /gpfs "${ENVS[@]}" \
-    "$SIF" python3 "$SCRIPTS/$@" 2>&1 | grep -v "compat/lib\|_pytree.py\|SyntaxWarning\|quant_api.py\|Configuration class for"
+  "${RUN[@]}" "$SCRIPTS/$@" 2>&1 | grep -v "compat/lib\|_pytree.py\|SyntaxWarning\|quant_api.py\|Configuration class for"
   return "${PIPESTATUS[0]}"
 }
 ARGS=(--model "$VIEW" --out "$OUT" --data "$DATA" "$@")
@@ -60,7 +67,7 @@ PY
 readarray -t SIZES < <(python3 -c "import json,sys; print('\n'.join(map(str, json.load(open(sys.argv[1]))['gpu_bytes'])))" "$OUT/manifest.json")
 for g in "${!SIZES[@]}"; do
   [ "${SIZES[$g]}" -gt 0 ] || continue
-  singularity exec --nv --bind /gpfs "$SIF" python3 "$SCRIPTS/cuipc.py" \
+  "${RUN[@]}" "$SCRIPTS/cuipc.py" \
       "$g" "${SIZES[$g]}" "$OUT/handle_gpu$g.bin" > "$OUT/owner_gpu$g.log" 2>&1 &
   OWNERS+=($!)
 done

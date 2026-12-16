@@ -1,0 +1,44 @@
+# @package _global_
+# Q1b (2026-12-16): the follow-up of Q1 (docs/campaign_3b_hybrid_midtraining.md, 2026-12-13) on the same export and the
+# same evaluation batches. GPTQ lost to RTN there (overfit: ~2.3k calibration tokens per expert, 1 % damping, no clip
+# search), so here:
+#   - 4x the calibration tokens (4 x 16 x 2k per short domain: 655k, ~9k per expert);
+#   - GPTQ asym g128 at 1 % damping (data only), at 10 % (damping), at 10 % with clip search (all fixes);
+#   - keep / sensitivity / deploy on the best arm incl. RTN asym + clip (damage = calibrated output error x usage),
+#     keep = the 5 % most damaged experts per layer at FP8 (layers 0-2 cost nothing in Q1: not kept);
+#   - Engram int4 again (deploy takes the better format).
+# quant_probe_login.sh inside the job (no singularity nesting, no CPU limit: one worker). One node of a pool host's
+# buffer (user 2026-12-16), from a synced snapshot:
+#
+#   scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor --monitor-state-dir $R/pool_state \
+#       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+#       --config-name experiments/korbi/campaign_3b_hybrid_midtraining/q1b_int4_quant_probe_pool_mn5 --yes
+defaults:
+  - ../hybrid_speed/kernel_tests_mn5
+  - _self_
+
+aux:
+  name: q1b_int4_v4b_105000
+  export: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_105000
+  out: /gpfs/scratch/ehpc533/hybrid_nucleus/campaign_midtraining/${aux.name}
+  args: >-
+    --seq-len 2048 --rows 16 --eval-batches 4 --calib-batches 4 --keep-frac 0.05 --keep-first 0
+    --gptq-kinds gptq_asym128,gptq_asym128_d0.1,gptq_asym128_clip_d0.1
+    --arms rtn_asym128_clip,gptq,keep,sens,engram,deploy --cpu-budget 1000000000
+  tests: ""
+  bench: "bash scripts/korbi/campaign_midtraining/quant_probe_login.sh ${aux.export} ${aux.out} ${aux.args}"
+
+job:
+  name: campaign_mid_${aux.name}
+  base_output_dir: "${oc.env:OUTPUT_DIR,'./output'}/campaign_midtraining/${aux.name}"
+  est_step_time_s: 5400
+  array_group: null  # a pool run, not a slurm array
+  log_events: []
+  metadata:
+    pool_priority: 20  # below the main run: never holds back its restart
+
+slurm:
+  sbatch:
+    time: "03:00:00"
+    qos: acc_xehpc
+    account: ehpc533

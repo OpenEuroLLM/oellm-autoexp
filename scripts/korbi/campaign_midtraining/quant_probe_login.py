@@ -521,8 +521,9 @@ class Runner:
         self.state["engram_src"][k] = fmt
 
     def best_engram(self):
-        d = {f: self.mean_delta(f"engram_{f}") for f in ("int4_asym64", "int4_sym64")}
-        return min(d, key=d.get)
+        d = {f: self.mean_delta(f"engram_{f}") for f in ("int4_asym64", "int4_sym64")
+             if f"engram_{f}" in self.state["nll"]}
+        return min(d, key=d.get) if d else "int4_asym64"  # Q1 (2026-12-13): asym64 the better one
 
     def evaluate(self, arm, dom, b):
         from router_probe import nll
