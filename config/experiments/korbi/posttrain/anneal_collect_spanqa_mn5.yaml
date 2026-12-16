@@ -1,0 +1,55 @@
+# @package _global_
+# G5 synthetic span QA (scripts/posttrain/anneal/collect/span_qa_synth.py; config/posttrain/anneal_collect/
+# g5_synthetic.yaml; docs/nucleus_hybrid_posttraining/anneal_data_collection.md §G5 synthetic). PREPARED, NOT RUN.
+# The CPU stages run as a small pool step (one node, the training image; no GPU):
+#   scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor --monitor-state-dir $R/pool_state \
+#       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+#       --config-name experiments/korbi/posttrain/anneal_collect_spanqa_mn5 aux.stage=passages --yes
+#   aux.stage: passages -> (generate: teacher run, see below) -> assemble -> render
+# generate needs a served teacher: run `span_qa_synth.py generate --url <endpoint>/v1 --model teacher` as the client
+# of a pool_teacher / synthgen serving step (a synthgen plan task once that driver takes a generic client command;
+# open item of the synthgen track). Never on the main run's nodes.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  stage: passages
+  name: spanqa_v1
+  data: /gpfs/projects/ehpc533/users/korbip/data
+  work: ${aux.data}/posttrain/${aux.name}
+  # licence-clean pretraining sources of the fresh-document views (one glob per source; ODC-BY / CC-BY web + PDFs)
+  shards: "${aux.data}/v8ml-fresh/s3/flag-decon-v2-agenttok/finepdfs-edu*/megatron-lm/*/shard_000*_text_document"
+  docs: 20000
+  sif: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif
+  repo: ${oc.env:AUTOEXP_SNAPSHOT,/gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp}
+  py: module load singularity/4.1.5 && singularity exec -B /gpfs --env PYTHONPATH=${aux.repo} ${aux.sif} python3
+  tokenizer: ${aux.data}/tokenizers/tokenizer-256k-agent
+  stages:
+    passages: ${aux.py} scripts/posttrain/anneal/collect/span_qa_synth.py passages --shards "${aux.shards}" --docs ${aux.docs} --tokenizer ${aux.tokenizer} --out ${aux.work}/passages.jsonl
+    assemble: ${aux.py} scripts/posttrain/anneal/collect/span_qa_synth.py assemble --passages ${aux.work}/passages.jsonl --qa ${aux.work}/qa.jsonl --out ${aux.work}/items.jsonl
+    render: ${aux.py} scripts/posttrain/anneal/collect/collect_sources.py --spec config/posttrain/anneal_collect/g5_synthetic.yaml --only ${aux.name} --out-root ${aux.data} --cache ${aux.work}/hf --tokenizer ${aux.tokenizer} --workers 32 --no-decon
+
+backend:
+  command: cd ${aux.repo} && mkdir -p ${aux.work} && ${aux.stages.${aux.stage}}
+
+job:
+  name: spanqa_${aux.name}_${aux.stage}
+  base_output_dir: "${oc.env:HYBRID_OUTPUT_DIR,/gpfs/scratch/ehpc533/hybrid_nucleus}/anneal_collect/${job.name}"
+  est_steps: 1
+  est_step_time_s: 3600
+  metadata:
+    pool_priority: 1
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "04:00:00"
+
+stage: data

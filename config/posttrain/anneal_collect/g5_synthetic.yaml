@@ -1,0 +1,24 @@
+# G5 synthetic span QA from our own corpus documents, for anneal_groups_v1.yaml G5 extra
+# `anneal_sources/G5/synthetic/*/megatron-lm` (carries the G5 volume). Items = span_qa_synth.py assemble output
+# (teacher-written questions with verbatim answer spans + similar-topic unanswerable candidates); this spec renders
+# and tokenizes them with the RC renderer at rc.unanswerable_rate. NOT BUILT: needs the teacher generation run
+# (span_qa_synth.py generate against a pool_teacher / synthgen endpoint). Passages must come from licence-clean
+# pretraining sources (the doc lists them); the teacher must be an allowed generator (datasets.md §1).
+group: G5
+group_dir: anneal_sources/G5/synthetic
+decon_ngram: 13
+decon_refs:
+  - {repo: rajpurkar/squad_v2, revision: 3ffb306f725f7d2ce8394bc1873b24868140c412, files: ["squad_v2/validation-*.parquet"], fields: [context, question]}
+  - {repo: stanfordnlp/coqa, revision: 0d9e9952f1ef6e5415492d3d84b5873259137e3c, files: ["data/validation-*.parquet"], fields: [story, questions]}
+rc:
+  unanswerable_rate: 0.22        # 0.20-0.25 (extractive_qa_sft_sources.md §4)
+  qas_per_doc: 4
+  chatml_fraction: 0.5
+sources:
+  - name: spanqa_v1
+    registry: spanqa_synth_v1
+    adapter: rc_items
+    files: ["/gpfs/projects/ehpc533/users/korbip/data/posttrain/spanqa_v1/items.jsonl"]   # span_qa_synth.py assemble
+    build: false
+    valid_fraction: 0.01
+    valid_max_tokens: 1000000
