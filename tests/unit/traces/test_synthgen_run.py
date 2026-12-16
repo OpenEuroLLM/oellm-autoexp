@@ -110,3 +110,17 @@ def test_wrap_guard(tmp_path, monkeypatch):
     threading.Timer(0.5, lambda: (p / "runs/e.0001/stop").write_text("")).start()
     assert m.guard_wrap([sys.executable, "-c", "import time; time.sleep(60)"], poll_s=0.2) == 0
     assert time.time() - t0 < 30 and m.STOP_WHY and "stop" in m.STOP_WHY[0]
+
+
+def test_allocation_end(monkeypatch):
+    m = _mod()
+    monkeypatch.delenv("SLURM_JOB_ID", raising=False)
+    assert m.allocation_end_ts() is None
+
+    class R:
+        stdout = "2026-12-16T16:24:00\n"
+    monkeypatch.setattr(m.subprocess, "run", lambda *a, **k: R())
+    import datetime
+    assert m.allocation_end_ts("123") == datetime.datetime(2026, 12, 16, 16, 24).timestamp()
+    R.stdout = "N/A\n"
+    assert m.allocation_end_ts("123") is None

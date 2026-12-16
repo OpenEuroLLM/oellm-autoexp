@@ -300,6 +300,19 @@ def watcher(pool_dir: Path, host: str, rid: str, a) -> None:
         STOP.wait(a.poll_s)
 
 
+def allocation_end_ts(job_id: str | None = None) -> float | None:
+    """End time of the host's Slurm allocation (the pool step dies with it), from squeue; None if unknown."""
+    job_id = job_id or os.environ.get("SLURM_JOB_ID", "")
+    if not job_id:
+        return None
+    try:
+        r = subprocess.run(["squeue", "-h", "-j", job_id, "-o", "%e"], capture_output=True, text=True, timeout=60)
+        import datetime as _dt
+        return _dt.datetime.strptime(r.stdout.strip().splitlines()[0], "%Y-%m-%dT%H:%M:%S").timestamp()
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+
+
 def provenance(plan_path: str, a, nodes: list[str], serve: dict) -> dict:
     stamp = _read(ROOT / "SYNC_STAMP").splitlines()[:1]
     return {"plan": plan_path, "part": a.part, "teacher": a.teacher, "weights": serve.get("weights"),
@@ -365,6 +378,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--segment-s", type=int, default=5 * 3600, help="stop the clients after this (from start)")
     ap.add_argument("--wait-s", type=int, default=5400, help="server start-up limit")
+    ap.add_argument("--end-margin-s", type=int, default=600, help="stop this long before the allocation ends")
     ap.add_argument("--yield-priority", type=int, default=100)
     ap.add_argument("--yield-wait-s", type=float, default=120)
     ap.add_argument("--poll-s", type=float, default=60)
@@ -447,7 +461,12 @@ def main(argv: list[str] | None = None) -> int:
                     return 0 if STOP.is_set() else 3
                 time.sleep(10)
             print(f"[synthgen] server up after {time.time() - t_start:.0f} s at {url}", flush=True)
-        summary = run_clients(plan, tasks, url, a, t_start + a.segment_s, ctx)
+        deadline = t_start + a.segment_s
+        end = allocation_end_ts()
+        if end is not None and end - a.end_margin_s < deadline:   # stop cleanly before the host job ends
+            deadline = end - a.end_margin_s
+            print(f"[synthgen] allocation ends {time.ctime(end)}: clients stop at {time.ctime(deadline)}", flush=True)
+        summary = run_clients(plan, tasks, url, a, deadline, ctx)
         rec = {"tag": tag, "start": t_start, "end": time.time(), "why": STOP_WHY, "tasks": summary,
                "provenance": provenance(a.plan, a, nodes, serve)}
         (state / "segments").mkdir(parents=True, exist_ok=True)
