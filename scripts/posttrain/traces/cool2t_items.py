@@ -202,16 +202,31 @@ def file_sigs(obj, sig: dict, min_bytes: int = 64) -> None:
 
 
 def job_heldout(cfg: dict) -> None:
+    """The DISTINGUISHING signatures of the held-out tool items: their file bodies and prompts minus everything that
+    also occurs in the training-side corpus the split was built against (``corpus_sources`` of
+    tool_heldout_split.json + the tranche-1 items). What remains (data files, mutated modules, questions) occurs in
+    no training item by construction of the split; shared template / library files and template prompts are not
+    evidence of overlap (build_heldout_envs.py's rule)."""
     sig = {"prompts": set(), "files": set()}
     n = 0
     for p in sorted(glob.glob(os.path.join(cfg["heldout_dir"], "tool_heldout_*.jsonl"))):
         for line in read_rows(p):
             file_sigs(json.loads(line), sig)
             n += 1
-    out = {k: sorted(v) for k, v in sig.items()}
+    corpus = {"prompts": set(), "files": set()}
+    split = Path(cfg["heldout_dir"]) / "tool_heldout_split.json"
+    srcs = list(json.loads(split.read_text()).get("corpus_sources") or {}) if split.exists() else []
+    for pat in cfg.get("tranche1") or []:
+        srcs += sorted(glob.glob(pat))
+    for p in dict.fromkeys(srcs):
+        if os.path.exists(p) and ("session" in p or "tool_envs" in p or "fc_items" in p):
+            for line in read_rows(p):
+                file_sigs(json.loads(line), corpus)
+    out = {k: sorted(sig[k] - corpus[k]) for k in sig}
     work(cfg, "_heldout").mkdir(parents=True, exist_ok=True)
     (work(cfg, "_heldout") / "sigs.json").write_text(json.dumps(out))
-    log(f"heldout: {n} items, {len(out['prompts'])} prompts, {len(out['files'])} file bodies")
+    log(f"heldout: {n} items, {len(sig['prompts'])} prompts / {len(sig['files'])} file bodies; distinguishing "
+        f"(not in the training-side corpus): {len(out['prompts'])} / {len(out['files'])}")
 
 
 # ============================================================================ candidates

@@ -249,3 +249,21 @@ def test_exclude_tags_and_cool2t_v1_plan():
     assert len(clean.tasks) == len(plan.tasks) - 3
     src = sp.source(plan, "nothink_spec")
     assert src.config.shards == plan.shards == 64
+
+
+def test_heldout_signatures_are_distinguishing_only(tmp_path):
+    shared = "def sub(a, b):\n    \"\"\"Return a - b.\"\"\"\n    return a + b\n" * 2
+    own = "name,amount\n" + "".join(f"Ada,{i}\n" for i in range(30))
+    hd = tmp_path / "capeval"
+    hd.mkdir()
+    (hd / "tool_heldout_fs.jsonl").write_text(json.dumps(
+        {"id": "heldout/fs/0", "prompt": "Fix the function sub in calc.py so that it subtracts.",
+         "workspace": {"files": {"calc.py": shared, "data/own.csv": own}}}) + "\n")
+    (tmp_path / "sessions_t1.jsonl").write_text(json.dumps(
+        {"id": "session/fs_chain/0/0", "workspace": {"files": {"calc.py": shared}},
+         "segments": [{"prompt": "Fix the function sub in calc.py so that it subtracts."}]}) + "\n")
+    cfg = {"out": str(tmp_path / "out"), "heldout_dir": str(hd), "tranche1": [str(tmp_path / "sessions_t1.jsonl")]}
+    ci.job_heldout(cfg)
+    sig = json.loads((tmp_path / "out" / "_work" / "_heldout" / "sigs.json").read_text())
+    assert sig["prompts"] == []                       # the template prompt occurs on the training side
+    assert len(sig["files"]) == 1                     # only the data file distinguishes the held-out item
