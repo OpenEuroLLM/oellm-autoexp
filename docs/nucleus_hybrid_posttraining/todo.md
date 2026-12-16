@@ -213,8 +213,15 @@ measured budgets; (c) as above.
     --placement yield_only`; masked-view job `anneal_masked_views_mn5` (dry-run only) (*12-16; cooldown_2t_plan.md §7*).
   - [ ] [after the decay start] fresh views (`anneal_fresh_views_mn5 aux.out_tag=-<start>`) -> masked views
     (`anneal_masked_views_mn5 aux.fresh_tag=-<start>`) -> `build_anneal_mix.py --ramp cool2t --check-exists`.
-  - [ ] fleet item pools for ~140B kept (today: tranche-1 pools, ~0.5B); re-render job for the clean non-ChatML sets
-    (needs downloads + a G4->CH replace rule in the builder; §7.4).
+  - [x] fleet item pools (*12-16; [cool2t_items.md](cool2t_items.md)*): `cool2t_items.py` (typed job
+    `cool2t_items_mn5`) -> pre-sharded pools in `_items_cool2t`, plan `cool2t_v1.yaml` (25 tasks, 64 shards).
+    ~64B clean kept at the plan targets (+1B seed-only). Disjoint from tranche 1, decontaminated (incl. capeval),
+    held-out tool items removed, MinHash near-dups removed (incl. vs chat_sft_v1).
+  - [ ] B5 tool gap ~31B: new session families (problemgen tool tasks -> sessions, synthetic repos, browser / MCP,
+    a bigger web store) or a lower B5 share [you]; B7 FinePDFs-Edu fetch (100k eng, ~13 h; other languages);
+    B2 math prompts; a probe of the spec-prompt yields before the fleet; dedup of the written prompts at export.
+  - [ ] [you] seed-only regen tasks in or out (`exclude_tags: [seed_only]`).
+  - [ ] re-render job for the clean non-ChatML sets (needs downloads + a G4->CH replace rule in the builder; §7.4).
 - [ ] **4.1 Anneal length × chat share** [you]. They are coupled through the chat pool:
   - 250B at CH 10 % or 500B at CH 5 % ≈ 7-9B generated tokens;
   - 500B at CH 10 % ≈ 34B.

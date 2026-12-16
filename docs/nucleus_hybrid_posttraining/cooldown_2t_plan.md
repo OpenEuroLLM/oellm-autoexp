@@ -282,8 +282,12 @@ Order of work for A:
    - Runaway reasoning (> 12k tokens) is 13-66 % of several Nemotron sets: keep (64k sequences) or apply the hub's
      48k-character drop?
 4. ~~`build_anneal_mix.py` does not implement `masked_views` yet.~~ Done 12-16 (§7).
-5. ~~Fleet prerequisites: a sharded plan S00-S63 and a "yield only" guard mode.~~ Done 12-16 (§7). Still open: the
-   item pools of the fleet plan are tranche-1 scale (~0.5B kept); the cooldown needs ~250x more items per category.
+5. ~~Fleet prerequisites: a sharded plan S00-S63 and a "yield only" guard mode.~~ Done 12-16 (§7).
+   ~~Item pools at tranche-1 scale.~~ Built 12-16 ([cool2t_items.md](cool2t_items.md), plan `cool2t_v1.yaml`):
+   ~64B clean kept at the plan targets. B1 / B3 / B6 / B8 are at target, mostly spec prompts. Still short:
+   - B5 tools ~31B (the programmatic families are diversity-capped);
+   - B7 long context ~6B;
+   - B2 levels ~2.4B.
 6. The CH block weights, 17 % / 27 %, and the 0.70 switch are planning values. They are not fitted (micro-arm readouts).
 7. The decay start (A: the end of the 128-node constant segment) and the moment of the switch to 128 nodes.
 
@@ -297,7 +301,7 @@ Order of work for A:
 | generation plan sharded into 64 parts | **done** (7e29d860) | synthgen `shards` / `part: shards`, merge, `config/posttrain/synthgen/cool2t_fleet.yaml`; synthgen_unification.md §10.6 |
 | "yield only" guard mode | **done** (8c43f37d) | `synthgen_run.py --placement excluded_only\|yield_only` (default excluded_only); `cool2t_genfleet_mn5 aux.placement`; synthgen_mn5.md §1 |
 | re-render of the licence-clean non-ChatML sets (§6.2) | **not done** (§7.4) | |
-| item pools for ~140B kept tokens | **open** | the fleet plan runs on tranche-1 pools (~0.5B kept) |
+| item pools for ~140B kept tokens | **done for B1 / B3 / B6 / B8; B5 / B7 / B2 short** (12-16) | `cool2t_items.py` + `cool2t_items_v1.yaml` -> `_items_cool2t/<pool>/S00..S63`; plan `cool2t_v1.yaml` (`ShardedJsonlSource`, `SpecGenerator`, `exclude_tags: [seed_only]`); [cool2t_items.md](cool2t_items.md) |
 
 ### 7.1 The masked views in the builder
 
@@ -390,4 +394,6 @@ Not tested:
   - Then `mask_chatml_shards.py`.
   - The builder needs a "replace" rule: the re-rendered set enters CH and its text copy leaves G4, as with the
     masked views. Today a CH extra would double count.
-- Item pools for the cooldown volume (the fleet plan's targets); the user's decisions in §6.1 / §6.3 / §6.6 / §6.7.
+- Item pools: built, except the B5 / B7 / B2 gaps and the unmeasured yields of spec prompts
+  ([cool2t_items.md](cool2t_items.md) §7). The user's decisions in §6.1 / §6.3 / §6.6 / §6.7; §6.1 now also covers
+  the seed-only regen tasks (`exclude_tags`).

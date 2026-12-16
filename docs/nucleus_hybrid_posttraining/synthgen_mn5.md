@@ -55,6 +55,16 @@ is re-synced; the runs already queued or running from the old snapshot are uncha
   while the main run is on 128 nodes (`cool2t_genfleet_mn5 aux.placement=yield_only`).
 - Tests: `tests/unit/traces/test_synthgen_run.py::test_placement_modes`, `::test_wrap_and_run_placement_flag`.
 
+**Cooldown fleet plan `cool2t_v1.yaml`** (12-16, [cool2t_items.md](cool2t_items.md)): replaces `cool2t_fleet.yaml`.
+- Its sources are pre-sharded item pools (`ShardedJsonlSource`): server k reads only `<pool>/S<k>.jsonl` from
+  `/gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t`. The pools are built by
+  `cool2t_items_mn5.yaml` on the login, CPU only.
+- New native generator `SpecGenerator`: the aux teacher writes the prompt, then nothink / bridge / mtif / safety
+  answer it. Its client is `synthgen.py run-task`, like the behaviour generators.
+- Seed-only regen tasks carry `tags: [seed_only]`. `exclude_tags: [seed_only]` in the plan file removes them: the
+  driver reads the file itself, so a `-o` override does not reach it.
+- Enqueue as before: `cool2t_genfleet_mn5`, with the plan path pointing at `cool2t_v1.yaml`.
+
 **What is left over:** a main run that becomes able to use a node only after an operator re-admits an excluded
 node. The yield covers that case: the main run's queue entry waits more than 120 s, and the generation run
 stops within about 1-3 min.

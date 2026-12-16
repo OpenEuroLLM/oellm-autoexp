@@ -12,10 +12,11 @@
 # after the enqueue.
 #
 # Prerequisites (cooldown_2t_plan.md §6; done 12-16 unless marked):
-#   1. the plan `aux.plan` = config/posttrain/synthgen/cool2t_fleet.yaml: a sharded synthgen plan (shards: 64, every
+#   1. the plan `aux.plan` = config/posttrain/synthgen/cool2t_v1.yaml (12-16: the cool2t item pools, pre-sharded,
+#      docs/nucleus_hybrid_posttraining/cool2t_items.md; was cool2t_fleet.yaml): a sharded synthgen plan (shards: 64, every
 #      task `part: shards`): server k serves shard S<k> of every task (item shards by id hash, per-shard outputs +
 #      provenance under <out_root>/<task>/shards/S<k>/, resumable; `synthgen.py shards` = progress, `synthgen.py
-#      merge` / synthgen_export.py --parts shards = the merge). [open: its item pools are tranche-1 scale]
+#      merge` / synthgen_export.py --parts shards = the merge). [open: B5 / B7 / B2 pools short, cool2t_items.md §7]
 #   2. the placement mode `aux.placement` (synthgen_run.py --placement): `excluded_only` (default: every node must
 #      be excluded -- on healthy nodes the fleet exits at once, rc 0) or `yield_only` = the fleet beside a 128-node
 #      main run (cool2t_constant128_mn5 / the decay's p1 on 128): healthy nodes allowed, no start while any priority
@@ -31,7 +32,7 @@ defaults:
 
 aux:
   snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_cool2t
-  plan: ${aux.snapshot}/config/posttrain/synthgen/cool2t_fleet.yaml
+  plan: ${aux.snapshot}/config/posttrain/synthgen/cool2t_v1.yaml
   work: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_runs_cool2t
   servers: 64
   server: 0
