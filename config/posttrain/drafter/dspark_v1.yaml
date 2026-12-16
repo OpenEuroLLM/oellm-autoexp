@@ -80,4 +80,6 @@ eval:
   bench_temperatures: [0.6, 1.0]
   arms:
     - {name: dspark7_prob, k: 7, spec: {draft_sample_method: probabilistic}}
+    - {name: dspark4_prob, k: 4, spec: {draft_sample_method: probabilistic}}
+    - {name: dspark7_adaptive, k: 7, spec: {draft_sample_method: probabilistic, enable_adaptive_verification: true}}
   baseline: true

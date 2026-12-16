@@ -226,7 +226,7 @@ def stage_eval(a, cfg: dict, nodes: list[str], rank: int, deadline: float) -> in
                 summary[arm] = {"error": "server not up"}
                 continue
             res: dict = {}
-            if arm != "none":
+            if arm != "none" or ev.get("measure_baseline", False):
                 cli = spawn(["python", str(HERE / "drafter_gen.py"), "--config", a.config, "--url", url,
                              "--tokenizer", a.model, "--measure", "--out", str(out / f"{arm}_accept.json")],
                             logs / f"measure_{arm}.log", python=True)
