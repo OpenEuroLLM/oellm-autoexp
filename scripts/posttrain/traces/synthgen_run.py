@@ -138,10 +138,25 @@ def yield_reasons(pool_dir: Path, host: str, rid: str, floor: int, wait_s: float
 # ------------------------------------------------------------------------------------------------ plan
 
 def load_plan(path: str, part: str) -> tuple[dict, list[dict]]:
+    """The plan and the tasks of ``part``. A TYPED plan (oellm_autoexp/synthgen, config/posttrain/synthgen/) is
+    parsed and validated by the package; its tasks become dicts with the same keys plus ``_typed`` (the TaskConfig),
+    and out_path / task_argv / wrap delegate to it. The pre-unification format stays as it was."""
     import yaml
 
     plan = yaml.safe_load(Path(path).read_text())
-    tasks = [t for t in plan["tasks"] if str(t.get("part")) == part]
+    if "sources" in plan or any(isinstance(t, dict) and "generator" in t for t in plan.get("tasks") or []):
+        sys.path.insert(0, str(ROOT))
+        from oellm_autoexp.synthgen import plan as sp
+
+        tp = sp.load_plan(path)
+        errors, _warnings = sp.validate_plan(tp, ROOT / "config/posttrain/anneal_groups_v1.yaml")
+        if errors:
+            raise SystemExit(f"plan {path} does not validate: {errors}")
+        plan = {"out_root": tp.out_root, "concurrency": tp.concurrency, "_typed": tp, "_path": str(path)}
+        tasks = [{"name": t.name, "part": t.part, "target": t.target, "weight": t.weight, "runner": sp.runner_of(t),
+                  "_typed": t} for t in sp.part_tasks(tp, part)]
+    else:
+        tasks = [t for t in plan["tasks"] if str(t.get("part")) == part]
     if not tasks:
         raise SystemExit(f"no task of part {part} in {path}")
     return plan, tasks
@@ -168,11 +183,21 @@ def count_records(path: Path, key: str = "id") -> int:
 
 
 def out_path(plan: dict, task: dict) -> Path:
+    if "_typed" in task:
+        from oellm_autoexp.synthgen import plan as sp
+
+        return sp.out_path(plan["_typed"], task["_typed"])
     return Path(plan["out_root"]) / task["name"] / f"{task['gen']}.jsonl"
 
 
 def task_argv(plan: dict, task: dict, url: str, conc: int, remaining: int, teacher: str, seed: int) -> list[str]:
-    """The client command of one task (runs on the head node)."""
+    """The client command of one task (runs on the head node). A typed task: the generator builds it (its own
+    teacher and task seed; ``teacher`` / ``seed`` here only apply to the pre-unification format)."""
+    if "_typed" in task:
+        from oellm_autoexp.synthgen import plan as sp
+
+        return sp.task_argv(plan["_typed"], task["_typed"], url=url, concurrency=conc, remaining=remaining,
+                            plan_path=plan["_path"])
     out = str(out_path(plan, task))
     items = _items(task, plan)
     if task["runner"] in ("synth", "synth_container"):
@@ -314,8 +339,14 @@ def allocation_end_ts(job_id: str | None = None) -> float | None:
 
 
 def provenance(plan_path: str, a, nodes: list[str], serve: dict) -> dict:
+    import hashlib
+
     stamp = _read(ROOT / "SYNC_STAMP").splitlines()[:1]
-    return {"plan": plan_path, "part": a.part, "teacher": a.teacher, "weights": serve.get("weights"),
+    try:
+        sha = hashlib.sha256(Path(plan_path).read_bytes()).hexdigest()
+    except OSError:
+        sha = None
+    return {"plan": plan_path, "plan_sha256": sha, "part": a.part, "teacher": a.teacher, "weights": serve.get("weights"),
             "engine": a.engine, "spec": a.spec, "nodes": nodes, "rid": os.environ.get("AUTOEXP_RUN_ID"),
             "host": os.environ.get("AUTOEXP_POOL_HOST"), "slurm_job": os.environ.get("SLURM_JOB_ID"),
             "snapshot": str(ROOT), "sync_stamp": stamp[0] if stamp else None}
