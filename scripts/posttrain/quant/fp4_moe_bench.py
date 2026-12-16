@@ -127,12 +127,16 @@ def main() -> None:
                 row["err"][name] = float((out - ref).abs().max() / ref.abs().max().clamp(min=1e-12))
                 outs[name] = out
                 if a.tune and name not in ("bf16", "fp8_w8a16"):
-                    best = (row["us"][name], "file")
-                    for i, c in enumerate(FP4_CANDIDATES):
+                    import os
+
+                    best = (row["us"][name], "auto")  # oellm_fp4's tile heuristic (OELLM_FP4_TILE=auto)
+                    os.environ["OELLM_FP4_TILE"] = "file"  # the candidates as given
+                    for i, c in enumerate(FP4_CANDIDATES + [cfg]):
                         with override_config(dict(c)):
                             t = timeit(run)
                         if t < best[0]:
                             best = (round(t, 2), c)
+                    os.environ["OELLM_FP4_TILE"] = "auto"
                     row.setdefault("tuned", {})[name] = best
             touched = len(torch.unique(ids[ids < E])) if expert_map is not None else len(torch.unique(ids))
             line = "  ".join(f"{k} {v:7.1f}us" for k, v in row["us"].items())
