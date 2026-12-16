@@ -12,6 +12,9 @@
 #    See docs/nucleus_hybrid_posttraining/sandbox.md.
 #  - the web env starts one offline-web service per node (file lock) from a read-only,
 #    finalized SQLite store staged to node-local disk; no live internet is ever used.
+# Collection deadline per env (oellm_autoexp/rl/agents.py, rl_algorithms.md §9): deadline: resume continues a
+# cut episode in the next collection (workspace pinned on the sandbox server for deadline_keep_s); exempt never
+# cuts it; mask drops it. deadline_max_staleness: collections a cut episode may wait (default: the trainer's).
 - agent_type: OellmToolUseAgent
   agent_args:
     env_id: tool_fs
@@ -34,6 +37,8 @@
     invalid_call_penalty: 0.05
     tokenizer_path: ${OELLM_RL_TOKENIZER}
     seed: 0
+    deadline: resume
+    deadline_max_staleness: 2
   weight: 0.5
 - agent_type: OellmToolUseAgent
   agent_args:
@@ -52,6 +57,8 @@
     invalid_call_penalty: 0.05
     tokenizer_path: ${OELLM_RL_TOKENIZER}
     seed: 0
+    deadline: resume
+    deadline_max_staleness: 2
   weight: 0.3
 - agent_type: OellmToolUseAgent
   agent_args:
@@ -66,4 +73,6 @@
     invalid_call_penalty: 0.05
     tokenizer_path: ${OELLM_RL_TOKENIZER}
     seed: 0
+    deadline: resume
+    deadline_max_staleness: 2
   weight: 0.2

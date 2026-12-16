@@ -7,6 +7,14 @@ template, see chat.py; ``tool_role="user"`` merges them into one user turn, Qwen
 the model answers without a tool call, ``max_turns``, the context/generation budget, a
 truncated generation (``finish_reason == "length"``) or a fatal tool error.
 
+Collection deadline (Megatron-RL async-lite, ``--rl-collection-deadline-frac``): a generation cut
+by the deadline returns ``finish_reason == "deadline"``; a deadline reached between turns stops the
+episode before the next turn (``interface.deadline_passed()``). Either way the runner returns at
+once with ``stop_reason == "deadline"`` and an :class:`EpisodeResumeState` (conversation so far,
+completed turns with their token ids / logprobs / policy epochs, the cut turn's partial response,
+the turn index and the token budgets); ``run(..., resume=state)`` continues the episode in a later
+collection exactly where it stopped. ``ignore_deadline=True`` marks every request as exempt instead.
+
 Malformed calls are not fatal: each becomes an error inside ``<tool_response>`` so the model
 can recover (and the reward can penalise it).
 
@@ -168,6 +176,27 @@ class TurnRecord:
 
 
 @dataclasses.dataclass
+class EpisodeResumeState:
+    """Where a deadline-cut episode stopped (picklable: it goes into the RL checkpoint state).
+
+    ``conversation`` is the prompt of turn ``turn_idx``; ``partial`` that turn's cut response
+    (continued with ``resume_from``) or None when the cut came between turns."""
+
+    conversation: list[Any]
+    responses: list[Any]
+    turns: list[TurnRecord]
+    turn_idx: int
+    partial: Any
+    used_tokens: int | None
+    pending_tokens: int
+    gen_total: int
+    episode_key: str
+    visible: str = ""
+    think_closed: bool = True
+    appended: bool = False
+
+
+@dataclasses.dataclass
 class EpisodeTrace:
     responses: list[Any]
     conversation: list[Any]
@@ -175,6 +204,7 @@ class EpisodeTrace:
     stop_reason: str
     final_text: str  # visible text of the last generation (tool calls removed)
     think_closed: bool = True
+    resume_state: EpisodeResumeState | None = None  # set when stop_reason == "deadline"
 
     @property
     def n_tool_calls(self) -> int:
@@ -247,21 +277,50 @@ class EpisodeRunner:
         toolset: ToolSet,
         ctx: ToolContext,
         generation_args: Any = None,
+        *,
+        resume: EpisodeResumeState | None = None,
+        ignore_deadline: bool = False,
     ) -> EpisodeTrace:
+        """Run (or, with ``resume``, continue) one episode. See the module docstring."""
         cfg = self.config
         ctx.max_output_chars = cfg.max_tool_output_chars
-        conversation: list[Any] = list(messages) if not isinstance(messages, str) else messages
-        responses: list[Any] = []
-        turns: list[TurnRecord] = []
-        used_tokens = None  # exact length of the last engine sequence
-        pending_tokens = 0  # estimate of what we appended since
-        gen_total = 0
+        if resume is None:
+            conversation: list[Any] = list(messages) if not isinstance(messages, str) else messages
+            responses: list[Any] = []
+            turns: list[TurnRecord] = []
+            used_tokens = None  # exact length of the last engine sequence
+            pending_tokens = 0  # estimate of what we appended since
+            gen_total = 0
+            visible, closed = "", True
+            appended = False  # last response already in `conversation` (followed by tool turn)
+            episode_key = uuid.uuid4().hex
+            start, partial = 0, None
+        else:
+            conversation = list(resume.conversation)
+            responses, turns = list(resume.responses), list(resume.turns)
+            used_tokens, pending_tokens = resume.used_tokens, resume.pending_tokens
+            gen_total = resume.gen_total
+            visible, closed, appended = resume.visible, resume.think_closed, resume.appended
+            episode_key = resume.episode_key
+            start, partial = resume.turn_idx, resume.partial
         stop = "max_turns"
-        visible, closed = "", True
-        appended = False  # last response already in `conversation` (followed by tool turn)
+        deadline_passed = None if ignore_deadline else getattr(interface, "deadline_passed", None)
 
-        episode_key = uuid.uuid4().hex
-        for turn_idx in range(cfg.max_turns):
+        def cut(turn_idx: int, cut_response: Any = None) -> EpisodeTrace:
+            state = EpisodeResumeState(
+                conversation=list(conversation), responses=list(responses), turns=list(turns),
+                turn_idx=turn_idx, partial=cut_response, used_tokens=used_tokens,
+                pending_tokens=pending_tokens, gen_total=gen_total, episode_key=episode_key,
+                visible=visible, think_closed=closed, appended=appended)
+            shown = responses + ([cut_response] if cut_response is not None else [])
+            return EpisodeTrace(responses=shown, conversation=list(conversation), turns=list(turns),
+                                stop_reason="deadline", final_text="", think_closed=closed,
+                                resume_state=state)
+
+        for turn_idx in range(start, cfg.max_turns):
+            if (partial is None and responses and callable(deadline_passed)
+                    and deadline_passed()):
+                return cut(turn_idx)  # deadline between turns: stop before the next one
             if used_tokens is None:
                 text = conversation if isinstance(conversation, str) else "".join(
                     (m["content"] if isinstance(m, dict) else m.content) for m in conversation)
@@ -283,8 +342,15 @@ class EpisodeRunner:
             if hasattr(request, "affinity_key"):
                 # all turns on one engine: each turn re-sends the history, its prefix cache hits
                 request.affinity_key = episode_key
+            if ignore_deadline and hasattr(request, "ignore_deadline"):
+                request.ignore_deadline = True
+            if partial is not None:  # continue the turn the deadline cut
+                request.resume_from = partial
+                partial = None
             conversation = list(request.prompt)
             response = await interface.agenerate(request)
+            if getattr(response, "finish_reason", None) == "deadline":
+                return cut(turn_idx, response)
             responses.append(response)
             appended = False
             text = response.response.content if hasattr(response, "response") else response["text"]

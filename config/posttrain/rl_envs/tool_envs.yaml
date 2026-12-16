@@ -9,6 +9,9 @@
 # Web store: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/web/simplewiki_v1 (staged to node-local /tmp by the
 # first agent of a node, file-locked; its own port so it does not collide with tool_use.yaml's store).
 # Remote sandbox / limits: see tool_use.yaml (the same sandbox block semantics apply).
+# Collection deadline per env (oellm_autoexp/rl/agents.py, rl_algorithms.md §9): deadline: resume continues a
+# cut episode in the next collection (workspace pinned on the sandbox server for deadline_keep_s); exempt never
+# cuts it; mask drops it. deadline_max_staleness: collections a cut episode may wait (default: the trainer's).
 - agent_type: OellmToolUseAgent
   agent_args:
     env_id: tool_web_multihop
@@ -27,6 +30,8 @@
     invalid_call_penalty: 0.05
     tokenizer_path: ${OELLM_RL_TOKENIZER}
     seed: 0
+    deadline: resume
+    deadline_max_staleness: 2
   weight: 0.4
 - agent_type: OellmToolUseAgent
   agent_args:
@@ -49,6 +54,8 @@
     invalid_call_penalty: 0.05
     tokenizer_path: ${OELLM_RL_TOKENIZER}
     seed: 0
+    deadline: resume
+    deadline_max_staleness: 2
   weight: 0.3
 - agent_type: OellmToolUseAgent
   agent_args:
@@ -71,4 +78,6 @@
     invalid_call_penalty: 0.05
     tokenizer_path: ${OELLM_RL_TOKENIZER}
     seed: 0
+    deadline: resume
+    deadline_max_staleness: 2
   weight: 0.3

@@ -23,8 +23,14 @@ the service has a token, ``$OELLM_RL_SANDBOX_TOKEN``):
   POST   /workspaces/<id>/verify      {"verifier", "visible", "finish_reason", "think_closed",
                                        "call_log", "mock_state"} -> {"reward", "info"}
   GET    /workspaces/<id>/snapshot    {"files": {path: text | null}}
+  POST   /workspaces/<id>/keep        {"ttl_s"} -> {"id", "keep_s"}: pin the workspace for ttl_s
+                                       (capped at ``MAX_KEEP_S``) beyond the idle TTL, e.g. a
+                                       multi-turn RL episode cut by the collection deadline and
+                                       continued in the next collection; 0 unpins
   DELETE /workspaces/<id>             {"deleted": bool}
   POST   /verify                      same body as .../verify, no workspace (code verifiers)
+
+A pinned workspace is removed once both its pin and its idle TTL have expired.
 
 Isolation settings (backend, require, seccomp, paths, ``allow_connect_ports``, ``env``) come
 only from the service's own ``--sandbox-config``; a client can change the per-command limits
@@ -69,6 +75,8 @@ CLIENT_LIMITS = ("timeout_s", "cpu_time_s", "memory_mb", "file_size_mb", "max_ou
                  "workspace_quota_mb", "max_open_files")
 LIMIT_CAPS = {"timeout_s": 900.0, "cpu_time_s": 900, "memory_mb": 32768, "file_size_mb": 4096,
               "max_output_bytes": 1 << 22, "workspace_quota_mb": 16384, "max_open_files": 4096}
+# longest pin of a workspace (POST .../keep): a deadline-cut episode waits a few collections at most
+MAX_KEEP_S = 6 * 3600.0
 TOKEN_ENV = "OELLM_RL_SANDBOX_TOKEN"
 ENDPOINTS_ENV = "OELLM_RL_SANDBOX_ENDPOINTS"
 
@@ -92,6 +100,7 @@ class _Entry:
     created: float
     last_used: float
     busy: int = 0
+    keep_until: float = 0.0  # pinned beyond the idle TTL until then (monotonic clock)
 
 
 def _parse_cpus(spec: str | None) -> list[int] | None:
@@ -145,7 +154,8 @@ class SandboxService:
         self._sandboxes: dict[str, Sandbox] = {json.dumps({}): self.default_sandbox}
         self._entries: dict[str, _Entry] = {}
         self._stats = {"calls": 0, "tool_errors": 0, "verifies": 0, "workspaces_created": 0,
-                       "workspaces_gc": 0, "active_commands": 0, "rejected_full": 0}
+                       "workspaces_gc": 0, "active_commands": 0, "rejected_full": 0,
+                       "workspaces_pinned": 0}
         self.started = time.time()
         self.loop = asyncio.new_event_loop()
         self._sem: asyncio.Semaphore | None = None
@@ -217,7 +227,8 @@ class SandboxService:
     def gc(self) -> int:
         now = time.monotonic()
         stale = [w for w, e in self._entries.items()
-                 if e.busy == 0 and now - e.last_used > self.idle_ttl_s]
+                 if e.busy == 0 and now - e.last_used > self.idle_ttl_s
+                 and e.keep_until <= now]
         for wid in stale:
             self._drop(wid)
         if stale:
@@ -324,6 +335,17 @@ class SandboxService:
         entry = self._get(wid)
         return {"files": await asyncio.to_thread(entry.ws.snapshot, max_file_bytes)}
 
+    async def keep(self, wid: str, body: Mapping) -> dict:
+        entry = self._get(wid)
+        try:
+            ttl = float(body.get("ttl_s") or 0.0)
+        except (TypeError, ValueError):
+            raise ServiceError(400, "ttl_s must be a number") from None
+        ttl = max(0.0, min(ttl, MAX_KEEP_S))
+        entry.keep_until = time.monotonic() + ttl if ttl > 0 else 0.0
+        self._stats["workspaces_pinned"] += int(ttl > 0)
+        return {"id": wid, "keep_s": ttl}
+
     async def delete(self, wid: str) -> dict:
         return {"deleted": await asyncio.to_thread(self._drop, wid)}
 
@@ -356,6 +378,8 @@ class SandboxService:
                     return 200, self.run_sync(self.delete(wid))
                 if method == "POST" and parts[2:] == ["call"]:
                     return 200, self.run_sync(self.call(wid, body))
+                if method == "POST" and parts[2:] == ["keep"]:
+                    return 200, self.run_sync(self.keep(wid, body))
                 if method == "POST" and parts[2:] == ["verify"]:
                     return 200, self.run_sync(self.verify(wid, body))
                 if method == "GET" and parts[2:] == ["snapshot"]:
@@ -611,6 +635,18 @@ class SandboxPool:
             await asyncio.sleep(min(2.0 ** attempt, 10.0))
         raise SandboxServiceUnavailable("no sandbox server for verify: " + "; ".join(errors))
 
+    def attach(self, descriptor: Mapping) -> "RemoteWorkspace":
+        """The workspace of ``RemoteWorkspace.descriptor()`` (an episode resumed in a later
+        collection, possibly after an RL checkpoint restore). Its server must be in this pool;
+        whether the workspace still exists shows at the first request (``RemoteLost``)."""
+        url = descriptor.get("endpoint")
+        for ep in self.endpoints:
+            if ep.url == url:
+                return RemoteWorkspace(self, ep, str(descriptor["id"]),
+                                       float(descriptor.get("timeout_s") or 30.0))
+        raise RemoteLost(f"sandbox server {url} of workspace {descriptor.get('id')} is not in "
+                         "the endpoint list")
+
     async def health(self) -> list[tuple[str, int, dict]]:
         out = []
         for ep in self.endpoints:
@@ -661,6 +697,15 @@ class RemoteWorkspace:
 
     async def snapshot(self, max_file_bytes: int = 1 << 20) -> dict:
         return (await self._req("GET", f"/snapshot?max_file_bytes={int(max_file_bytes)}"))["files"]
+
+    async def keep(self, ttl_s: float) -> float:
+        """Pin the workspace for ``ttl_s`` seconds beyond the idle TTL (0 unpins); returns the
+        granted pin. Raises ``RemoteLost`` if the workspace is gone."""
+        return float((await self._req("POST", "/keep", {"ttl_s": float(ttl_s)}, timeout=30))["keep_s"])
+
+    def descriptor(self) -> dict:
+        """Picklable reference to this workspace (``SandboxPool.attach``)."""
+        return {"endpoint": self.endpoint.url, "id": self.id, "timeout_s": self.timeout_s}
 
     async def close(self) -> None:
         if self.closed:
