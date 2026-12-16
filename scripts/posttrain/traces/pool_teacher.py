@@ -443,7 +443,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--work", default=os.environ.get("WORK", ""), help="output dir (bench json / generator records)")
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8200")))
     ap.add_argument("--spec", default=os.environ.get("SPEC", ""), help='"" or dspark5')
-    ap.add_argument("--layout", default=os.environ.get("LAYOUT", "auto"), choices=("auto", "dp", "tppp"),
+    ap.add_argument("--layout", default=os.environ.get("LAYOUT", "auto"), choices=("auto", "dp", "tpep", "tp", "tppp"),
                     help="override the teachers.yaml layout: dp (DP x EP) or tppp (TP4 x PP2)")
     ap.add_argument("--extra-args", default=os.environ.get("EXTRA_ARGS", ""),
                     help="extra vLLM flags, appended after the teacher's own (a sweep can override them)")

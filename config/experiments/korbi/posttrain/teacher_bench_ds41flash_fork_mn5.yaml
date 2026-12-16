@@ -42,7 +42,7 @@ backend:
   command: >-
     ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout}
     --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
-    --engram-across-dp --layout ${aux.layout}
+    --engram-across-dp
 
 job:
   name: teacher_bench_ds41flash_fork
