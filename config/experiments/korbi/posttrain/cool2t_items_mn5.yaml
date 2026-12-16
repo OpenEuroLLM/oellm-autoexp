@@ -19,14 +19,15 @@ defaults:
 
 aux:
   code: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_itempools
-  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python   # the driver (only waits)
+  worker_py: ${aux.code}/scripts/posttrain/traces/container_py.sh                # workers: numpy / pyarrow
   config: ${aux.code}/config/posttrain/synthgen/items/cool2t_items_v1.yaml
   out: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t
   args: ""
   time: "12:00:00"
 
 backend:
-  command: PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/cool2t_items.py run --config ${aux.config} --py ${aux.py} ${aux.args}
+  command: PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/cool2t_items.py run --config ${aux.config} --py ${aux.worker_py} ${aux.args}
 
 job:
   local: true

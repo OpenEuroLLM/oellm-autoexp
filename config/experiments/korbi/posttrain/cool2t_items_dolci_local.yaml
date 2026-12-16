@@ -14,6 +14,7 @@ defaults:
 aux:
   code: ${oc.env:PWD}
   py: python
+  worker_py: python
   config: ${aux.code}/config/posttrain/synthgen/items/cool2t_items_v1.yaml
   local_out: /home/korbip/.cache/cool2t_items_dolci     # not /tmp: a shared tmpfs, nearly full
   remote: marenostrum_new
