@@ -41,6 +41,8 @@ itself, in `scripts/posttrain/traces/synthgen_run.py`. None of this changes pool
 node. The yield covers that case: the main run's queue entry waits more than 120 s, and the generation run
 stops within about 1-3 min.
 
+- MN5-side checks (12-16, `autoexp_synthgen`, read-only): `--dry-run` of A/B/C resolves all 15 tasks (0 done). The guard read host003's excluded set (after the comment fix 0f94ff6d) and **would yield right now** because of `e264.0367 teacher_bench_kimik31pro` (priority 500, 8 nodes, queued about 42 h; it can never fit beside the 256-node main run).
+
 **Capacity:** on 12-16 host003 has 6 excluded nodes in its allocation: as07r1b14 and as07r5b14 (host list),
 plus as07r5b03, b09, b11 and b20 (pool list). That is room for 3 two-node servers.
 - host003 ends around 12-16 16:24. Its successor host004 has its own exclusion lists, so the capacity must be
@@ -100,12 +102,20 @@ Re-enqueue a part to continue it. After the tranche:
 
 ## 5. Checks done (2026-12-16)
 
-- 4 unit tests pass locally (`tests/unit/traces/test_synthgen_run.py`).
+- 4 unit tests pass locally, plus the 17 `-k tool` traces tests after the tool_domains fix (`tests/unit/traces/test_synthgen_run.py`).
 - `--dry-run` of all three parts prints the expected client commands.
 - `run_autoexp --dry-run-root` renders the job: 2 nodes, `--ntasks-per-node=1`, `--gres=gpu:4`, 5:30 h, the
   driver from `autoexp_synthgen`.
 - **Not tested:** the driver against a live server and a real pool step (no GPUs used; the weights-dependent
-  smoke is the first enqueue); the tool and longctx item files (not built yet).
+  smoke is the first enqueue).
+- Item files in `synth/_items/` (12-16):
+  - `fc_items.jsonl`: 20,000 items. The fc-pool needed the bank owner fix 96f04615.
+  - `sessions_env.jsonl`: 12,000 sessions.
+  - `sessions_pi.jsonl`: **missing**. 12k sessions take more than 280 s of CPU and the login node kills them;
+    build it in a job or with a smaller `--n`.
+  - `longctx_docs.jsonl`: only **93 docs** from 80 FinePDFs files (about 1.2 per file pass the 8-56k token /
+    edu >= 2 filter), so 3,000 docs need about 2,500 files.
+  - These item files are now built by another track (snapshot `rlmt`), as a typed config.
 
 ## 6. Open points
 
