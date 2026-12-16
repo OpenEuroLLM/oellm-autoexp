@@ -89,6 +89,10 @@ aux:
   # (--rl-push-mtp; rl_validation.md §5) and the servers refit their drafter in place, so acceptance follows the
   # policy. Off until the policy checkpoint has a trained MTP head.
   spec_mtp_k: 0
+  # post-hoc DSpark drafter on the rollout servers (drafter.md part II; exclusive with spec_mtp_k): its dir ("" = off)
+  # and k. Frozen during RL unless re-trained and hot-swapped (push_drafter.py)
+  spec_dspark: ""
+  spec_dspark_k: 4
   push_mtp: "${oc.eval:'${aux.spec_mtp_k} > 0'}"
   # offline web for the tool-use envs (docs/nucleus_hybrid_posttraining/network_emulation.md): a staged store dir,
   # e.g. ${aux.rl_root}/web/web_v1; "" = off. rl_node.sh stages + serves it on every rollout node (hard failure)
@@ -109,6 +113,8 @@ backend:
     OELLM_ROUTING_REPLAY_TAU: "${aux.replay_tau}"
     RL_WEB_STORE: "${aux.web_store}"
     RL_VLLM_SPEC_MTP: "${aux.spec_mtp_k}"
+    RL_VLLM_SPEC_DSPARK: "${aux.spec_dspark}"
+    RL_VLLM_SPEC_K: "${aux.spec_dspark_k}"
     # the main run's path + pylibs_rl: openai / fastapi / uvicorn (Megatron-RL imports them; the image has none),
     # installed --no-deps from wheels_vllm032 so nothing in the image is shadowed
     PYTHONPATH: "/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_moonep_e9e8238:.:submodules/Megatron-LM:flash-linear-attention:submodules/cute_kernels:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/retention:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_ep:/gpfs/projects/ehpc533/users/korbip/hybrid_v019/pylibs_rl"

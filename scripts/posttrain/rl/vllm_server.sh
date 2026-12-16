@@ -46,6 +46,13 @@ REPLAY=()
 # --rl-push-mtp keeps the drafter in sync with the policy)
 SPEC=()
 [ "${RL_VLLM_SPEC_MTP:-0}" -gt 0 ] && SPEC=(--speculative-config "{\"method\":\"mtp\",\"num_speculative_tokens\":$RL_VLLM_SPEC_MTP}")
+# RL_VLLM_SPEC_DSPARK=<drafter dir> (a post-hoc DSpark drafter, docs/nucleus_hybrid_posttraining/drafter.md part II):
+# k = RL_VLLM_SPEC_K drafts per step (default 4), probabilistic drafts (RL_VLLM_SPEC_DRAFT_SAMPLE). Its weights are
+# not part of the policy push; a re-trained drafter is hot-swapped with scripts/posttrain/drafter/push_drafter.py
+if [ -n "${RL_VLLM_SPEC_DSPARK:-}" ]; then
+  [ "${RL_VLLM_SPEC_MTP:-0}" -gt 0 ] && { echo "vllm_server.sh: RL_VLLM_SPEC_MTP and RL_VLLM_SPEC_DSPARK are exclusive" >&2; exit 2; }
+  SPEC=(--speculative-config "{\"method\":\"dspark\",\"model\":\"$RL_VLLM_SPEC_DSPARK\",\"num_speculative_tokens\":${RL_VLLM_SPEC_K:-4},\"draft_sample_method\":\"${RL_VLLM_SPEC_DRAFT_SAMPLE:-probabilistic}\"}")
+fi
 [ "${OELLM_ROUTING_REPLAY:-off}" != off ] && REPLAY=(--enable-return-routed-experts)
 # prefix caching ON (RL_VLLM_PREFIX_CACHING=0 turns it off): vLLM's mamba_cache_mode align checkpoints the CKDA /
 # Engram states every 544 tokens; a hit restores them exactly (bit-identical resend) and recomputes the tokens after the
