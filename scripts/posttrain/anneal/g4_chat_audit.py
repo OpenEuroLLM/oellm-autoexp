@@ -213,6 +213,12 @@ def audit_source(name: str, info: dict, cfg: AuditConfig, ids: dict, tok, msk, c
     hdr = np.nonzero((tokens[:-1] == ids["im_start"]) & (tokens[1:] == ids["assistant"]))[0]
     if len(hdr):
         n_asst_hdr = np.bincount(doc[hdr], minlength=len(lengths)).astype(float)
+    # prompt content: tokens outside the loss that are not turn markup (<|im_start|>, the role token after it,
+    # <|im_end|>, "\n"); a conversation whose prompt has <= 3 such tokens has no real question (e.g. "user\n-")
+    is_s = tokens == ids["im_start"]
+    role_tok = np.r_[False, is_s[:-1]]
+    markup = is_s | role_tok | (tokens == ids["im_end"]) | (tokens == ids["nl"])
+    prompt_content = np.bincount(doc, weights=((lv == 0) & ~markup), minlength=len(lengths))
     chat = n_start > 0
     with_asst = n_asst_hdr > 0
     open_last = n_start > n_end                 # a turn left open at the document end
@@ -223,6 +229,7 @@ def audit_source(name: str, info: dict, cfg: AuditConfig, ids: dict, tok, msk, c
     think = chat & (st["reason"] > 0)
     runaway = st["reason"] > cfg.runaway_reason_tokens
     tools = chat & (st["tool_calls"] > 0)
+    trivial_prompt = chat & (prompt_content <= 3)
     tok_all = max(1, int(lengths.sum()))
     tok_chat = int(lengths[chat].sum())
     tok_bad = int(lengths[bad].sum())
@@ -243,6 +250,7 @@ def audit_source(name: str, info: dict, cfg: AuditConfig, ids: dict, tok, msk, c
         "think_docs": float(think.sum() / max(1, chat.sum())),
         "runaway_docs": float((runaway & chat).sum() / max(1, chat.sum())),
         "tool_docs": float(tools.sum() / max(1, chat.sum())),
+        "trivial_prompt_docs": float(trivial_prompt.sum() / max(1, chat.sum())),
         "turns_p50": float(np.median(st["turns"][chat])) if chat.any() else 0.0,
         "len_p50": float(np.median(lengths)) if len(lengths) else 0.0,
         "len_p95": float(np.percentile(lengths, 95)) if len(lengths) else 0.0,
@@ -354,15 +362,16 @@ def report(cfg: AuditConfig, out_md: str = "", out_json: str = "") -> int:
            f"{cfg.decode_docs}). Shares in %; tokens in B. usable = view tokens x ChatML token share x (1 - zeroed "
            "bad-target share).\n",
            "| source | kind | generator | decision | view B | ChatML % tok | loss % (masked) | bad % tok | unclosed think % | "
-           "stray % | empty % | open last turn % | think % | tool % | runaway % | answer leak % | reason leak % | "
+           "stray % | empty % | no-prompt % | open last turn % | think % | tool % | runaway % | answer leak % | reason leak % | "
            "non-Latin answer % | usable masked B | loss B |",
-           "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
+           "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|"]
     tot = {"all": [0.0, 0.0], "clean": [0.0, 0.0]}
     for name, r, reg, u in rows:
         g = reg or RegistryEntry()
         out.append(f"| {name} | {g.kind} | {g.generator} | {g.decision or '?'} | {B(r['view_tokens'])} | "
                    f"{pc(r['chat_tok'])} | {pc(r['loss_frac_kept'])} | {pc(r['bad_tok'])} | {pc(r['unclosed_docs'])} | "
-                   f"{pc(r['stray_docs'])} | {pc(r['empty_docs'])} | {pc(r['open_last_docs'])} | "
+                   f"{pc(r['stray_docs'])} | {pc(r['empty_docs'])} | {pc(r.get('trivial_prompt_docs', 0))} | "
+                   f"{pc(r['open_last_docs'])} | "
                    f"{pc(r['think_docs'])} | {pc(r['tool_docs'])} | {pc(r['runaway_docs'])} | "
                    f"{pc(r.get('answer_leak', 0))} | {pc(r.get('reason_leak', 0))} | "
                    f"{pc(r.get('answer_nonlatin', 0))} | {B(u['masked_tokens'])} | {B(u['loss_tokens'])} |")

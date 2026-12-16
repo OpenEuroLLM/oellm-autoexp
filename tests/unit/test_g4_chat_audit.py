@@ -63,6 +63,7 @@ def test_audit_counts(tmp_path):
     assert abs(r["bad_docs"] - 2 / 9) < 1e-9 and abs(r["unclosed_docs"] - 2 / 9) < 1e-9
     assert abs(r["empty_docs"] - 1 / 7) < 1e-9
     assert abs(r["think_docs"] - 8 / 9) < 1e-9
+    assert r["trivial_prompt_docs"] == 0.0                         # 4 prompt tokens each
     # masked loss of the kept chat docs: good = think block + answer + <|im_end|>, empty = <|im_end|> only;
     # the final <eos> outside a turn keeps weight 1
     loss_good = (1 + 2 + 1 + 4 + 1) + 1
@@ -73,6 +74,22 @@ def test_audit_counts(tmp_path):
     s = rep["sources"]["G4src"]
     assert s["clean"] and abs(s["masked_tokens"] - r["view_tokens"] * r["chat_tok"] * (1 - r["bad_tok"])) < 1e-6
     assert rep["totals"]["clean"][0] == rep["totals"]["all"][0] > 0
+
+
+def test_trivial_prompt(tmp_path):
+    noq = [S, USER, NL, 45, E, NL, S, ASST, NL, 600, 601, E, EOS]   # "user\n-": no question
+    prefix = tmp_path / "d/shard_0000_text_document"
+    _write(prefix, [noq] * 3 + [_conv([600])])
+    n = 3 * len(noq) + len(_conv([600]))
+    (tmp_path / "inv.json").write_text(json.dumps({"base": [[1.0, str(prefix), "s", "G4"]],
+                                                    "shards": {str(prefix): [n, n, 4]}}))
+    (tmp_path / "cfg.yaml").write_text(yaml.safe_dump({
+        "inventory": str(tmp_path / "inv.json"), "state": str(tmp_path / "st.json"), "tokenizer": "/nonexistent",
+        "chatml_ids": {"im_start": S, "im_end": E, "assistant": ASST, "nl": NL}}))
+    cfg = ga.AuditConfig.load(str(tmp_path / "cfg.yaml"))
+    assert ga.scan(cfg) == 0
+    r = json.loads((tmp_path / "st.json").read_text())["sources"]["s"]
+    assert abs(r["trivial_prompt_docs"] - 0.75) < 1e-9
 
 
 def test_drift_flags():
