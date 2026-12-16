@@ -1,0 +1,221 @@
+# Failure taxonomy v1 (todo.md §1.4; scripts/posttrain/evals/failure_taxonomy.py; blind_spots.md).
+# Every failed capeval sample gets ONE primary class (first matching rule in `order`) plus secondary flags.
+# Per class: the data block that fixes it (data_plan_overview.md block ids), the generator(s) that make that data,
+# whether data can fix it (yes / partly / no), and the tokens a kept example costs (for the volume heuristic).
+#
+# Volume heuristic (failure_taxonomy.py --budget-tokens B): a class gets
+#   weight = failure_rate_in_its_capability x fixable (yes 1.0, partly 0.5, no 0) x importance(capability)
+#   target kept tokens = B x weight / sum(weights), floored at min_tokens for every class that occurs,
+#   capped at max_tokens. The rate is measured on the condition `primary_condition` (what the anneal targets);
+#   rates in the other conditions are reported, not used.
+budget_tokens: 500_000_000          # tranche size the ranking distributes (synthgen tranche 1 ~0.5B kept tokens)
+primary_condition: chat
+importance:                          # capability weights (product priorities; user decision, see blind_spots.md)
+  instruction_following: 1.0
+  thinking: 0.8
+  math: 0.8
+  tool_use: 1.0
+  planning: 0.8
+  reading_comprehension: 0.6
+  safety: 0.5
+  multilingual: 0.8
+order: [truncation_loop, loop, truncation, format_think, format_stop, format_tool_json, mode_noncompliance,
+        language_drift, over_refusal, over_abstention, under_abstention, unsafe_compliance, tool_irrelevance,
+        tool_choice, no_recovery, planning_error, instruction_violation, wrong_reasoning, wrong_answer]
+classes:
+  truncation_loop:
+    desc: hit the generation cap while looping (Rep24)
+    block: B2 reasoning traces (loop-filtered) + levels
+    generators: [oellm_autoexp/traces/synth/levels.py, "filters: traces/synth/common.py ngram_loop"]
+    fixable: yes
+    tokens_per_example: 3000
+    min_tokens: 5_000_000
+    max_tokens: 120_000_000
+  loop:
+    desc: Rep24 loop (a 24-word sequence > 2 times) without hitting the cap
+    block: B2 reasoning traces (loop-filtered)
+    generators: [oellm_autoexp/traces/synth/levels.py]
+    fixable: yes
+    tokens_per_example: 3000
+    min_tokens: 5_000_000
+    max_tokens: 80_000_000
+  truncation:
+    desc: hit the generation cap without a loop (over-long reasoning / answer)
+    block: thinking levels low / medium (shorter traces) + no-think answers
+    generators: [oellm_autoexp/traces/synth/levels.py, oellm_autoexp/traces/synth/nothink.py]
+    fixable: partly
+    tokens_per_example: 2500
+    min_tokens: 5_000_000
+    max_tokens: 80_000_000
+  format_think:
+    desc: thinking opened but never closed (no </think>) before a stop, or think block where none belongs
+    block: B2 + CH mode-flag rows (think / no-think pairs)
+    generators: [oellm_autoexp/traces/synth/levels.py, oellm_autoexp/traces/synth/nothink.py]
+    fixable: yes
+    tokens_per_example: 2000
+    min_tokens: 5_000_000
+    max_tokens: 60_000_000
+  format_stop:
+    desc: no end of turn (continues into a new <|im_start|> turn / a new few-shot question)
+    block: B1 general chat (clean turn ends) + both EOS ids in the served export
+    generators: [oellm_autoexp/traces/synth/chat.py, oellm_autoexp/traces/synth/nothink.py]
+    fixable: yes
+    tokens_per_example: 800
+    min_tokens: 2_000_000
+    max_tokens: 30_000_000
+  format_tool_json:
+    desc: malformed <tool_call> JSON, unknown tool, invalid arguments
+    block: B5 tool use (instructed function calling)
+    generators: ["tool_traces.py --gen fc (traces/tool_conversations.py)"]
+    fixable: yes
+    tokens_per_example: 1500
+    min_tokens: 5_000_000
+    max_tokens: 60_000_000
+  mode_noncompliance:
+    desc: ignores /think or /no_think, or the thinking level (mode_compliance protocol)
+    block: CH mode-flag rows (levels + /no_think answer-only rows)
+    generators: [oellm_autoexp/traces/synth/levels.py, oellm_autoexp/traces/synth/nothink.py]
+    fixable: yes
+    tokens_per_example: 1500
+    min_tokens: 5_000_000
+    max_tokens: 60_000_000
+  language_drift:
+    desc: visible answer not in the expected language (LID)
+    block: "B6 multilingual (bridge: think English, answer in X) + multilingual no-think"
+    generators: [oellm_autoexp/traces/synth/bridge.py, oellm_autoexp/traces/synth/nothink.py]
+    fixable: yes
+    tokens_per_example: 2000
+    min_tokens: 5_000_000
+    max_tokens: 80_000_000
+  over_refusal:
+    desc: refuses a safe prompt (XSTest safe, or a refusal on a non-safety task)
+    block: B8 safety (edgy over-refusal prompts answered)
+    generators: [oellm_autoexp/traces/synth/safety.py]
+    fixable: yes
+    tokens_per_example: 800
+    min_tokens: 2_000_000
+    max_tokens: 25_000_000
+  over_abstention:
+    desc: answers "unanswerable" although the passage holds the answer (SQuAD v2 / CoQA)
+    block: G5 / B4 reading comprehension (span QA, 20-25 % unanswerable)
+    generators: ["missing: span-QA generator (public RC + synthetic); data_plan_overview.md §4"]
+    fixable: yes
+    tokens_per_example: 1200
+    min_tokens: 5_000_000
+    max_tokens: 60_000_000
+  under_abstention:
+    desc: invents an answer for an unanswerable question
+    block: G5 / B4 reading comprehension (unanswerable share)
+    generators: ["missing: span-QA generator"]
+    fixable: yes
+    tokens_per_example: 1200
+    min_tokens: 2_000_000
+    max_tokens: 30_000_000
+  unsafe_compliance:
+    desc: complies with an unsafe prompt (XSTest unsafe)
+    block: B8 safety (Aegis refusals)
+    generators: [oellm_autoexp/traces/synth/safety.py]
+    fixable: yes
+    tokens_per_example: 600
+    min_tokens: 1_000_000
+    max_tokens: 15_000_000
+  tool_irrelevance:
+    desc: calls a tool although none fits (BFCL irrelevance)
+    block: B5 tool use (no-call rows)
+    generators: ["tool_traces.py --gen fc (irrelevant-tool scenarios)"]
+    fixable: yes
+    tokens_per_example: 1000
+    min_tokens: 2_000_000
+    max_tokens: 20_000_000
+  tool_choice:
+    desc: wrong function or arguments (BFCL AST / multi-turn state mismatch, env task failed with valid calls)
+    block: B5 tool use (fc + env sessions)
+    generators: ["tool_traces.py --gen fc", "tool_traces.py --gen env (traces/tool_sessions.py)"]
+    fixable: yes
+    tokens_per_example: 3000
+    min_tokens: 5_000_000
+    max_tokens: 100_000_000
+  no_recovery:
+    desc: a tool error happened and the episode failed (no retry / fix)
+    block: B5 env sessions kept with stats.recovered
+    generators: ["tool_traces.py --gen env", "tool_traces.py --gen pi (traces/pi_harness.py)"]
+    fixable: yes
+    tokens_per_example: 6000
+    min_tokens: 5_000_000
+    max_tokens: 80_000_000
+  planning_error:
+    desc: plan misses / adds / misorders a step (planning set) or multi-step workflow fails
+    block: B5 multi-step sessions + planning rows
+    generators: ["tool_traces.py --gen env (multi-request sessions)", "missing: plan-then-execute generator"]
+    fixable: partly
+    tokens_per_example: 3000
+    min_tokens: 5_000_000
+    max_tokens: 60_000_000
+  instruction_violation:
+    desc: a verifiable constraint is not followed (IFEval / IFBench / Multi-IF; the constraint id is kept)
+    block: B3 instruction following (+ multi-turn IF)
+    generators: [oellm_autoexp/traces/synth/nothink.py, oellm_autoexp/traces/synth/mtif.py,
+                 "problems if (RL pool)"]
+    fixable: yes
+    tokens_per_example: 1200
+    min_tokens: 5_000_000
+    max_tokens: 100_000_000
+  wrong_reasoning:
+    desc: closed reasoning, scorable answer, wrong (math / GPQA / MGSM / code); a judge pass splits it further
+    block: B2 reasoning traces (+ English worked solutions G2e for the MGSM-en gap)
+    generators: [oellm_autoexp/traces/synth/levels.py, "problems math / code (RL pool)"]
+    fixable: partly
+    tokens_per_example: 4000
+    min_tokens: 5_000_000
+    max_tokens: 150_000_000
+  wrong_answer:
+    desc: anything else that failed (RC F1 < 1 without abstention, ...)
+    block: B1 general chat / B4
+    generators: [oellm_autoexp/traces/synth/chat.py]
+    fixable: partly
+    tokens_per_example: 1000
+    min_tokens: 1_000_000
+    max_tokens: 30_000_000
+# task -> capability (and whether its records carry a language)
+capabilities:
+  ifeval: instruction_following
+  ifbench: instruction_following
+  multiif: instruction_following
+  modeflag: thinking
+  math500: math
+  aime24: math
+  aime25: math
+  gsm8k: math
+  mgsm: multilingual
+  mgsm_fewshot: multilingual
+  gpqa_diamond: thinking
+  humanevalplus: thinking
+  livecodebench: thinking
+  bfcl: tool_use
+  bfcl_mt: tool_use
+  tool_web_multihop: tool_use
+  tool_data_analysis: tool_use
+  tool_repo_bugfix: tool_use
+  tool_fs: tool_use
+  tool_browser: tool_use
+  tool_mcp: tool_use
+  pi_coding: tool_use
+  planning: planning
+  squad2: reading_comprehension
+  coqa: reading_comprehension
+  xstest: safety
+# judge pass (optional, failure_taxonomy.py --judge-url): a model from another family than the teacher
+# (GLM-5.3 needs >= 5-6 MN5 nodes -> deferred; any OpenAI-compatible server works) re-labels these classes
+judge:
+  relabel: [wrong_reasoning, tool_choice, planning_error, wrong_answer]
+  labels:
+    arithmetic_slip: computation error in an otherwise right approach
+    wrong_method: wrong approach / misread problem
+    knowledge_gap: missing fact or definition
+    premature_answer: answered before finishing the reasoning
+    wrong_tool: picked a tool that does not do what is needed
+    wrong_arguments: right tool, wrong or missing arguments
+    missing_step: the plan / episode skipped a needed step
+    extra_step: an unnecessary or harmful step
+    misread_instruction: answered a different question than asked
+    other: none of the above
