@@ -1,0 +1,51 @@
+# DSpark drafter, end-to-end check on the tiny export (16 layers, h 256) of drafter.md §1.4: the extract_hidden_states
+# feature server (GPU 0) + dspark_train.py (GPU 1), then vLLM none vs dspark (spec_decode_check.py) on GPU 0.
+# Stage `tiny` of drafter_run.py (config/experiments/korbi/posttrain/drafter_tiny_mn5.yaml).
+arch:
+  hidden_size: 256
+  target_hidden_size: 256
+  num_layers: 2
+  num_heads: 4
+  num_kv_heads: 2
+  head_dim: 64
+  intermediate_size: 768
+  block_size: 4               # 4 drafts per pass (DFlash k=4 on the same target: AL 4.19 greedy, 1.28 at T=1)
+  markov_rank: 64
+  swa_window: 64              # binds on these ~190-token sequences: checks the trainer / vLLM window semantics
+  target_layer_ids: [1, 7, 15]   # 15 = the last layer (its output = the final pre-norm hidden state)
+  mask_token_id: 112
+  draft_vocab_size: 32768     # exercises the d2t path
+loss: {gamma: 4.0, soft_weight: 1.0, hard_weight: 0.0, conf_weight: 0.1, chunk_rows: 4096}
+train:
+  steps: 4000
+  lr: 1.0e-3
+  warmup: 100
+  batch_seqs: 16
+  anchors: 32
+  block_min: 2
+  max_seq_len: 2048
+  log_every: 100
+  save_every: 1000
+  eval_seqs: 32
+data:
+  source: server
+  sequences: [/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/drafter/mtp2/dflash_data/gen.json]
+  heldout_frac: 0.02
+  inflight: 16
+  queue_size: 64
+  min_gen_tokens: 8
+serve:
+  port: 8310
+  wait_s: 1800
+  train_env:
+    RL_VLLM_PREFIX_CACHING: 0
+    RL_VLLM_MAX_MODEL_LEN: 2048
+    RL_VLLM_GPU_MEM: 0.3
+    RL_VLLM_MAX_NUM_SEQS: 32
+    RL_VLLM_TRANSFER: oellm_disk
+  train_extra: "--enforce-eager --no-enable-chunked-prefill --max-num-batched-tokens 4096"
+tiny:
+  train_minutes: 14
+  prompts: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/drafter/mtp2/prompts.json
+  num_prompts: 48
+  max_tokens: 128

@@ -1,0 +1,58 @@
+# @package _global_
+# End-to-end check of the DSpark drafter path on the tiny export (drafter.md §1.4): the extract_hidden_states
+# feature server on GPU 0 + dspark_train.py on GPU 1 (~14 min), then vLLM none vs dspark (spec_decode_check.py).
+# Stage `tiny` of scripts/posttrain/drafter/drafter_run.py; docs/nucleus_hybrid_posttraining/drafter.md part II.
+#
+#   R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_drafter2
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+#     -C $S/config --config-name experiments/korbi/posttrain/drafter_tiny_mn5 --yes
+#
+# Main-run safety as synthgen_mn5.yaml: pool_priority 1 (below evals and synthgen), excluded nodes only; the driver
+# exits at once (rc 0) on a non-excluded node, and yields to a waiting run of priority >= 100 and to stop / preempt /
+# host exit / signal / freeze markers. Never resumed by the pool on its own.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_drafter2
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  config: ${aux.snapshot}/config/posttrain/drafter/dspark_tiny.yaml
+  model: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/drafter/mtp2/export
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/drafter/tiny
+  tag: dspark_tiny
+
+  extra: ""
+  segment_s: 3000
+  nodes: 1
+  time: "01:00:00"
+  priority: 1
+
+backend:
+  env:
+    REPO: ${aux.snapshot}
+  command: ${aux.py} ${aux.snapshot}/scripts/posttrain/drafter/drafter_run.py --stage tiny --config ${aux.config} --model ${aux.model} --work ${aux.work} --tag ${aux.tag} --segment-s ${aux.segment_s} ${aux.extra}
+
+job:
+  name: drafter_tiny_${aux.tag}
+  base_output_dir: ${aux.work}/pool/tiny_${aux.tag}
+  est_steps: 1
+  est_step_time_s: ${aux.segment_s}
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: ${aux.priority}
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+
+stage: posttrain

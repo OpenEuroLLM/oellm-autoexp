@@ -1,0 +1,83 @@
+# DSpark drafter v1 for the 84B ambitious hybrid (docs/nucleus_hybrid_posttraining/drafter.md, part II).
+# Sections: arch / loss / train / data / target -> dspark_train.py; gen -> drafter_gen.py; serve / eval ->
+# drafter_run.py. Pool runs: config/experiments/korbi/posttrain/drafter_{gen,train,eval}_mn5.yaml.
+arch:
+  hidden_size: 2048
+  target_hidden_size: 2048
+  num_layers: 5
+  num_heads: 16
+  num_kv_heads: 4
+  head_dim: 128
+  intermediate_size: 6144
+  block_size: 7               # anchor + 6 noise queries = 7 drafts per pass; trained with blocks of 3..7
+  markov_rank: 256            # as DeepSeek's DSpark head
+  swa_window: 2048            # bounded drafter KV (5 layers x 4 KV heads x 128 x bf16 = 10 KB / token, <= 2048 tokens)
+  target_layer_ids: [1, 27, 52, 78, 104]   # of 105 blocks; 104 = the last (final pre-norm hidden state)
+  mask_token_id: 112          # <unused_99>
+  draft_vocab_size: 65536     # the most frequent ids of the target's generations (+ ids 0..112), d2t
+loss: {gamma: 4.0, soft_weight: 1.0, hard_weight: 0.0, conf_weight: 0.1, chunk_rows: 1024}
+train:
+  steps: 30000
+  lr: 6.0e-4
+  warmup: 300
+  batch_seqs: 2
+  anchors: 256
+  block_min: 3
+  max_seq_len: 6144
+  log_every: 20
+  save_every: 500
+  eval_seqs: 32
+data:
+  source: server
+  sequences: [/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/drafter/gen/*.jsonl]
+  heldout_frac: 0.01
+  inflight: 8
+  queue_size: 16
+  min_gen_tokens: 16
+gen:
+  # the target's own answers to chat / RL-pool prompts; the held-out hash slice (heldout_frac) is the measure set
+  sources:
+    - {name: nothink, path: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0/nothink.jsonl, n: 16000}
+    - {name: bridge, path: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0/bridge.jsonl, n: 6000}
+    - {name: mtif, path: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0/mtif.jsonl, n: 2000}
+    - {name: math, path: /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/deepscaler.jsonl.gz, n: 4000}
+    - {name: math2, path: /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/numina15.jsonl.gz, n: 3000}
+    - {name: code, path: /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/taco_verified.jsonl.gz, n: 5000}
+    - {name: if, path: /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/nemo_if.jsonl.gz, n: 2000}
+    - {name: tool_data, path: /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/tool_envs/data_analysis_train.jsonl, n: 1500}
+    - {name: tool_repo, path: /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/tool_envs/repo_bugfix_train.jsonl, n: 1500}
+    - {name: tool_web, path: /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/tool_envs/web_multihop_train.jsonl, n: 1500}
+  temperatures:               # one per prompt (by id hash): both regimes the drafter serves
+    - {temperature: 0.6, top_p: 0.95, weight: 1.0}
+    - {temperature: 1.0, top_p: 1.0, weight: 1.0}
+  max_tokens: 2048
+  max_prompt_tokens: 6144
+  concurrency: 256
+  heldout_frac: 0.01
+  measure_n: 320
+  measure_temperatures:
+    - {temperature: 0.6, top_p: 0.95}
+    - {temperature: 1.0, top_p: 1.0}
+  measure_concurrency: 64
+  measure_max_tokens: 1024
+serve:
+  port: 8300
+  wait_s: 3600
+  train_procs: 4
+  gen_env: {RL_VLLM_MAX_MODEL_LEN: 16384, RL_VLLM_MAX_NUM_SEQS: 512, RL_VLLM_TRANSFER: oellm_disk}
+  train_env:
+    RL_VLLM_PREFIX_CACHING: 0
+    RL_VLLM_MAX_MODEL_LEN: 16384
+    RL_VLLM_GPU_MEM: 0.55
+    RL_VLLM_MAX_NUM_SEQS: 16
+    RL_VLLM_TRANSFER: oellm_disk
+    RL_VLLM_COMPILATION: '{"mode":0,"cudagraph_mode":"NONE"}'
+  train_extra: "--no-enable-chunked-prefill --max-num-batched-tokens 16384"
+  eval_env: {RL_VLLM_MAX_MODEL_LEN: 16384, RL_VLLM_TRANSFER: oellm_disk}
+eval:
+  levels: "1,32,128"
+  max_tokens: 512
+  bench_temperatures: [0.6, 1.0]
+  arms:
+    - {name: dspark7_prob, k: 7, spec: {draft_sample_method: probabilistic}}
+  baseline: true
