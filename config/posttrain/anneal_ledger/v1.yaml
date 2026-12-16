@@ -30,6 +30,32 @@ loss_frac_default:
   CH_B3_instruction_following: 0.60
   CH_B8_safety: 0.60
   CH_v8_sft_masked: 0.70
+# G4 masked views (cool2t_* scenarios): the g4_chat_audit.py report (anneal_g4_chat_audit_mn5) and their epoch cap
+audit: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/ledger/g4_chat_audit_v1_report.json
+masked_view_cap: 2.0
+# generation budget of the gaps (cooldown_2t_plan.md §3): DS-V4.1-Flash + DSpark, 6,304 tok/s per 2-node server
+# (teacher_speed_mn5.md), x1.2 uncached prefill; generated teacher tokens (all roles, drops included) per kept token,
+# measured with DS-V4.1-Flash (synthetic_data.md §4, tool_traces.md: env 0.41 / pi 0.26 / fc_mock 0.55 / fc_sim
+# 3.85) or [est.]. Collected / view-built components (G5 public, G7 long documents, masked views) are not generated.
+generation:
+  tok_s_per_server: 6304
+  gpus_per_server: 8
+  servers: 64
+  prefill_factor: 1.2
+  scenarios: [cool2t_ch20_clean, cool2t_ch20_all, main_2T_hi]
+  cost:
+    "CH B1 general (no-think)": 1.06      # nothink 1.08, chat 1.04
+    "CH B2 reasoning": 4.76               # levels (low / medium / high + no-think rows)
+    "CH B3 IF": 1.05                      # mtif 1.01 (+ checker rejects)
+    "CH B4 RC / abstention": 0.5          # [est.] context passages are not generated
+    "CH B5 tools": 0.73                   # agentic mix: env 35 %, pi 35 %, fc_mock 20 %, fc_sim 10 %
+    "CH B6 multilingual": 1.20            # bridge
+    "CH B7 long context": 0.23            # longctx (1.1 per loss token)
+    "CH B8 safety": 1.37
+    "G2e English solutions": 1.1          # [est.] verified worked solutions
+    "G4 IF": 1.05                         # [est.] as mtif
+    "G5 synthetic span QA": 0.5           # [est.]
+    "G7 synthetic long tasks": 0.23       # as longctx
 # rows of the needs-vs-exists table
 components:
   "CH total": [CH_v8_sft_masked, CH_B1_general_chat, CH_B2_reasoning_traces, CH_B3_instruction_following,
@@ -49,6 +75,7 @@ components:
   "G5 synthetic span QA": [G5_synthetic_span_qa]
   "G7 long documents (views)": [G7_long_docs]
   "G7 synthetic long tasks": [G7_synthetic_long_tasks]
+  "CH masked G4 views": ["CHv:*"]
 
 scenarios:
   # ---- the main run's decay to 10T (the plan) ----
@@ -92,3 +119,54 @@ scenarios:
     tokens: 5.0e11
     reference: true
     phases: [{name: early, frac: 0.7, arm: CH05}, {name: late, frac: 0.3, arm: CH20L}]
+  # ---- the 2T cooldown with ~20 % chat / agentic data (user 2026-12-16; cooldown_2t_plan.md) ----
+  # 2T counted from the decay start (8.4T + the constant tokens trained before it -> ~10.4-11.5T). CH ~20 % overall
+  # (17 % early, 27 % late = 0.7 x 17 + 0.3 x 27 = 19.6 %), agentic-heavy block weights (B5 tools / agentic sessions
+  # the largest generated block), and G4's ChatML SFT sets MOVED into CH as assistant-only masked views (masked_views:
+  # they leave G4, no unmasked copy; CH_v8_sft_masked = the same documents is dropped). Views from the
+  # g4_chat_audit.py report (`audit`): _clean = only sources whose generator is ok / ok_attribution under datasets.md
+  # §1; _all = every ChatML source except the `exclude` decisions (needs_legal sets included: the user decides).
+  - name: cool2t_ch20_clean
+    tokens: 2.0e12
+    note: "2T decay, CH 17 % / 27 %, agentic-heavy, masked views of the licence-clean ChatML G4 sets"
+    phases:
+      - name: early
+        frac: 0.7
+        shares: {CH: 0.17, G5: 0.02, G7: 0.03}
+        extras: [CH, G2, G4, G5, G7]
+        masked_views: {fraction: 0.42, select: chatml_clean, split: tokens, exclude: [Nemotron-Competitive-Programming-v1]}
+        extra_fractions: {CH_B1_general_chat: 0.16, CH_B2_reasoning_traces: 0.14, CH_B3_instruction_following: 0.10,
+                          CH_B4_rc_abstention: 0.06, CH_B5_tool_use: 0.30, CH_B6_multilingual: 0.14,
+                          CH_B7_long_context: 0.06, CH_B8_safety: 0.04}
+      - name: late
+        frac: 0.3
+        shares: {CH: 0.27, G5: 0.03, G7: 0.03}
+        extras: [CH, G2, G4, G5, G7]
+        masked_views: {fraction: 0.30, select: chatml_clean, split: tokens, exclude: [Nemotron-Competitive-Programming-v1]}
+        extra_fractions: {CH_B1_general_chat: 0.18, CH_B2_reasoning_traces: 0.08, CH_B3_instruction_following: 0.12,
+                          CH_B4_rc_abstention: 0.06, CH_B5_tool_use: 0.28, CH_B6_multilingual: 0.16,
+                          CH_B7_long_context: 0.07, CH_B8_safety: 0.05}
+  - name: cool2t_ch20_all
+    tokens: 2.0e12
+    note: "as cool2t_ch20_clean, masked views of every ChatML G4 set except the excluded generators"
+    phases:
+      - name: early
+        frac: 0.7
+        shares: {CH: 0.17, G5: 0.02, G7: 0.03}
+        extras: [CH, G2, G4, G5, G7]
+        masked_views: {fraction: 0.55, select: chatml_all, split: tokens,
+                       exclude: [glaiveai-reasoning, nemo_science_math, pyedu_reasoning, dart-math, P3,
+                                 Nemotron-Competitive-Programming-v1]}
+        extra_fractions: {CH_B1_general_chat: 0.16, CH_B2_reasoning_traces: 0.14, CH_B3_instruction_following: 0.10,
+                          CH_B4_rc_abstention: 0.06, CH_B5_tool_use: 0.30, CH_B6_multilingual: 0.14,
+                          CH_B7_long_context: 0.06, CH_B8_safety: 0.04}
+      - name: late
+        frac: 0.3
+        shares: {CH: 0.27, G5: 0.03, G7: 0.03}
+        extras: [CH, G2, G4, G5, G7]
+        masked_views: {fraction: 0.40, select: chatml_all, split: tokens,
+                       exclude: [glaiveai-reasoning, nemo_science_math, pyedu_reasoning, dart-math, P3,
+                                 Nemotron-Competitive-Programming-v1]}
+        extra_fractions: {CH_B1_general_chat: 0.18, CH_B2_reasoning_traces: 0.08, CH_B3_instruction_following: 0.12,
+                          CH_B4_rc_abstention: 0.06, CH_B5_tool_use: 0.28, CH_B6_multilingual: 0.16,
+                          CH_B7_long_context: 0.07, CH_B8_safety: 0.05}

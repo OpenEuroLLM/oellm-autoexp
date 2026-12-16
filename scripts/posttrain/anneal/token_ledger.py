@@ -285,6 +285,9 @@ def load_audit(cfg: LedgerConfig, inv: Inventory) -> dict:
     """The audit's per-source results; adds every source's masked view to the inventory as an extra of CH."""
     if not cfg.audit:
         return {}
+    if not os.path.exists(cfg.audit):
+        print(f"[ledger] no audit report at {cfg.audit}: scenarios with masked_views will fail", file=sys.stderr)
+        return {}
     a = json.load(open(cfg.audit))["sources"]
     for s, r in a.items():
         inv.extra[VIEW + s] = {"group": "CH", "tokens": int(r["masked_tokens"]), "loss": int(r["loss_tokens"]),
@@ -604,12 +607,15 @@ def main(argv=None) -> int:
     ap.add_argument("cmd", choices=["scan", "table", "run"])
     ap.add_argument("--config", required=True)
     ap.add_argument("--inventory", default="", help="override the config's inventory path")
+    ap.add_argument("--audit", default="", help="override the config's g4_chat_audit report path")
     ap.add_argument("--out-md", default="")
     ap.add_argument("--out-json", default="")
     a = ap.parse_args(argv)
     cfg = LedgerConfig.load(a.config)
     if a.inventory:
         cfg.inventory = a.inventory
+    if a.audit:
+        cfg.audit = a.audit
     if a.cmd in ("scan", "run"):
         rc = scan(cfg)
         if rc or a.cmd == "scan":
