@@ -84,10 +84,10 @@ pools:
     generator: ToolFcGenerator
     licence: own design requests; scenarios + tools written by DS-V4.1-Flash (MIT)
     seed_base: 2026000000
-    per_chunk: 10000
-    chunks: 40
-    max_per_group: 600             # 106 domains x 7 kinds
-    target: 400000
+    per_chunk: 50000
+    chunks: 44
+    max_per_group: 3000            # 106 domains x 7 kinds; the plan attempts 400k (generated / kept 3.85: costly)
+    target: 2000000
     kept_per_item: 2800
     kept_ref: synthetic_data.md §6 fc_sim (1/1 kept, 2.8k tokens; generated / kept 3.85)
 
