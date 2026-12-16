@@ -241,3 +241,14 @@ def test_truncated_shards(tmp_path):
     (tmp_path / "a.safetensors").write_bytes(good)
     (tmp_path / "b.safetensors").write_bytes(good[:-3])
     assert cr.truncated_shards(str(tmp_path)) == ["b.safetensors"]
+
+
+def test_template_prefill_detection():
+    from chatevals.client import Renderer
+
+    r = Renderer.__new__(Renderer)
+    r.prefill = "<think>\n"
+    r.chat_text = lambda msgs, tools=None: "<|im_start|>assistant\n<think>\n" + (r.prefill or "")
+    assert r.template_prefill() == "<think>\n" and r.prefill == "<think>\n"
+    r.chat_text = lambda msgs, tools=None: "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+    assert r.template_prefill() is None

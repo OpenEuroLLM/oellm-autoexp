@@ -73,6 +73,8 @@ def main(argv=None) -> int:
     ap.add_argument("--workspace-root", default=None, help="node-local dir for code workspaces")
     ap.add_argument("--label", default=None)
     ap.add_argument("--grade-only", action="store_true")
+    ap.add_argument("--detect-template-prefill", action="store_true",
+                    help="with --grade-only: still load the tokenizer to detect a template that opens <think>")
     ap.add_argument("--print-prompts", type=int, default=0)
     args = ap.parse_args(argv)
 
@@ -102,11 +104,18 @@ def main(argv=None) -> int:
     r0 = runs[0]
 
     renderer = None
-    if not args.grade_only:
+    if not args.grade_only or args.detect_template_prefill:
         from chatevals.client import Renderer
         renderer = Renderer(args.tokenizer, args.chat_template, thinking=thinking_modes.pop(),
                             prefill=r0.prefill, mode_flag=r0.mode_flag, thinking_level=r0.thinking_level,
                             template_kwargs=r0.template_kwargs)
+        # templates that open the thinking block themselves (Qwen3.5, Qwen3-Thinking-2507): the completion starts
+        # inside <think>; without this, a truncated or unclosed thought would be graded as a visible answer
+        tp = renderer.template_prefill()
+        if tp and not r0.prefill:
+            print(f"[chat_eval] the chat template opens thinking ({tp!r}): parsed as a prefill", file=sys.stderr)
+            for r in runs:
+                r.prefill = tp
 
     if args.print_prompts:
         for r in runs:

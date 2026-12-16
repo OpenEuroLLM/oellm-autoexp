@@ -95,6 +95,22 @@ class Renderer:
              ) -> list[int]:
         return list(self.tok.encode(self.chat_text(messages, tools), add_special_tokens=False))
 
+    def template_prefill(self) -> str | None:
+        """The thinking opener the chat template itself puts after the generation prompt ("<think>\\n"), if any
+        (rendered without our own prefill)."""
+        own, self.prefill = self.prefill, None
+        try:
+            text = self.chat_text([{"role": "user", "content": "x"}])
+        except Exception:  # noqa: BLE001
+            return None
+        finally:
+            self.prefill = own
+        tail = text.rstrip(" ")
+        for op in ("<think>\n", "<think>"):
+            if tail.endswith(op):
+                return op
+        return None
+
     def info(self) -> dict[str, Any]:
         """What the run's prompts look like (provenance): template source, prefill, flags, EOS ids."""
         gen_cfg = {}
@@ -111,7 +127,8 @@ class Renderer:
                 "native_mode_flag": self.native_mode_flag, "thinking_level": self.thinking_level,
                 "template_kwargs": self.template_kwargs,
                 "eos_token_ids": eos if isinstance(eos, list) else ([eos] if eos is not None else []),
-                "tokenizer_eos": getattr(self.tok, "eos_token_id", None)}
+                "tokenizer_eos": getattr(self.tok, "eos_token_id", None),
+                "template_prefill": self.template_prefill()}
 
     def text(self, text: str) -> list[int]:
         return list(self.tok.encode(text, add_special_tokens=True))
