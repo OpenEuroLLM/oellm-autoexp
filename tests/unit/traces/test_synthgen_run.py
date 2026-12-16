@@ -1,0 +1,90 @@
+"""synthgen_run.py: placement guard, yield conditions, plan -> client commands (CPU, no pool, no server)."""
+
+import importlib.util
+import json
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "scripts/posttrain/traces/synthgen_run.py"
+
+
+def _mod():
+    sys.path.insert(0, str(SCRIPT.parent))
+    spec = importlib.util.spec_from_file_location("synthgen_run", SCRIPT)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def _pool(tmp_path):
+    p = tmp_path / "pool"
+    (p / "hosts/host003/control").mkdir(parents=True)
+    (p / "runs").mkdir()
+    (p / "exclude_nodes").write_text("as07r5b03\nas07r5b09, as07r5b11\n")
+    (p / "hosts/host003/exclude_nodes").write_text("as07r1b14\n")
+    (p / "hosts/host003/dead_nodes").write_text("as07r5b14\n")
+    return p
+
+
+def _run(p, rid, prio, age_s, **files):
+    rd = p / "runs" / rid
+    rd.mkdir()
+    (rd / "run.json").write_text(json.dumps({"rid": rid, "priority": prio, "name": rid,
+                                             "submitted_ts": time.time() - age_s}))
+    for name, text in files.items():
+        (rd / name).write_text(text)
+
+
+def test_placement_guard(tmp_path):
+    m = _mod()
+    p = _pool(tmp_path)
+    ex = m.excluded_nodes(p, "host003")
+    assert ex == {"as07r5b03", "as07r5b09", "as07r5b11", "as07r1b14", "as07r5b14"}
+    assert m.placement_ok(["as07r5b03", "as07r5b14"], ex) == []
+    assert m.placement_ok(["as07r5b03", "as01r2b07"], ex) == ["as01r2b07"]
+
+
+def test_yield_on_waiting_main_run(tmp_path):
+    m = _mod()
+    p = _pool(tmp_path)
+    _run(p, "e.0001", 5, 10)                         # ourselves
+    _run(p, "e.0002", 60, 999)                        # an eval waiting: not a reason
+    _run(p, "e.0003", 150, 30)                        # main run queued 30 s: pool still placing it
+    _run(p, "e.0004", 150, 999, rc="0 cancelled\n")   # ended
+    _run(p, "e.0005", 150, 999, assigned="host003\n")  # placed
+    assert m.yield_reasons(p, "host003", "e.0001", 100, 120) == []
+    _run(p, "e.0006", 1000, 300)                      # main restart waiting 5 min for nodes
+    why = m.yield_reasons(p, "host003", "e.0001", 100, 120)
+    assert len(why) == 1 and "e.0006" in why[0]
+
+
+def test_yield_on_markers(tmp_path):
+    m = _mod()
+    p = _pool(tmp_path)
+    _run(p, "e.0001", 5, 10, preempt="x\n")
+    (p / "hosts/host003/control/freeze").write_text("")
+    assert m.yield_reasons(p, "host003", "e.0001", 100, 120) == ["preempt", "host control freeze"]
+
+
+def test_plan_commands(tmp_path):
+    m = _mod()
+    plan, tasks = m.load_plan(str(ROOT / "config/posttrain/traces/synthgen_tranche1.yaml"), "A")
+    plan["out_root"] = str(tmp_path)
+    conc = m.split_concurrency(tasks, 384)
+    assert sum(conc.values()) <= 384 and min(conc.values()) >= 4
+    lv = next(t for t in tasks if t["name"] == "levels")
+    argv = m.task_argv(plan, lv, "http://h:8200", conc["levels"], 10, "ds41flash", 0)
+    kw = json.loads(argv[argv.index("--kwargs") + 1])
+    assert [a["name"] for a in kw["arms"]] == ["medium", "high"]        # no "low" level
+    assert argv[argv.index("--items") + 1].endswith("items_v0/levels.jsonl")
+    _, b = m.load_plan(str(ROOT / "config/posttrain/traces/synthgen_tranche1.yaml"), "B")
+    fc = next(t for t in b if t["gen"] == "fc")
+    argv = m.task_argv(plan, fc, "http://h:8200", 64, 7, "ds41flash", 0)
+    assert argv[argv.index("--limit") + 1] == "7" and "ds41flash=http://h:8200/v1" in argv
+    # resume: the remaining count comes from the distinct ids already written
+    out = m.out_path(plan, lv)
+    out.parent.mkdir(parents=True)
+    out.write_text('{"id": "a"}\n{"id": "b"}\n{"id": "a"}\n{"id": "c", "trunc')
+    assert m.count_records(out) == 2

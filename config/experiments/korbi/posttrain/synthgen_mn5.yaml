@@ -1,0 +1,63 @@
+# @package _global_
+# Mass synthetic-data generation (DeepSeek-V4.1-Flash, DP8 x EP + DSpark on 2 nodes) as a LOW-PRIORITY pool run on
+# the EXCLUDED buffer nodes of the main run's host (docs/nucleus_hybrid_posttraining/synthgen_mn5.md).
+# One run = one plan part (A / B / C of config/posttrain/traces/synthgen_tranche1.yaml) for one segment (<= 5 h);
+# re-enqueue the same part to continue (outputs are append-only, every client skips the ids it has).
+#
+#   S=/gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_synthgen
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+#     -C $S/config --config-name experiments/korbi/posttrain/synthgen_mn5 aux.part=A --yes
+#
+# Safety for the main run (verified against oellm_autoexp/monitor/pool.py + scripts/pool/supervisor.sh 2026-12-16):
+#   - pool_priority 5: the assign pass takes queued runs by priority, so a queued main run (150+) is always placed
+#     before this one in the same tick. The pool never preempts a running run for a queued one, hence:
+#   - pool_use_excluded_nodes: the supervisor takes the pool's / host's excluded nodes first (those the main run
+#     cannot use). synthgen_run.py exits at once (rc 0) if any of its nodes is NOT excluded (spill-over), and
+#     stops gracefully when a run of priority >= 100 waits unassigned > 120 s, or on stop / preempt / host
+#     exit / signal / freeze markers.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  part: A
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_synthgen
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  plan: ${aux.snapshot}/config/posttrain/traces/synthgen_tranche1.yaml
+  work: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_runs
+  teacher: ds41flash
+  spec: dspark5
+  segment_s: 18000          # clients stop 5 h after the step started (load ~15-20 min included)
+  nodes: 2
+  time: "05:30:00"
+  priority: 5
+
+backend:
+  env:
+    REPO: ${aux.snapshot}
+  command: ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --plan ${aux.plan} --part ${aux.part} --teacher ${aux.teacher} --spec ${aux.spec} --segment-s ${aux.segment_s} --state-dir ${aux.work}
+
+job:
+  name: synthgen_${aux.part}
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 18000
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: ${aux.priority}
+  # never resumed by the pool on its own: re-enqueue the part (resumable outputs)
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+
+stage: posttrain

@@ -1,0 +1,51 @@
+# Tranche 1 of the mass synthetic-data generation with DeepSeek-V4.1-Flash on the main run's buffer nodes
+# (docs/nucleus_hybrid_posttraining/synthgen_mn5.md; driver scripts/posttrain/traces/synthgen_run.py).
+#
+# Every task belongs to one PART. One pool run (2 nodes = one DP8 x EP teacher server + the clients on the head
+# node) serves one part, so parallel runs never write the same file. A task's `target` is the total number of
+# ATTEMPTED items (records, kept or dropped) in its output file; each segment runs `target - done` more and is
+# stopped at its deadline (append-only outputs: a stopped segment loses only the requests in flight).
+#
+# Aim: ~0.5 B kept tokens (est. column = kept tokens, from the small runs of synthetic_data.md §2.1 / §6).
+# Skipped on purpose: the "low" thinking level (pending user decision; levels arms = medium + high only), the
+# teacher-designed tool scenarios (fc-pool --sim 0), and translation (a later stage).
+out_root: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth
+items:
+  v0: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0       # build_synth_items.py (2026-12-14)
+  t1: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items   # synthgen_items_mn5.sh
+# in-flight requests per part, split over its tasks by `weight` (the server holds 8 x 128 sequences with DSpark)
+concurrency: 384
+
+tasks:
+  # ---------------------------------------------------------------- part A: no-think, multilingual, IF, levels
+  - {name: nothink, part: A, runner: synth, gen: nothink, items: "{v0}/nothink.jsonl", target: 54500, weight: 3}  # ~30M
+  - {name: bridge, part: A, runner: synth, gen: bridge, items: "{v0}/bridge.jsonl", target: 28000, weight: 3}     # ~55M
+  - {name: mtif, part: A, runner: synth, gen: mtif, items: "{v0}/mtif.jsonl", target: 8700, weight: 1}           # ~20M
+  - {name: identity, part: A, runner: synth, gen: identity, items: "{v0}/identity.jsonl", target: 274, weight: 0.2,
+     kwargs: {per_row: 8}}                                                                                        # ~1M
+  # levels: medium + high arms only (low pending); the verified /no_think row of each prompt = the answer-only
+  # no-think version of a reasoning prompt
+  - {name: levels, part: A, runner: synth, gen: levels, items: "{v0}/levels.jsonl", target: 6000, weight: 1.5,
+     kwargs: {arms: [{name: medium, effort: null, steer: false, samples: 2},
+                     {name: high, effort: max, steer: true, samples: 2}]}}                                        # ~30M
+
+  # ---------------------------------------------------------------- part B: tool traces (no designed scenarios)
+  - {name: tool_env, part: B, runner: tool, gen: env, items: "{t1}/sessions_env.jsonl", target: 12000, weight: 2}  # ~80M
+  - {name: tool_pi, part: B, runner: tool, gen: pi, items: "{t1}/sessions_pi.jsonl", target: 12000, weight: 2}     # ~47M
+  - {name: tool_fc, part: B, runner: tool, gen: fc, items: "{t1}/fc_items.jsonl", target: 20000, weight: 1}         # ~26M
+
+  # ---------------------------------------------------------------- part C: safety, chat, long context, problems
+  # safety: Aegis (refuse / comply) + teacher-written edgy-but-benign prompts (over-refusal counter-examples)
+  - {name: safety, part: C, runner: synth, gen: safety, items: "{v0}/safety.jsonl", target: 20700, weight: 1.5,
+     kwargs: {edgy: 6000}}                                                                                        # ~25M
+  - {name: chat, part: C, runner: synth, gen: chat, items: null, target: 25000, weight: 2}                          # ~75M
+  # real FinePDFs documents 8-56k tokens (<= 60k context), fetched on the workstation (no internet on MN5)
+  - {name: longctx, part: C, runner: synth, gen: longctx, items: "{t1}/longctx_docs.jsonl", target: 3000, weight: 1.5}  # ~100M (6M loss)
+  # problem synthesis (RL task pool + chat rows); code / tool execute in the bwrap sandbox -> container runner
+  - {name: prob_math, part: C, runner: synth, gen: problems, items: "{v0}/levels.jsonl", target: 3000, weight: 0.5,
+     kwargs: {domain: math}}
+  - {name: prob_if, part: C, runner: synth, gen: problems, items: null, target: 2000, weight: 0.5, kwargs: {domain: if}}
+  - {name: prob_code, part: C, runner: synth_container, gen: problems, items: null, target: 2000, weight: 0.5,
+     kwargs: {domain: code}}
+  - {name: prob_tool, part: C, runner: synth_container, gen: problems, items: null, target: 1000, weight: 0.3,
+     kwargs: {domain: tool}}                                                                                      # ~20M together

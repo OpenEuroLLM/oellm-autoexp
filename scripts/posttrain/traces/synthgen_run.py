@@ -1,0 +1,427 @@
+#!/usr/bin/env python3
+"""Segmented, resumable mass generation with a self-hosted teacher, as a LOW-PRIORITY pool run on the
+buffer nodes of the main training run (docs/nucleus_hybrid_posttraining/synthgen_mn5.md).
+
+    # inside a pool step on 2 nodes (one task per node; rank 0 serves + runs the clients, rank 1 is headless)
+    python scripts/posttrain/traces/synthgen_run.py --plan config/posttrain/traces/synthgen_tranche1.yaml --part A
+    # plan only (no server, no pool): the per-task commands and remaining counts
+    python scripts/posttrain/traces/synthgen_run.py --plan ... --part A --dry-run
+
+Serving reuses pool_teacher.py (teachers.yaml ``serve:`` block, DP x EP, optional DSpark). This script adds what a
+long-running job on the main run's spare nodes needs:
+
+* **Placement guard.** Every node of the step must be on the pool's / host's exclusion lists (the nodes the main
+  run never takes). The pool places a ``USE_EXCLUDED_NODES`` run on excluded nodes first but spills onto healthy
+  ones when too few are free; such a placement exits at once (rc 0), before anything starts.
+* **Yield.** Every ``--poll-s`` rank 0 checks the pool: a run with ``priority >= --yield-priority`` (the main run
+  is enqueued at 150+) that has been queued without an assignment for ``--yield-wait-s``, a stop / preempt marker
+  of this run, or a host control marker (exit / signal / freeze) ends the segment gracefully.
+* **Segments.** The clients stop at ``--segment-s``; outputs are append-only and every client skips the ids it
+  already has, so the next segment continues where this one stopped.
+* **Clean exit** on every rank: engine processes terminated, our own /dev/shm files of this segment removed (a
+  leftover 150-200 GB /dev/shm broke the main run's NCCL init on 2026-12-07), a ``done`` marker for the peers.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import pool_teacher as pt  # noqa: E402
+
+ROOT = pt.ROOT
+STOP = threading.Event()
+STOP_WHY: list[str] = []
+
+
+def stop(why: str) -> None:
+    if not STOP.is_set():
+        STOP_WHY.append(why)
+        print(f"[synthgen] stop: {why}", flush=True)
+    STOP.set()
+
+
+# ------------------------------------------------------------------------------------------------ pool checks
+
+def _read(p: Path) -> str:
+    try:
+        return p.read_text()
+    except OSError:
+        return ""
+
+
+def _expand(entries: str) -> set[str]:
+    """Node names of an exclusion file (one or more per line, comma / space separated, may hold ranges)."""
+    out: set[str] = set()
+    for tok in entries.replace(",", " ").split():
+        if "[" in tok:
+            r = subprocess.run(["scontrol", "show", "hostnames", tok], capture_output=True, text=True)
+            out |= set(r.stdout.split())
+        else:
+            out.add(tok)
+    return out
+
+
+def excluded_nodes(pool_dir: Path, host: str) -> set[str]:
+    hd = pool_dir / "hosts" / host
+    return _expand(_read(pool_dir / "exclude_nodes") + " " + _read(hd / "exclude_nodes") + " " +
+                   _read(hd / "dead_nodes"))
+
+
+def placement_ok(nodes: list[str], excluded: set[str]) -> list[str]:
+    """The step's nodes the main run could use (empty = the placement is safe)."""
+    return [n for n in nodes if n not in excluded]
+
+
+def waiting_priority_runs(pool_dir: Path, own_rid: str, floor: int, min_wait_s: float,
+                          now: float | None = None, recent_s: float = 3 * 86400) -> list[str]:
+    """Runs of priority >= floor that are queued (no assignment, no rc, not cancelled) for >= min_wait_s."""
+    now = time.time() if now is None else now
+    runs = pool_dir / "runs"
+    out = []
+    try:
+        dirs = list(os.scandir(runs))
+    except OSError:
+        return out
+    for d in dirs:
+        if d.name == own_rid or not d.is_dir():
+            continue
+        try:
+            if now - d.stat().st_mtime > recent_s:
+                continue
+        except OSError:
+            continue
+        rd = Path(d.path)
+        if (rd / "assigned").exists() or (rd / "rc").exists() or (rd / "cancel").exists():
+            continue
+        try:
+            info = json.loads(_read(rd / "run.json") or "{}")
+        except json.JSONDecodeError:
+            continue
+        if int(info.get("priority") or 0) < floor:
+            continue
+        since = float(info.get("submitted_ts") or info.get("enqueued_ts") or now)
+        if now - since >= min_wait_s:
+            out.append(f"{d.name} (prio {info.get('priority')}, {info.get('name')}, queued {now - since:.0f}s)")
+    return out
+
+
+def host_control(pool_dir: Path, host: str) -> list[str]:
+    ctl = pool_dir / "hosts" / host / "control"
+    return [m for m in ("exit", "signal", "freeze") if (ctl / m).exists()]
+
+
+def own_markers(pool_dir: Path, rid: str) -> list[str]:
+    rd = pool_dir / "runs" / rid
+    return [m for m in ("stop", "preempt") if (rd / m).exists()]
+
+
+def yield_reasons(pool_dir: Path, host: str, rid: str, floor: int, wait_s: float) -> list[str]:
+    return (own_markers(pool_dir, rid) + [f"host control {m}" for m in host_control(pool_dir, host)] +
+            [f"waiting run {w}" for w in waiting_priority_runs(pool_dir, rid, floor, wait_s)])
+
+
+# ------------------------------------------------------------------------------------------------ plan
+
+def load_plan(path: str, part: str) -> tuple[dict, list[dict]]:
+    import yaml
+
+    plan = yaml.safe_load(Path(path).read_text())
+    tasks = [t for t in plan["tasks"] if str(t.get("part")) == part]
+    if not tasks:
+        raise SystemExit(f"no task of part {part} in {path}")
+    return plan, tasks
+
+
+def _items(task: dict, plan: dict) -> str | None:
+    it = task.get("items")
+    return it.format(**plan.get("items", {})) if it else None
+
+
+def count_records(path: Path, key: str = "id") -> int:
+    """Attempted items in an append-only output (distinct ids; a truncated last line is ignored)."""
+    if not path.exists():
+        return 0
+    ids = set()
+    with path.open() as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ids.add(r.get(key) or r.get("item_id") or r.get("id"))
+    return len(ids)
+
+
+def out_path(plan: dict, task: dict) -> Path:
+    return Path(plan["out_root"]) / task["name"] / f"{task['gen']}.jsonl"
+
+
+def task_argv(plan: dict, task: dict, url: str, conc: int, remaining: int, teacher: str, seed: int) -> list[str]:
+    """The client command of one task (runs on the head node)."""
+    out = str(out_path(plan, task))
+    items = _items(task, plan)
+    if task["runner"] in ("synth", "synth_container"):
+        argv = ["scripts/posttrain/traces/synth_data.py", "run", "--config", "config/posttrain/traces/synth_v0.yaml",
+                "--teacher", teacher, "--aux-teacher", f"{teacher}_nothink", "--url", f"{url}/v1",
+                "--gen", task["gen"], "--n", str(remaining), "--concurrency", str(conc), "--shuffle",
+                "--seed", str(seed), "--out", out]
+        if items:
+            argv += ["--items", items]
+        if task.get("kwargs"):
+            argv += ["--kwargs", json.dumps(task["kwargs"], separators=(",", ":"))]
+        return argv
+    if task["runner"] == "tool":
+        return ["scripts/posttrain/traces/tool_traces.py", "run", "--gen", task["gen"], "--items", items,
+                "--out", out, "--config", "config/posttrain/traces/tool_traces_v0.yaml",
+                "--teachers", "config/posttrain/traces/teachers.yaml", "--teacher", teacher,
+                "--url", f"{teacher}={url}/v1", "--judge-url", f"{url}/v1", "--judge-model", "teacher",
+                "--concurrency", str(conc), "--limit", str(remaining), "--seed", str(seed),
+                "--workspace-root", f"/tmp/synthgen_ws_{task['name']}"]
+    raise SystemExit(f"unknown runner {task['runner']}")
+
+
+def client_env() -> dict:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(pt.IFDEPS / "pylibs")])
+    env.setdefault("OELLM_LID_MODEL", str(pt.IFDEPS / "lid.176.ftz"))
+    env.setdefault("NLTK_DATA", str(pt.IFDEPS / "nltk_data"))
+    env.setdefault("OELLM_NLTK_DATA", str(pt.IFDEPS / "nltk_data"))
+    env.setdefault("OELLM_PI_NODE", str(pt.HYBRID_ENV / "pi_node/bin/node"))
+    env.setdefault("OELLM_PI_ROOT", str(pt.HYBRID_ENV / "pi_node/lib/node_modules/@earendil-works/pi-coding-agent"))
+    return env
+
+
+def wrap(task: dict, argv: list[str]) -> list[str]:
+    """synth: the autoexp env (as pool_teacher's generate); tool / sandboxed: the training image (bwrap, pandas)."""
+    if task["runner"] == "synth":
+        return [str(pt.PY), *argv]
+    sing = pt.pick_singularity() or "singularity"
+    env = client_env()
+    keep = ["PYTHONPATH", "OELLM_LID_MODEL", "NLTK_DATA", "OELLM_NLTK_DATA", "OELLM_PI_NODE", "OELLM_PI_ROOT"]
+    return [sing, "exec", "-B", "/gpfs", str(pt.SIF), "env", *[f"{k}={env[k]}" for k in keep], "python3", *argv]
+
+
+def split_concurrency(tasks: list[dict], total: int) -> dict[str, int]:
+    w = sum(float(t.get("weight", 1)) for t in tasks) or 1.0
+    return {t["name"]: max(4, int(total * float(t.get("weight", 1)) / w)) for t in tasks}
+
+
+# ------------------------------------------------------------------------------------------------ run
+
+def clean_shm(since: float) -> list[str]:
+    """Remove our own /dev/shm files created during this segment (vLLM / Engram pinned buffers)."""
+    gone = []
+    uid = os.getuid()
+    for p in Path("/dev/shm").glob("*"):
+        try:
+            st = p.lstat()
+            if st.st_uid == uid and st.st_mtime >= since - 60 and p.is_file():
+                p.unlink()
+                gone.append(p.name)
+        except OSError:
+            pass
+    return gone
+
+
+def terminate(procs: list[subprocess.Popen], grace: float = 30.0) -> None:
+    for p in procs:
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except OSError:
+                p.terminate()
+    t0 = time.time()
+    while time.time() - t0 < grace and any(p.poll() is None for p in procs):
+        time.sleep(1)
+    for p in procs:
+        if p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                p.kill()
+
+
+def run_clients(plan: dict, tasks: list[dict], url: str, a, deadline: float, ctx: dict) -> dict:
+    conc = split_concurrency(tasks, int(a.concurrency or plan.get("concurrency", 384)))
+    logs = Path(a.state_dir) / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    procs, summary = {}, {}
+    for t in tasks:
+        out = out_path(plan, t)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        done = count_records(out)
+        remaining = int(t["target"]) - done
+        summary[t["name"]] = {"done_before": done, "target": int(t["target"]), "concurrency": conc[t["name"]]}
+        if remaining <= 0:
+            continue
+        argv = wrap(t, task_argv(plan, t, url, conc[t["name"]], remaining, a.teacher, a.seed))
+        log = open(logs / f"{t['name']}.{ctx['tag']}.log", "a")
+        print(f"[synthgen] {t['name']}: {done}/{t['target']} done, +{remaining} at concurrency {conc[t['name']]}",
+              flush=True)
+        procs[t["name"]] = subprocess.Popen(argv, cwd=str(ROOT), env=client_env(), stdout=log,
+                                            stderr=subprocess.STDOUT, start_new_session=True)
+    while procs and not STOP.is_set():
+        if all(p.poll() is not None for p in procs.values()):
+            break
+        if time.time() >= deadline:
+            stop("segment deadline")
+            break
+        STOP.wait(15)
+    terminate(list(procs.values()))
+    for t in tasks:
+        s = summary[t["name"]]
+        s["done_after"] = count_records(out_path(plan, t))
+        p = procs.get(t["name"])
+        s["rc"] = None if p is None else p.returncode
+    return summary
+
+
+def watcher(pool_dir: Path, host: str, rid: str, a) -> None:
+    while not STOP.is_set():
+        why = yield_reasons(pool_dir, host, rid, a.yield_priority, a.yield_wait_s)
+        if why:
+            stop("yield: " + "; ".join(why))
+            return
+        STOP.wait(a.poll_s)
+
+
+def provenance(plan_path: str, a, nodes: list[str], serve: dict) -> dict:
+    stamp = _read(ROOT / "SYNC_STAMP").splitlines()[:1]
+    return {"plan": plan_path, "part": a.part, "teacher": a.teacher, "weights": serve.get("weights"),
+            "engine": a.engine, "spec": a.spec, "nodes": nodes, "rid": os.environ.get("AUTOEXP_RUN_ID"),
+            "host": os.environ.get("AUTOEXP_POOL_HOST"), "slurm_job": os.environ.get("SLURM_JOB_ID"),
+            "snapshot": str(ROOT), "sync_stamp": stamp[0] if stamp else None}
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--plan", required=True)
+    ap.add_argument("--part", required=True)
+    ap.add_argument("--teacher", default="ds41flash")
+    ap.add_argument("--engine", default="fork", choices=sorted(pt.SETUP))
+    ap.add_argument("--spec", default="dspark5", help='"" or dspark5')
+    ap.add_argument("--extra-args", default="--gpu-memory-utilization 0.96 --max-num-batched-tokens 2048 "
+                                            "--max-num-seqs 128",
+                    help="engine flags on top of the teacher's (the DSpark memory budget of teacher_speed_mn5.md)")
+    ap.add_argument("--engram-across-dp", action="store_true", default=True)
+    ap.add_argument("--port", type=int, default=8200)
+    ap.add_argument("--concurrency", type=int, default=0, help="0 = the plan's")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--segment-s", type=int, default=5 * 3600, help="stop the clients after this (from start)")
+    ap.add_argument("--wait-s", type=int, default=5400, help="server start-up limit")
+    ap.add_argument("--yield-priority", type=int, default=100)
+    ap.add_argument("--yield-wait-s", type=float, default=120)
+    ap.add_argument("--poll-s", type=float, default=60)
+    ap.add_argument("--state-dir", default="", help="logs / markers / segment summaries (default <out_root>/_runs)")
+    ap.add_argument("--no-guard", action="store_true", help="skip the placement guard and the yield (tests only)")
+    ap.add_argument("--url", default="", help="use a running server instead of serving (client test)")
+    ap.add_argument("--dry-run", action="store_true")
+    a = ap.parse_args(argv)
+    t_start = time.time()
+    os.chdir(ROOT)
+    plan, tasks = load_plan(a.plan, a.part)
+    a.state_dir = a.state_dir or str(Path(plan["out_root"]) / "_runs")
+    nodes, rank = pt.pool_nodes()
+    pool_dir = Path(os.environ.get("AUTOEXP_POOL_DIR", ""))
+    host = os.environ.get("AUTOEXP_POOL_HOST", "")
+    rid = os.environ.get("AUTOEXP_RUN_ID", "")
+    tag = f"{rid or 'norid'}_{os.environ.get('SLURM_JOB_ID', 'nojob')}.{os.environ.get('SLURM_STEP_ID', '0')}"
+    ctx = {"tag": tag, "segment": int(t_start) // 3600}
+
+    if a.dry_run:
+        conc = split_concurrency(tasks, int(a.concurrency or plan.get("concurrency", 384)))
+        for t in tasks:
+            done = count_records(out_path(plan, t))
+            print(f"# {t['name']}: {done}/{t['target']} done")
+            print(shlex.join(wrap(t, task_argv(plan, t, "http://HEAD:8200", conc[t["name"]],
+                                               max(0, int(t["target"]) - done), a.teacher, a.seed))))
+        return 0
+
+    if not a.no_guard:
+        if not (pool_dir.is_dir() and host and rid):
+            print("[synthgen] not inside a pool run (AUTOEXP_POOL_DIR/HOST/RUN_ID unset): refusing", flush=True)
+            return 0
+        bad = placement_ok(nodes, excluded_nodes(pool_dir, host))
+        if bad:
+            print(f"[synthgen] placed on nodes the main run may need: {bad}; exiting without starting", flush=True)
+            return 0
+        why = yield_reasons(pool_dir, host, rid, a.yield_priority, a.yield_wait_s)
+        if why:
+            print(f"[synthgen] not starting: {why}", flush=True)
+            return 0
+
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
+        signal.signal(s, lambda sig, _f: stop(f"signal {sig}"))
+    state = Path(a.state_dir)
+    (state / "markers").mkdir(parents=True, exist_ok=True)
+    done_marker = state / "markers" / f"{tag}.done"
+    serve = pt.apply_layout(pt.teacher_serve(a.teacher), "auto", len(nodes))
+    extra = shlex.split(a.extra_args or "")
+    if a.engram_across_dp:
+        extra += ["--engram-config", json.dumps(pt.ENGRAM_ACROSS_DP, separators=(",", ":"))]
+    print(f"[synthgen] part {a.part} rank {rank}/{len(nodes)} nodes {nodes} cleanup {pt.kill_stale_workers()}",
+          flush=True)
+    if not a.no_guard:
+        threading.Thread(target=watcher, args=(pool_dir, host, rid, a), daemon=True).start()
+
+    engine = None
+    try:
+        if not a.url:
+            sargv = pt.container_argv(a.engine, pt.engine_argv(serve, nodes, rank, a.engine, a.port, a.spec, extra),
+                                      weights=str(pt.MODELS / serve["weights"]))
+            engine = subprocess.Popen(sargv, env=pt._env(serve), start_new_session=True)
+        if rank > 0 and engine is None:
+            return 0  # --url: nothing to serve here
+        if rank > 0:
+            # headless engines: run until rank 0 is done (marker), we are told to stop, or the engine dies
+            while not STOP.is_set() and engine.poll() is None and not done_marker.exists():
+                STOP.wait(15)
+            return 0
+        url = a.url or f"http://{nodes[0]}:{a.port}"
+        if not a.url:
+            while True:  # wait for the server, but give up on a stop / dead engine
+                try:
+                    with urllib.request.urlopen(f"{url}/v1/models", timeout=5) as r:
+                        if r.status == 200:
+                            break
+                except OSError:
+                    pass
+                if STOP.is_set() or engine.poll() is not None or time.time() - t_start > a.wait_s:
+                    print(f"[synthgen] server not up (stop={STOP.is_set()}, rc={engine.poll()})", flush=True)
+                    return 0 if STOP.is_set() else 3
+                time.sleep(10)
+            print(f"[synthgen] server up after {time.time() - t_start:.0f} s at {url}", flush=True)
+        summary = run_clients(plan, tasks, url, a, t_start + a.segment_s, ctx)
+        rec = {"tag": tag, "start": t_start, "end": time.time(), "why": STOP_WHY, "tasks": summary,
+               "provenance": provenance(a.plan, a, nodes, serve)}
+        (state / "segments").mkdir(parents=True, exist_ok=True)
+        with open(state / "segments" / f"part{a.part}.jsonl", "a") as f:
+            f.write(json.dumps(rec) + "\n")
+        for t in tasks:  # provenance next to each block's output
+            with open(out_path(plan, t).parent / "_provenance.jsonl", "a") as f:
+                f.write(json.dumps({"task": t["name"], "tag": tag, **summary[t["name"]],
+                                    **rec["provenance"]}) + "\n")
+        print(f"[synthgen] segment done: {json.dumps(summary)}", flush=True)
+        return 0
+    finally:
+        if rank == 0:
+            done_marker.touch()
+        if engine is not None:
+            terminate([engine], grace=60)
+        print(f"[synthgen] rank {rank}: shm cleaned {len(clean_shm(t_start))} file(s)", flush=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
