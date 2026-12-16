@@ -285,3 +285,4 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 - Anneal readiness (2026-12-16): main-run decay to 10T config, mix manifest gate, token ledger, preflight, fresh views job, P0.5 sets: [single_phase_anneal.md §7.0](single_phase_anneal.md), [data_plan_overview.md §2.2](data_plan_overview.md), [anneal_data_collection.md](anneal_data_collection.md).
 - Synthetic-data generation unified into typed, schema-checked plans (`oellm_autoexp/synthgen`, `synthgen.py`), pushback / premise behaviour generators: [synthgen_unification.md §10](synthgen_unification.md).
 - FP4 (NVFP4 / MXFP4) expert serving on H100 + matching QAT: [`fp4_serving.md`](fp4_serving.md).
+- 2T cooldown with ~20 % chat / agentic data: G4 chat audit, masked-view ledger, generation budget, 128/256-node schedules: [cooldown_2t_plan.md](cooldown_2t_plan.md).
