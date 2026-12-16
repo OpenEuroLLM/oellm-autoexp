@@ -222,8 +222,11 @@ measured budgets; (c) as above.
   - Arms: NGU / plain GRPO / length penalty on the s3 testbed model.
   - Measure usable mixed-reward groups per GPU-h, sync vs async at equal budgets, rejection / truncation per
     environment.
-- [ ] **Multi-turn and the deadline** [me]: multi-turn episodes cannot resume across a deadline, so a deadline
+- [x] **Multi-turn and the deadline** [me]: multi-turn episodes cannot resume across a deadline, so a deadline
   skews the task mix towards math. Make multi-turn resumable, or exempt it from the deadline.
+  - Done 12-16: `deadline: resume | exempt | mask` per env (resume is the default). The per-env group share and
+    a mix guard are logged ([rl_algorithms.md](rl_algorithms.md) §9). CPU tests only; the GPU check is the
+    canary.
 - [ ] **Measure routing-replay τ on the 84B** (one `full` collection with the compare flag) [compute].
 - [ ] **RL task pool** [me]:
   - weight the tool environments + browser / MCP by measured pass rates (0 < p < 1);

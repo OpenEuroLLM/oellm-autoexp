@@ -282,6 +282,74 @@ used. This inflates the π_old / π_inference mismatch, which the IS correction 
 - Carried completions older than `--rl-deadline-max-staleness` collections are dropped.
 - Requires adaptive sampling (any of its options turns it on) and segments.
 
+**Deadline per environment: multi-turn episodes** (2026-12-16; Megatron `076be9288`, autoexp `0f37db18`).
+Before, only single-turn episodes could be resumed. A deadline therefore masked every cut tool episode, and a
+deadline run admitted almost only math groups (`rlval_1212a`, [`rl_validation.md`](rl_validation.md) §2).
+Each environment now sets how its episodes meet the deadline: `deadline` in its `agent_args` in the env yaml
+(`OellmToolUseAgent`; default `resume`):
+
+| mode | what happens to a cut episode |
+|---|---|
+| `resume` | The episode is carried, like a single-turn completion (needs `--rl-deadline-carry`). Its state is kept: conversation so far, completed turns with token ids / logprobs / `policy_epoch`, the cut turn's partial response, turn index, token budgets, prefix-cache affinity key, tool context (call log, mock-API state) and the workspace. A remote workspace is pinned on the sandbox server for `deadline_keep_s` (default 3600 s, capped at 6 h) past its idle TTL; a local one stays on disk. The next collection continues the episode where it stopped (`resume_episode=`): the partial turn via `resume_from`, or the next turn if the cut came between turns. |
+| `exempt` | Requests carry `ignore_deadline`: the episode is never cut and the collection waits for it. Tasks with MCP servers or a browser are always exempt in `resume` mode (their external sessions do not survive a collection boundary). |
+| `mask` | The old behaviour: the cut episode is dropped, and its workspace is freed at once. |
+
+Details:
+- **Where the cut lands.** A turn cut mid-generation (`finish_reason="deadline"`) is continued. A deadline
+  reached while tools run stops the episode before its next turn (`deadline_passed()`), so no new turn starts
+  after the deadline.
+- **Staleness.** An episode cut again after its resume is carried once more while it is at most
+  `deadline_max_staleness` collections old: per environment, default `--rl-deadline-max-staleness`. The tool
+  env yamls set 2. Otherwise it is masked. Single-turn behaviour is unchanged (staleness 1: cut again = masked).
+- **IS correction.** Turns generated under older weights keep their logprobs, and `policy_epoch` records the
+  epoch per segment and turn. The per-token π_old/π_inf weight corrects them, as for single-turn carry.
+- **Freeing state.** Cut episodes that will not be continued are handed to `agent.release_cut_episode`:
+  masked, too stale, or with their prompt dropped from the pending queue. This deletes the remote workspace or
+  the local directory. Leftovers expire with the pin TTL.
+- **Failures.** A workspace that is gone at the resume (sandbox server restarted, TTL expired, unknown
+  endpoint) is an infrastructure error. The rollout is dropped, never scored 0.
+- **Checkpoints.** The carried episodes are part of the RL checkpoint state (`rl_state.pkl`). A restored run
+  continues them if their workspaces still exist: remote ones within the pin TTL, local ones on the same node.
+- **Evaluation.** The deadline flag of the last collection is reset before RL evaluation (sync mode), so it no
+  longer cuts evaluation completions.
+
+**Admitted-group mix** (`megatron/rl/mix_guard.py`):
+- Logged per collection:
+  - `<env>_group_share`: the environment's share of the groups admitted to the batch (non-empty, not only
+    infra errors);
+  - `<env>_group_share_target`: its WeightedMultiTask weight;
+  - `<env>_group_share_window`: the share over the last `OELLM_RL_MIX_GUARD_WINDOW` (8) collections;
+  - `group_mix_max_dev` and `groups_admitted`.
+- **Guard.** It logs a warning and sets `group_mix_guard_warn=1` when all of these hold over the window:
+  - a deadline cut happened;
+  - the window holds at least 32 groups;
+  - an environment's share differs from its target by more than `OELLM_RL_MIX_GUARD_TOL`, in absolute share
+    units (default 0.10 = 10 percentage points; 0 turns it off).
+
+**Tests (CPU, 2026-12-16).**
+- `tests/unit/rl/test_deadline_resume.py`: 11 passed. A math agent + a tool agent under WeightedMultiTask, a
+  fake ChatML interface with the vLLM deadline surface (the math slots trigger the cut while the tool turns are
+  mid-generation), and the sandbox service in a thread. Checked:
+  - `resume`: the tool episodes are carried and finish in the next collection (reward 1). The cut turn
+    holds epochs [(0, 0), (k, 1)], and its logprobs are contiguous across the cut;
+  - the same through an `rl_state` pickle round trip into fresh agents (identical digest);
+  - remote workspaces pinned (a GC with TTL 0 removes none), resumed, then deleted;
+  - a lost remote workspace becomes 4 dropped infra errors; `release_cut_episode` frees the pinned
+    workspaces;
+  - `exempt` is never cut; `mask` drops the cut episodes and leaves no workspace;
+  - a cut between turns resumes to rollout fields identical to an uninterrupted episode.
+- Megatron `test_rl_algorithms.py`, 8 new tests:
+  - multi-turn resume as a whole;
+  - re-carry within a per-agent staleness;
+  - masked + released beyond it, and without carry;
+  - `ignore_deadline` on segmented vLLM generation;
+  - mix-guard target / shares / window / warning.
+- The full suites:
+  - Megatron `tests/unit_tests/rl`: 172 passed; the 4 known failures + 1 error (local NCCL / NVML);
+  - `tests/unit/rl`: 247 passed, 12 skipped.
+- **No GPU run.** The end-to-end check on vLLM is the trained-model canary, as a pool run. Until then this path
+  is tested only against the mocks above.
+
 **Marker-gated abort** (DUET, arXiv 2605.08441):
 - `--rl-abort-after-tokens N` stops a completion that still shows no answer marker (`--rl-abort-markers`,
   default `</think>` and `\boxed`) after N tokens.

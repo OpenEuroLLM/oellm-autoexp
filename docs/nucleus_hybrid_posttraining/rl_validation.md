@@ -146,6 +146,13 @@ in WeightedMultiTask, and the hung ranks were killed by the CPU limit.
   segment re-sends prompt + partial completion.
 - But only `hash_math` emitted groups (4 / 3 / 4 / 3 of 8). The multi-turn tool episodes cannot be resumed, so the
   deadline masked them. The sandbox kill hit no episode.
+- **Fixed 2026-12-16** ([`rl_algorithms.md`](rl_algorithms.md) §9, "Deadline per environment"):
+  - tool episodes are now resumable across collections (`deadline: resume`, the default), or exempt / masked per
+    environment;
+  - each collection logs `<env>_group_share` against its target;
+  - the mix guard warns when a deadline run's admitted-group mix drifts more than 10 pp from the target.
+
+  Tested on CPU only (mocks). The GPU check is the trained-model canary.
 
 `rlval_1212b` (deadline at 87.5 %, sandbox down for 40 s):
 - All three envs emitted groups. Prefix cache 3.90M / 4.17M tokens hit (94 %); replay forced fraction 0.45.
@@ -360,6 +367,7 @@ test.
 | 12-13, after the flags: `tests/unit/test_megatron_mirror.py` + `tests/unit/rl` + `tests/unit/rl_vllm` (oellm env, fastapi) | local CPU | 255 passed, 4 skipped |
 | 12-13, after the flags: Megatron `tests/unit_tests/rl` (pytest-asyncio) | local CPU | 164 passed; the same 4 failed + 1 error (local NCCL / NVML) |
 | 12-13: GPU suite `refit_mtp` (§5) | alogin2 (GPUs 0, 1, 3) | ALL PASS nccl + disk (`rl_mtp_refit_1213b`) |
+| 12-16: multi-turn deadline resume / exempt / mask + mix guard: `tests/unit/rl/test_deadline_resume.py` (11), Megatron `test_rl_algorithms.py` (+8) | local CPU | `tests/unit/rl` 247 passed, 12 skipped; `tests/unit/rl_vllm` 23 passed; Megatron `tests/unit_tests/rl` 172 passed + the same 4 failed / 1 error (local NCCL / NVML). No GPU run. |
 
 Command (from the snapshot root, under flock on gpu2 + gpu3):
 
