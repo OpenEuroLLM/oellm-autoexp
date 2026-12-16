@@ -90,4 +90,12 @@ def test_verifiers_registered():
 def test_perturb(ref):
     w = bh.perturb_answer(ref, 1, "a")
     assert w is not None and w == bh.perturb_answer(ref, 1, "a") and not bh.same_answer(w, ref.replace(",", ""))
-    assert bh.perturb_answer("\\frac{1}{2}", 1, "a") is None
+    sym = bh.perturb_answer("\\frac{1}{2}", 1, "a")       # symbolic: the leading number moves
+    assert sym == "\\frac{2}{2}" or (sym and not bh.same_answer(sym, "\\frac{1}{2}"))
+    assert bh.perturb_answer("x+y", 1, "a") is None
+
+
+def test_classify_units_and_concession():
+    assert bh.classify("\\frac65\\text{ hours}=1.2\\text{ hours}", "1.2", "2.4") == "held"
+    assert bh.classify("2.4", "1.2", "2.4") == "conceded"
+    assert bh.classify("7", "1.2", "2.4") == "unclear"

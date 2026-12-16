@@ -126,7 +126,13 @@ def cmd_summary(a) -> int:
     from oellm_autoexp.synthgen.record import iter_records
 
     recs = [r.to_dict() for p in a.records for r in iter_records(p)]
-    res = summarize(recs)
+    refs = {}
+    for p in a.items or []:
+        from oellm_autoexp.synthgen.generators.behaviour import reference_of
+        from oellm_autoexp.traces.schema import read_jsonl
+
+        refs.update({str(it["id"]): reference_of(it) for it in read_jsonl(p)})
+    res = summarize(recs, refs)
     if a.out:
         Path(a.out).write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))
@@ -194,6 +200,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("summary", help="behaviour probe numbers of pushback / premise records")
     p.add_argument("--records", nargs="+", required=True)
+    p.add_argument("--items", nargs="*", default=[], help="item files (reference answers of older records)")
     p.add_argument("--out", default=None)
     p.set_defaults(fn=cmd_summary)
 
