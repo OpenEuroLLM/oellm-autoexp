@@ -1,0 +1,24 @@
+# Capability evaluation (todo.md §1; docs/nucleus_hybrid_posttraining/blind_spots.md): one guarded, low-priority pool
+# run per model on the main run's excluded buffer nodes (experiments/korbi/posttrain/capeval_mn5.yaml ->
+# scripts/posttrain/evals/capeval_run.py). Re-launching the same model resumes it.
+#   cd $R/autoexp_<snapshot>    # synced: the job runs this snapshot's code (aux.snapshot below must match)
+#   $R/autoexp_env/bin/python scripts/evals/chat_launch.py config/evals/capeval_mn5.yaml --set 'only=[amb_115000]'
+# Capacity rule (coordinator 12-16): <= 2 nodes at a time -> launch at most two models at once.
+runner: capeval
+pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264
+snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_capeval
+conditions: base,chat,think,nothink
+priority: 5
+models:
+  - {label: amb_115000, kind: oellm, path: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_115000}
+  - {label: amb_110000, kind: oellm, path: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_110000}
+  - {label: qwen3_30b_a3b_thinking_2507, kind: ref, conditions: "chat,think,nothink",
+     path: /gpfs/projects/ehpc533/models/Qwen3-30B-A3B-Thinking-2507}
+  - {label: qwen3_30b_a3b_instruct_2507_fp8, kind: ref, conditions: "chat,think,nothink",
+     path: /gpfs/projects/ehpc533/models/Qwen3-30B-A3B-Instruct-2507-FP8}
+  - {label: qwen3_5_35b_a3b, kind: ref, conditions: "chat,think,nothink",
+     path: /gpfs/projects/ehpc533/users/korbip/models/Qwen3.5-35B-A3B}
+  # Qwen4MoeForConditionalGeneration: not registered in our fork (v0.32) nor in vLLM 0.35 (only Qwen4Exp*);
+  # left in for a first try with the 0.35 runtime, expected to fail at load (blind_spots.md §6)
+  - {label: qwen4_35b_a3b_fp8, kind: ref, engine: teacher, conditions: "chat,think,nothink",
+     path: /gpfs/projects/ehpc533/users/korbip/models/Qwen4-35B-A3B-FP8}
