@@ -320,6 +320,10 @@ $S decon --records prob_*.jsonl; $S dedup --records prob_*.jsonl --pool .../rl_t
 (`teachers.yaml` needs `ds41flash` / `ds41flash_nothink` entries with the same `generation.think_off` keys as the
 deployment's chat template; check `thinking` vs `thinking_mode` on the MN5 vLLM before the run.)
 
+Mass generation runs as tranche-1 pool runs on the main run's buffer nodes: [`synthgen_mn5.md`](synthgen_mn5.md)
+(12-16: first test failed at the 2-node teacher start-up, no data yet; export to `chat_sft_v1/<block>/synth_ds41_t1`
+via `synthgen_export.py`).
+
 ## 10. Open decisions for the user
 
 1. Thinking levels: accept low ≤ 0.6× medium (what the steered arm gives), or build low by a reasoning cap /
