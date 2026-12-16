@@ -17,6 +17,17 @@ checks. It replaces the scattered "open items" sections as the single list to re
 - Existing ad-hoc pieces (e.g. the login-node eval loops, `synthgen_items_mn5.sh`) get converted when they
   are next used.
 
+**Plan change (user, 2026-12-16):**
+- There is no separate branch anneal from 111,899. The main run keeps its constant phase past 8T and is
+  annealed until **10T total tokens** with the 1-sqrt + merging schedule ([cooldown_schedule.md](cooldown_schedule.md)).
+- The anneal is a phase of the main run:
+  - data phases, masks, chat packing plans and online averaging switch on at the decay start;
+  - the micro-anneals branch from a checkpoint near that start.
+- [you] confirm the decay start (≈ 8T → 10T = ~2T decay tokens?).
+- Sections §3-§4 below are being re-scoped to it:
+  - §4.1 becomes "chat share and placement within the decay";
+  - §4.2 (branch point) is obsolete.
+
 ## 0. Where we are (one paragraph per area)
 
 - **Single training phase:** this is chat data inside the anneal. The pieces are done:
