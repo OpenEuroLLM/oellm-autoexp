@@ -334,7 +334,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[capeval] allocation ends {time.ctime(end)}: client stops at {time.ctime(deadline)}", flush=True)
         for c in conds:
             cdir = out / c["condition"]
-            if (cdir / "COMPLETE").exists() or not c["tasks"]:
+            done = set(sg._read(cdir / "COMPLETE").strip().split(",")) - {""}
+            if set(c["tasks"]) <= done:  # chat_eval.py writes the finished task list (a later run may add tasks)
                 rec["conditions"].append({**c, "rc": "complete" if c["tasks"] else "no tasks"})
                 continue
             if STOP.is_set():
