@@ -35,14 +35,15 @@ aux:
   arm: main
   schedule: genfirst                  # genfirst | ramp128
   # [user] the persistent main-run save the decay starts from. Placeholders: genfirst = the constant phase runs on
-  # on 128 nodes for ~8 days of generation (~21k steps at 33 s from 125,000); ramp128 = the next save after 12-16.
+  # 128 nodes for ~7 days of generation (~18k steps at 33.7 s from ~125,000-128,000); ramp128 = the next save.
   decay_start: 146000
   anneal_tokens: 2e12
   end: "${oc.eval:'int(${aux.decay_start}) + int(float(${aux.anneal_tokens}) // ${aux.tokens_per_step})'}"
   end_tokens: "${oc.eval:'${aux.end} * ${aux.tokens_per_step}'}"
   late_frac: 0.3
-  # schedule B: fraction of the decay on 128 nodes (p1), before the switch to 256 nodes
-  switch_frac: 0.15
+  # schedule B: fraction of the decay on 128 nodes (p1), before the switch to 256 nodes. 0.4 = ~4.8 days at 33.7 s/step
+  # = the clean scenario's generation at the measured teacher speed without slack (cooldown_2t_plan.md §4)
+  switch_frac: 0.4
   switch_it: "${oc.eval:'int(${aux.decay_start}) + int(${aux.switch_frac} * ${aux.steps})'}"
   p1_mix: ${aux.mix_dir}/cool2t_p1_mn5.txt
   anneal_mix: ${aux.mix_dir}/cool2t_early_mn5.txt
