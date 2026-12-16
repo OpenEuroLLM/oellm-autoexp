@@ -103,8 +103,16 @@ def fetch(src: SourceSpec, cache: str) -> list[str]:
         return out[: src.max_files] if src.max_files else out
     if src.options.get("head_bytes"):           # the first N bytes of one jsonl file (HTTP range, whole lines)
         return [fetch_head(src, cache, int(src.options["head_bytes"]))]
+    allow = src.files or None
+    if src.max_files:                           # a slice: list first, download only those files
+        import fnmatch
+
+        from huggingface_hub import HfApi
+
+        names = HfApi().list_repo_files(src.repo, repo_type="dataset", revision=src.revision or None)
+        allow = sorted(n for n in names if any(fnmatch.fnmatch(n, p) for p in (src.files or ["*"])))[: src.max_files]
     d = snapshot_download(src.repo, repo_type="dataset", revision=src.revision or None,
-                          allow_patterns=src.files or None, cache_dir=cache)
+                          allow_patterns=allow, cache_dir=cache)
     out = sorted(f for p in (src.files or ["**"]) for f in glob.glob(os.path.join(d, p), recursive=True)
                  if os.path.isfile(f))
     out = sorted(set(out))

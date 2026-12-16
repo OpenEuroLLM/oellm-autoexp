@@ -76,7 +76,7 @@ def build_merge(s: SetSpec, roots: dict, out: str) -> dict:
         found = sorted({f[:-4] for f in glob.glob(fill(inp["glob"], roots) + ".idx")})
         if not found:
             print(f"[{s.name}] WARNING: no shard for {inp['glob']}", flush=True)
-        prefixes += [(p, int(inp.get("cap_tokens", 0))) for p in found]
+        prefixes += [(p, int(inp.get("cap_tokens", 0))) for p in found if os.path.getsize(p + ".bin") > 0]
     if not prefixes:
         raise SystemExit(f"[{s.name}] no input shards")
     masked = {sidecar.has_sidecar(p) for p, _ in prefixes}
