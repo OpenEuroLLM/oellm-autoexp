@@ -296,11 +296,9 @@ def load_audit(cfg: LedgerConfig, inv: Inventory) -> dict:
 
 
 def moved_sources(mv: MaskedViews, audit: dict, inv: Inventory) -> list[str]:
-    if mv.sources:
-        out = list(mv.sources)
-    else:
-        out = [s for s, r in audit.items() if r["chat_tok"] >= 0.5 and (mv.select == "chatml_all" or r["clean"])]
-    out = [s for s in out if s in inv.src_group and s not in set(mv.exclude)]
+    """The selection rule of build_anneal_mix.select_view_sources (chatml_clean = scope clean, chatml_all = all)."""
+    scope = "all" if mv.select == "chatml_all" else "clean"
+    out = bam.select_view_sources(audit, scope, mv.exclude, set(inv.src_group), 0.5, mv.sources)
     missing = [s for s in out if VIEW + s not in inv.extra]
     if missing:
         raise SystemExit(f"masked views without audit data: {missing}")
@@ -308,22 +306,11 @@ def moved_sources(mv: MaskedViews, audit: dict, inv: Inventory) -> list[str]:
 
 
 def apply_masked_views(spec: bam.Spec, inv: Inventory, ph: Phase, shares: OrderedDict, moved: list[str]) -> OrderedDict:
-    """Moved sources leave their base group; the freed share goes to the other non-fixed groups pro rata."""
-    shares = OrderedDict(shares)
-    freed = 0.0
-    for g in {inv.src_group[s] for s in moved}:
-        srcs = [s for s in inv.src_group if inv.src_group[s] == g]
-        w = sum(inv.base_w[s] for s in srcs)
-        wm = sum(inv.base_w[s] for s in moved if inv.src_group[s] == g)
-        cut = shares.get(g, 0.0) * (wm / w if w else 0.0)
-        shares[g] -= cut
-        freed += cut
-    fixed = set(spec.fixed) | set(ph.shares)
-    adj = [g for g, v in shares.items() if g not in fixed and v > 0]
-    tot = sum(shares[g] for g in adj)
-    for g in adj:
-        shares[g] += freed * shares[g] / tot
-    return shares
+    """Moved sources leave their base group; the freed share goes to the other non-fixed groups pro rata
+    (build_anneal_mix.move_view_sources; fixed = the spec's / arm's fixed groups + the groups the phase sets)."""
+    arm = spec.arms.get(ph.arm, {}) if ph.arm else {}
+    fixed = set(arm.get("fixed", spec.fixed)) | set(arm.get("shares") or {}) | set(ph.shares)
+    return bam.move_view_sources(shares, inv.src_group, inv.base_w, moved, fixed)
 
 
 def ledger(cfg: LedgerConfig, inv: Inventory) -> dict:
@@ -378,7 +365,7 @@ def ledger(cfg: LedgerConfig, inv: Inventory) -> dict:
                 if g == "CH" and moved:
                     # the views replace CH_v8_sft_masked (the same documents) and take `fraction` of CH
                     mv = ph.masked_views
-                    ext = [(n, f) for n, f in ext if n != "CH_v8_sft_masked" and f > 0]
+                    ext = [(n, f) for n, f in ext if n not in spec.views["replaces"] and f > 0]
                     fe = sum(f for _, f in ext)
                     ext = [(n, (1 - mv.fraction) * f / fe) for n, f in ext] if fe else []
                     wv = {s: (inv.base_w[s] if mv.split == "weight" else inv.extra[VIEW + s]["tokens"]) for s in moved}
@@ -389,6 +376,13 @@ def ledger(cfg: LedgerConfig, inv: Inventory) -> dict:
                 base_frac = (1.0 - ext_frac) if srcs else 0.0
                 planned = {n: (f if srcs else f / ext_frac) for n, f in ext} if ext_frac else {}
                 exist = {n: f for n, f in ext if inv.extra.get(n, {}).get("tokens")}
+                if g == "CH" and moved:
+                    # as build_anneal_mix: the views keep `fraction` of CH (all of it when no other block exists);
+                    # the blocks that exist share the rest
+                    fv = sum(f for n, f in exist.items() if not n.startswith(VIEW))
+                    vf = ph.masked_views.fraction if fv > 0 else 1.0
+                    wv = sum(f for n, f in exist.items() if n.startswith(VIEW))
+                    exist = {n: (vf * f / wv if n.startswith(VIEW) else (1 - vf) * f / fv) for n, f in exist.items()}
                 ex_frac = sum(exist.values())
                 today = ({n: f for n, f in exist.items()} if srcs else
                          {n: f / ex_frac for n, f in exist.items()}) if ex_frac else {}

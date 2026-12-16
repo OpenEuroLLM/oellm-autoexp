@@ -59,6 +59,22 @@ share x --anneal-tokens / its tokens. A build with an extra over its cap writes 
 writes it with a warning and a non-passing check in the manifest, ``off`` skips the check; --no-tokens cannot check).
 Base-mix sources are not capped.
 
+Masked chat views (spec ``masked_views`` + an arm's ``masked_views: {fraction, split, scope, sources, exclude}``;
+cooldown_2t_plan.md §2.2). An arm with views MOVES G4's ChatML SFT sets into the chat group as assistant-only-loss
+views "CHv:<source>" (no double counting; the same model as token_ledger.py, test_mix_views.py checks both agree):
+  which sets      = the g4_chat_audit.py report (spec ``masked_views.audit``): ChatML token share >= ``min_chat_tok`` and
+                    the licence SCOPE -- ``clean`` = the audit's registry decision ok / ok_attribution, ``all`` = every
+                    decision but exclude / text -- minus ``exclude``; or an explicit ``sources`` list. ``--view-scope``
+                    overrides the scope of every arm (the licence switch); ``fraction`` may be {clean: f, all: f}
+  the move        = the moved sources leave their group: it loses their base weight, the freed share goes to the
+                    other non-fixed groups pro rata (fixed = the arm's fixed groups + the groups its shares set)
+  the views       = per moved source its base shards mapped by ``masked_views.path_map`` (e.g. v8ml-stages/s3 ->
+                    v8ml-fresh-<start>-masked/s3: mask_chatml_shards.py over the fresh views, build_masked_views.py);
+                    they take ``fraction`` of the chat group (all of it if no other chat extra exists), split by
+                    usable tokens (``split: tokens``: view tokens x the audit's usable / view-token ratio) or base
+                    weight; the extras in ``replaces`` (CH_v8_sft_masked: the same documents) are dropped; epoch cap
+                    ``masked_views.max_epochs`` on the usable tokens. The manifest records scope, audit sha256, sets.
+
 Chat ramp (``--ramp NAME``, spec ``ramps.<NAME>``: {start_frac, early, late, min_late_share: {G: s}}): the two-phase
 final anneal (anneal_final_mn5 aux.late_mix, aux.late_frac = 1 - start_frac). Builds the early and the late arm, checks
 the late arm's minimum shares (e.g. CH >= 0.20 in the late window), and checks the caps on the epochs SUMMED over both
@@ -101,6 +117,9 @@ def source_dirs(report):
     return _sd(report)
 
 MANIFEST_FORMAT = "oellm-anneal-mix-manifest-v1"
+VIEW = "CHv:"            # name prefix of a masked view (as token_ledger.py)
+VIEW_SCOPES = ("clean", "all")
+CLEAN_DECISIONS = ("ok", "ok_attribution")
 
 
 def shard_tokens(prefix: str) -> int:
@@ -142,6 +161,24 @@ class Spec:
                 self.src_group[s] = g
         for g in list(self.fixed) + list(self.default_shares):
             assert g in self.groups, f"group {g} (fixed / default_shares) not defined"
+        # masked chat views of G4's ChatML sets (defaults; an arm's `masked_views` switches them on)
+        mv = dict(d.get("masked_views") or {})
+        unknown = set(mv) - {"group", "audit", "path_map", "scope", "min_chat_tok", "exclude", "max_epochs",
+                             "replaces"}
+        if unknown:
+            raise SystemExit(f"masked_views: unknown keys {sorted(unknown)}")
+        self.views = {"group": mv.get("group", "CH"), "audit": mv.get("audit", ""),
+                      "path_map": mv.get("path_map", "v8ml-stages/s3=v8ml-fresh-masked/s3"),
+                      "scope": mv.get("scope", "clean"), "min_chat_tok": float(mv.get("min_chat_tok", 0.5)),
+                      "exclude": list(mv.get("exclude") or []), "max_epochs": float(mv.get("max_epochs", 2.0)),
+                      "replaces": list(mv.get("replaces", ["CH_v8_sft_masked"]))}
+        assert self.views["scope"] in VIEW_SCOPES, f"masked_views.scope {self.views['scope']!r} not in {VIEW_SCOPES}"
+        for a, ad in self.arms.items():
+            if ad.get("masked_views"):
+                bad = set(ad["masked_views"]) - {"fraction", "split", "scope", "sources", "exclude"}
+                if bad:
+                    raise SystemExit(f"arm {a}: masked_views has unknown keys {sorted(bad)}")
+                assert self.views["group"] in self.groups, f"masked_views.group {self.views['group']} not defined"
 
     def quality(self, g: str, src: str) -> float:
         v = (self.groups[g].get("sources") or {}).get(src)
@@ -251,10 +288,142 @@ def reference_shares(spec: Spec, base: dict, arm: dict) -> OrderedDict:
     return arm_group_shares(spec, base, {"shares": defaults, "fixed": [g for g in spec.fixed if g not in defaults]})
 
 
-def build_arm(spec: Spec, rows, extras, name: str, arm: dict, path_map, respread: bool, with_tokens: bool):
-    """[(weight %, prefix)] + report rows of one arm."""
+# ------------------------------------------------------------------------------------------ masked views
+def load_audit(path: str) -> dict:
+    """Per-source results of a g4_chat_audit.py report (``chat_tok``, ``clean``, ``masked_tokens``, ``view_tokens``,
+    ``registry.decision``)."""
+    if not path or not os.path.exists(path):
+        raise SystemExit(f"masked views need the g4_chat_audit.py report (masked_views.audit / --audit): {path!r}")
+    return json.load(open(path))["sources"]
+
+
+def select_view_sources(audit: dict, scope: str, exclude=(), candidates=None, min_chat_tok: float = 0.5,
+                        sources=None) -> list[str]:
+    """The sets that move into the chat group: explicit ``sources``, else every audited source with a ChatML token
+    share >= min_chat_tok in the licence ``scope`` (clean: registry decision ok / ok_attribution, i.e. the audit's
+    ``clean``; all: any decision but exclude / text), minus ``exclude``; only ``candidates`` (the base mix's
+    sources) if given. Sorted."""
+    assert scope in VIEW_SCOPES, f"scope {scope!r} not in {VIEW_SCOPES}"
+    if sources:
+        out = list(sources)
+    else:
+        out = []
+        for s, r in audit.items():
+            dec = ((r.get("registry") or {}).get("decision") or "")
+            if float(r.get("chat_tok", 0.0)) < min_chat_tok or dec in ("exclude", "text"):
+                continue
+            if scope == "clean" and not (r.get("clean") or dec in CLEAN_DECISIONS):
+                continue
+            out.append(s)
+    ex = set(exclude or ())
+    out = [s for s in out if s not in ex and (candidates is None or s in candidates)]
+    return sorted(set(out))
+
+
+def move_view_sources(shares: OrderedDict, src_group: dict, base_w: dict, moved, fixed) -> OrderedDict:
+    """Moved sources leave their group (it loses their base weight's part of its share); the freed share goes to
+    the other non-fixed groups with a share > 0, pro rata. The model token_ledger.py uses."""
+    shares = OrderedDict(shares)
+    freed = 0.0
+    for g in sorted({src_group[s] for s in moved}):
+        w = sum(base_w[s] for s in src_group if src_group[s] == g)
+        wm = sum(base_w[s] for s in moved if src_group[s] == g)
+        cut = shares.get(g, 0.0) * (wm / w if w else 0.0)
+        shares[g] -= cut
+        freed += cut
+    adj = [g for g, v in shares.items() if g not in set(fixed) and v > 0]
+    tot = sum(shares[g] for g in adj)
+    if freed > 0 and tot <= 0:
+        raise SystemExit("masked views: no non-fixed group left to take the moved sources' share")
+    for g in adj:
+        shares[g] += freed * shares[g] / tot
+    return shares
+
+
+def arm_views(spec: Spec, arm: dict, scope_override: str = "") -> dict | None:
+    """The arm's resolved masked-view settings (None = no views)."""
+    a = arm.get("masked_views")
+    if not a:
+        return None
+    scope = scope_override or a.get("scope") or spec.views["scope"]
+    assert scope in VIEW_SCOPES, f"view scope {scope!r} not in {VIEW_SCOPES}"
+    frac = a["fraction"]
+    if isinstance(frac, dict):
+        if scope not in frac:
+            raise SystemExit(f"masked_views.fraction has no entry for scope {scope} ({frac})")
+        frac = frac[scope]
+    frac = float(frac)
+    assert 0 < frac <= 1, f"masked_views.fraction {frac} not in (0, 1]"
+    split = a.get("split", "tokens")
+    assert split in ("tokens", "weight"), f"masked_views.split {split!r}"
+    return {"scope": scope, "fraction": frac, "split": split, "sources": list(a.get("sources") or []),
+            "exclude": sorted(set(spec.views["exclude"]) | set(a.get("exclude") or []))}
+
+
+def view_extras(spec: Spec, rows, moved, audit: dict, view_map, with_tokens: bool) -> list:
+    """[(view name, [(prefix, weight)], usable tokens or None, split tokens)] of the moved sources' views: the base
+    shards mapped by ``view_map``; weight = view shard tokens x the audit's usable / view-token ratio (with tokens),
+    else the base weight. Missing view files are an error with tokens (build them first)."""
+    out, missing = [], []
+    for s in moved:
+        r = audit.get(s) or {}
+        ratio = (float(r["masked_tokens"]) / float(r["view_tokens"])) if r.get("view_tokens") else 1.0
+        toks = []
+        for w, p, src, _ in rows:
+            if src != s:
+                continue
+            vp = map_path(p, view_map)
+            if with_tokens:
+                if not os.path.exists(vp + ".idx"):
+                    missing.append(vp)
+                    continue
+                toks.append((vp, shard_tokens(vp) * ratio))
+            else:
+                toks.append((vp, w))
+        usable = sum(t for _, t in toks) if with_tokens else None
+        split_tok = usable if with_tokens else float(r.get("masked_tokens") or 0.0)
+        out.append((VIEW + s, toks, usable, split_tok))
+    if missing:
+        raise SystemExit(f"masked views: {len(missing)} view shard(s) missing (mask_chatml_shards.py / "
+                         f"build_masked_views.py first, or --no-tokens), e.g. {missing[0]}")
+    return out
+
+
+def build_arm(spec: Spec, rows, extras, name: str, arm: dict, path_map, respread: bool, with_tokens: bool,
+              views_ctx: dict | None = None):
+    """[(weight %, prefix)] + report rows of one arm (+ the arm's masked-view record, None without views).
+
+    views_ctx: {"audit": {...}, "scope": override or "", "path_map": [(from, to)]} (needed by arms with views)."""
     base = reference_shares(spec, base_group_shares(rows), arm)
     shares = arm_group_shares(spec, base, arm)
+    mv = arm_views(spec, arm, (views_ctx or {}).get("scope", ""))
+    moved: list[str] = []
+    vrec = None
+    vext: list = []
+    if mv:
+        if views_ctx is None or views_ctx.get("audit") is None:
+            raise SystemExit(f"arm {name}: masked views need the audit report")
+        audit = views_ctx["audit"]
+        base_w: dict[str, float] = {}
+        src_group: dict[str, str] = {}
+        for w, _, s, g in rows:
+            base_w[s] = base_w.get(s, 0.0) + w
+            src_group[s] = g
+        moved = select_view_sources(audit, mv["scope"], mv["exclude"], set(base_w), spec.views["min_chat_tok"],
+                                    mv["sources"])
+        unknown = [s for s in moved if s not in audit and not mv["sources"]]
+        assert not unknown, unknown
+        if moved:
+            fixed = set(arm.get("fixed", spec.fixed)) | set(arm.get("shares") or {})
+            shares = move_view_sources(shares, src_group, base_w, moved, fixed)
+            vext = view_extras(spec, rows, moved, audit, views_ctx["path_map"], with_tokens)
+            for n, *_ in vext:
+                spec.extra_cap[n] = spec.views["max_epochs"]
+        vrec = {"scope": mv["scope"], "fraction": mv["fraction"], "split": mv["split"], "group": spec.views["group"],
+                "moved": moved, "exclude": mv["exclude"], "path_map": [list(x) for x in views_ctx["path_map"]],
+                "replaces": spec.views["replaces"], "max_epochs": spec.views["max_epochs"],
+                "usable_ratio": {s: ((float(audit[s]["masked_tokens"]) / float(audit[s]["view_tokens"]))
+                                     if (audit.get(s) or {}).get("view_tokens") else 1.0) for s in moved}}
     # extras come in where the arm changes a group against its reference (default_shares groups: whenever > 0)
     # (only groups the arm NAMES in shares / boost: the proportional rescale of the others is not a change -- before
     # 2026-12-16 CH05 / CH20 pulled in G2e / G4-IF because every non-fixed group moved with the chat share)
@@ -268,6 +437,8 @@ def build_arm(spec: Spec, rows, extras, name: str, arm: dict, path_map, respread
 
     by_src: OrderedDict[tuple[str, str], list] = OrderedDict()   # (group, source) -> [(w, prefix)]
     for w, p, src, g in rows:
+        if src in moved:                 # moved into the chat group as a masked view: not in its own group
+            continue
         by_src.setdefault((g, src), []).append((w, map_path(p, path_map)))
     lines, report = [], []
     for g in spec.groups:
@@ -277,6 +448,19 @@ def build_arm(spec: Spec, rows, extras, name: str, arm: dict, path_map, respread
         ext = extras.get(g, []) if g in use_extras else []
         over = arm.get("extra_fractions") or {}       # per-arm group_fraction overrides (e.g. late behaviour blocks)
         ext = [(n, float(over.get(n, f)), t) for n, f, t in ext]
+        if g == spec.views["group"] and vext:
+            # the views replace `replaces` (the same documents) and take `fraction` of the group; the other extras
+            # (that exist) share the rest by their fractions
+            ext = [(n, f, t) for n, f, t in ext if n not in spec.views["replaces"] and f > 0]
+            fe = sum(f for _, f, _ in ext)
+            vf = mv["fraction"] if fe > 0 else 1.0
+            ext = [(n, (1.0 - vf) * f / fe, t) for n, f, t in ext]
+            sw = {n: (st if mv["split"] == "tokens" else sum(w for w, _, s2, _ in rows if VIEW + s2 == n))
+                  for n, _, _, st in vext}
+            tw = sum(sw.values())
+            if tw <= 0:
+                raise SystemExit(f"arm {name}: the masked views have no tokens / weight")
+            ext += [(n, vf * sw[n] / tw, [(p, t) for p, t in toks]) for n, toks, _, _ in vext]
         ext_frac = sum(f for _, f, _ in ext)
         if not srcs and not ext:
             raise SystemExit(f"arm {name}: group {g} has share {shares[g]:.4f} but no source (TODO-data?)")
@@ -317,7 +501,7 @@ def build_arm(spec: Spec, rows, extras, name: str, arm: dict, path_map, respread
     # the base mix's line order (extras after it): a diff against the base file reads shard by shard
     order = {map_path(p, path_map): i for i, (_, p, _, _) in enumerate(rows)}
     lines.sort(key=lambda x: order.get(x[1], len(order)))
-    return shares, lines, report
+    return shares, lines, report, vrec
 
 
 def map_path(p: str, path_map) -> str:
@@ -510,6 +694,13 @@ def main(argv=None):
                     "--late-mix / --late-frac for two phases); exit 0 = pass, 2 = fail")
     ap.add_argument("--late-mix", default="")
     ap.add_argument("--late-frac", type=float, default=None)
+    ap.add_argument("--view-scope", default="", choices=["", *VIEW_SCOPES],
+                    help="licence scope of the masked views of every arm with views: clean (registry ok / "
+                    "ok_attribution generators only) | all (needs_legal included); default: the arm's / spec's")
+    ap.add_argument("--view-path-map", default="",
+                    help="FROM=TO: base shard -> its masked view (default: the spec's masked_views.path_map, e.g. "
+                    "v8ml-stages/s3=v8ml-fresh-137300-masked/s3)")
+    ap.add_argument("--audit", default="", help="override the spec's masked_views.audit (g4_chat_audit.py report)")
     a = ap.parse_args(argv)
 
     if a.verify:
@@ -533,8 +724,8 @@ def main(argv=None):
         raise SystemExit("--path-map / --respread-tokens need the .idx files (drop --no-tokens)")
 
     arms: OrderedDict[str, dict] = OrderedDict()
-    if a.all_arms:
-        arms.update(spec.arms)
+    if a.all_arms:   # the micro / Dirichlet arms; arms with masked views are built by name (--arm / --ramp)
+        arms.update({n: v for n, v in spec.arms.items() if not v.get("masked_views")})
     for n in a.arm:
         if n not in spec.arms:
             raise SystemExit(f"arm {n} not in the spec ({list(spec.arms)})")
@@ -567,12 +758,21 @@ def main(argv=None):
     rows = load_base(spec)
     extras = expand_extras(spec, a.strict, with_tokens)
     caps_on = with_tokens and a.epoch_caps != "off"
+    views_ctx = None
+    if any(arm.get("masked_views") for arm in arms.values()):
+        audit_path = a.audit or spec.views["audit"]
+        vmap = a.view_path_map or spec.views["path_map"]
+        views_ctx = {"audit": load_audit(audit_path), "audit_path": audit_path, "audit_sha256": sha256_file(audit_path),
+                     "scope": a.view_scope, "path_map": [tuple(vmap.split("=", 1))]}
 
     # ---- 1. build and check every arm in memory; nothing is written before every check has run ----
     built: OrderedDict[str, dict] = OrderedDict()
     failures: list[str] = []
     for name, arm in arms.items():
-        shares, lines, report = build_arm(spec, rows, extras, name, arm, path_map, respread, with_tokens)
+        shares, lines, report, vrec = build_arm(spec, rows, extras, name, arm, path_map, respread, with_tokens,
+                                                views_ctx)
+        if vrec is not None:
+            vrec.update(audit=views_ctx["audit_path"], audit_sha256=views_ctx["audit_sha256"])
         scale = phase_scale.get(name, 1.0)
         checks = []
         if ramp is not None and name == ramp["late"]:
@@ -605,7 +805,8 @@ def main(argv=None):
                 failures.append(f"arm {name}: {len(missing)} prefixes without .idx/.bin, e.g. {missing[0]}")
         else:
             checks.append({"name": "files_exist", "status": "skipped", "detail": ["no --check-exists"]})
-        built[name] = {"shares": shares, "lines": lines, "report": report, "scale": scale, "checks": checks}
+        built[name] = {"shares": shares, "lines": lines, "report": report, "scale": scale, "checks": checks,
+                       "views": vrec}
 
     # ---- 2. the joint ramp (epochs summed over both phases), before anything is published ----
     if ramp is not None:
@@ -704,7 +905,8 @@ def main(argv=None):
                "report": {"path": out[:-4] + ".report.tsv", "sha256": texts[name]["report"]},
                "anneal_tokens": a.anneal_tokens, "phase": phase_name.get(name), "phase_scale": b["scale"],
                "phase_tokens": a.anneal_tokens * b["scale"], "ramp": ramp_info,
-               "group_shares": dict(b["shares"]), "sources": sources, "checks": b["checks"],
+               "group_shares": dict(b["shares"]), "sources": sources, "masked_views": b["views"],
+               "checks": b["checks"],
                "inputs": inputs, "provenance": prov}
         files.append((manifest_path(out), json.dumps(man, indent=1) + "\n"))
     publish(files)

@@ -51,6 +51,33 @@ ramps:
     early: CH05
     late: CH20L
     min_late_share: {CH: 0.20}
+  # the 2T cooldown (cooldown_2t_plan.md §2.3; the ledger scenarios cool2t_ch20_clean / _all of
+  # config/posttrain/anneal_ledger/v1.yaml): `--ramp cool2t --anneal-tokens 2e12 [--view-scope clean|all]
+  # --view-path-map v8ml-stages/s3=v8ml-fresh-<decay start>-masked/s3 --path-map v8ml-stages/s3=v8ml-fresh-<start>/s3`
+  cool2t:
+    start_frac: 0.70
+    early: cool2t_early
+    late: cool2t_late
+    min_late_share: {CH: 0.25}
+
+# Masked chat views (cooldown_2t_plan.md §2.2; build_anneal_mix.py module doc): an arm with `masked_views` MOVES G4's
+# ChatML SFT sets into CH as assistant-only-loss views "CHv:<source>" (they leave G4: no unmasked copy, no double
+# counting; CH_v8_sft_masked = the same documents is dropped). Which sets: the g4_chat_audit.py report (ChatML token
+# share >= min_chat_tok) in the licence `scope` -- clean = registry ok / ok_attribution generators only, all = every
+# decision but exclude (needs_legal included) -- minus `exclude`; `--view-scope` switches it for a build.
+# [open, cooldown_2t_plan.md §6.1: the scope is the user's / legal's decision; default clean]
+# The views themselves: build_masked_views.py (mask_chatml_shards.py over the fresh views of the moved sets; job
+# anneal_masked_views_mn5.yaml) -> `path_map` maps a base shard to its view.
+masked_views:
+  group: CH
+  audit: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/ledger/g4_chat_audit_v1_report.json
+  path_map: v8ml-stages/s3=v8ml-fresh-masked/s3
+  scope: clean
+  min_chat_tok: 0.5
+  # empty prompts in 94.5 % of the documents (`user: -`): not a behaviour target in either scope
+  exclude: [Nemotron-Competitive-Programming-v1]
+  max_epochs: 2.0
+  replaces: [CH_v8_sft_masked]
 
 groups:
   G1:
@@ -250,6 +277,23 @@ arms:
     extra_fractions: {CH_v8_sft_masked: 0.20, CH_B1_general_chat: 0.18, CH_B2_reasoning_traces: 0.20,
                       CH_B3_instruction_following: 0.10, CH_B4_rc_abstention: 0.06, CH_B5_tool_use: 0.08,
                       CH_B6_multilingual: 0.12, CH_B7_long_context: 0.03, CH_B8_safety: 0.03}
+  # the 2T cooldown phases (ramps.cool2t; = the ledger's cool2t_ch20_* phases): CH 17 % / 27 %, agentic-heavy block
+  # weights, G4's ChatML sets as masked views at `fraction` of CH (per licence scope, at their 2x cap).
+  # [PENDING the user's decisions: scope, block weights, switch at 0.70; planning values, not fitted]
+  cool2t_early:
+    shares: {CH: 0.17, G5: 0.02, G7: 0.03}
+    extras: [CH, G2, G4, G5, G7]
+    masked_views: {fraction: {clean: 0.42, all: 0.55}, split: tokens}
+    extra_fractions: {CH_B1_general_chat: 0.16, CH_B2_reasoning_traces: 0.14, CH_B3_instruction_following: 0.10,
+                      CH_B4_rc_abstention: 0.06, CH_B5_tool_use: 0.30, CH_B6_multilingual: 0.14,
+                      CH_B7_long_context: 0.06, CH_B8_safety: 0.04}
+  cool2t_late:
+    shares: {CH: 0.27, G5: 0.03, G7: 0.03}
+    extras: [CH, G2, G4, G5, G7]
+    masked_views: {fraction: {clean: 0.30, all: 0.40}, split: tokens}
+    extra_fractions: {CH_B1_general_chat: 0.18, CH_B2_reasoning_traces: 0.08, CH_B3_instruction_following: 0.12,
+                      CH_B4_rc_abstention: 0.06, CH_B5_tool_use: 0.28, CH_B6_multilingual: 0.16,
+                      CH_B7_long_context: 0.07, CH_B8_safety: 0.05}
   G1: {boost: {G1: 0.10}}
   G2: {boost: {G2: 0.05}}
   G3: {boost: {G3: 0.05}}

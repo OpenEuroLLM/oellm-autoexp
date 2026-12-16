@@ -1,0 +1,69 @@
+# @package _global_
+# Masked chat views of G4's ChatML SFT sets for the 2T cooldown (cooldown_2t_plan.md §2.2 / §4 step 1):
+# scripts/posttrain/anneal/build_masked_views.py picks the sets with build_anneal_mix.py's rule (the g4_chat_audit.py
+# report + the licence scope `aux.scope`: clean = registry ok / ok_attribution generators, all = needs_legal included)
+# and runs mask_chatml_shards.py over their FRESH document views (fresh_doc_views.py --out-tag ${aux.fresh_tag}:
+# anneal_fresh_views_mn5.yaml aux.out_tag=...) -> data/v8ml-fresh${aux.fresh_tag}-masked/s3 (.bin / .idx hard-linked,
+# .lossmask sidecars) + masked_views_manifest.<scope>.json. CPU only, in the training image (numpy + the tokenizer),
+# one task with aux.workers processes; resumable (views with a .lossmask.json are skipped). A low-priority pool run on
+# excluded nodes under the synthgen_run.py placement guard + yield (--wrap), as every run on the main run's host.
+# [PENDING: the decay start (it decides the fresh cut) and the scope; prepare / dry-run only]
+#   S=$R/autoexp_coolprep; cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C $S/config \
+#       --config-name experiments/korbi/posttrain/anneal_masked_views_mn5 --yes aux.fresh_tag=-<decay start> \
+#       [aux.scope=all] [aux.dry=--dry-run]
+# (the plan alone, without the pool: python scripts/posttrain/anneal/build_masked_views.py --spec ... --dry-run)
+# Then the mixes: build_anneal_mix.py --spec config/posttrain/anneal_groups_v1.yaml --ramp cool2t --anneal-tokens 2e12
+#   --view-scope ${aux.scope} --view-path-map v8ml-stages/s3=v8ml-fresh${aux.fresh_tag}-masked/s3
+#   --path-map v8ml-stages/s3=v8ml-fresh${aux.fresh_tag}/s3 --check-exists --out-dir ...
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  fresh_tag: "-125000"             # = anneal_fresh_views_mn5 aux.out_tag of the decay start's views
+  scope: clean                     # clean | all [open: cooldown_2t_plan.md §6.1]
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_coolprep
+  spec: ${aux.snapshot}/config/posttrain/anneal_groups_v1.yaml
+  dry: ""                          # --dry-run: the plan only (sets, shards, fresh views present, already masked)
+  workers: 32
+  time: "08:00:00"
+  priority: 5
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  singularity: /apps/GPP/SINGULARITY/4.1.5/bin/singularity
+  sif: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif
+  # the image resets PYTHONPATH: pass it with --env
+  image_py: ${aux.singularity} exec -B /gpfs --env PYTHONPATH=${aux.snapshot}:${aux.snapshot}/submodules/Megatron-LM,OMP_NUM_THREADS=4 ${aux.sif} python3
+  out_dir: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/masked_views
+
+backend:
+  env:
+    REPO: ${aux.snapshot}
+  command: >-
+    ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --wrap --
+    ${aux.image_py} ${aux.snapshot}/scripts/posttrain/anneal/build_masked_views.py --spec ${aux.spec}
+    --scope ${aux.scope} --fresh-tag=${aux.fresh_tag} --workers ${aux.workers} ${aux.dry}
+
+job:
+  name: masked_views${aux.fresh_tag}_${aux.scope}
+  base_output_dir: ${aux.out_dir}/${aux.fresh_tag}_${aux.scope}
+  est_steps: 1
+  est_step_time_s: 7200
+  metadata:
+    pool_priority: ${aux.priority}
+    pool_use_excluded_nodes: true
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: 1
+    time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
+
+stage: masked_views
