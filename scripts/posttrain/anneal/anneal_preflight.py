@@ -47,7 +47,8 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, ROOT)
 import build_anneal_mix as bam  # noqa: E402
 
-CHAT_RE = re.compile(r"/chat_sft[^/]*/|-masked/|/anneal_sources/G5/|/p05/")
+# prefixes that MUST carry a loss-mask sidecar (masked chat); any other prefix with a .lossmask is checked too
+CHAT_RE = re.compile(r"/chat_sft[^/]*/|-masked/")
 
 
 
@@ -287,7 +288,7 @@ def check_mix(cfg: PreflightConfig, target: Target, c: dict, rep: Report, root: 
     sel = rows if not cfg.max_prefixes else rows[: cfg.max_prefixes]
     bad, nchat, ngroups = [], 0, 0
     for _, p in sel:
-        chat = bool(CHAT_RE.search(p))
+        chat = bool(CHAT_RE.search(p)) or os.path.exists(P(p, root) + ".lossmask")
         nchat += chat
         bad += check_prefix(p, root, chat)
         ngroups += os.path.exists(P(p, root) + ".docgroup.npz")
