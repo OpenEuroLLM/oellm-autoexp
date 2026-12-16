@@ -172,6 +172,25 @@ def _server_memory(logf: Path) -> dict:
     return {k: re.findall(p, text) for k, p in pats.items()}
 
 
+def _serving_memory(url: str) -> dict:
+    """KV-cache size from /metrics (vllm:cache_config_info) and the GPUs' used memory (nvidia-smi)."""
+    out: dict = {}
+    try:
+        with urllib.request.urlopen(f"{url}/metrics", timeout=30) as r:
+            text = r.read().decode()
+        info = re.search(r"vllm:cache_config_info\{([^}]*)\}", text)
+        if info:
+            kv = dict(re.findall(r'(\w+)="([^"]*)"', info.group(1)))
+            out["cache_config"] = {k: kv.get(k) for k in ("num_gpu_blocks", "block_size", "cache_dtype",
+                                                         "gpu_memory_utilization")}
+    except OSError as exc:
+        out["metrics_error"] = repr(exc)
+    smi = subprocess.run(["nvidia-smi", "--query-gpu=index,memory.used,memory.total", "--format=csv,noheader,nounits"],
+                         capture_output=True, text=True)
+    out["nvidia_smi_mib"] = smi.stdout.strip().splitlines()
+    return out
+
+
 def phase_serve(a, work: Path) -> dict:
     res = {}
     port = a.port
@@ -181,7 +200,8 @@ def phase_serve(a, work: Path) -> dict:
         w.mkdir(parents=True, exist_ok=True)
         single = arm.startswith("single_")
         fmt = arm.removeprefix("single_")
-        env = {"RL_VLLM_PREFIX_CACHING": "0", "RL_VLLM_TRANSFER": "oellm_disk",
+        env = {"RL_VLLM_PREFIX_CACHING": "0", "RL_VLLM_TRANSFER": "oellm_disk", "VLLM_CONFIGURE_LOGGING": "1",
+               "VLLM_LOGGING_LEVEL": "INFO",
                "RL_VLLM_MAX_MODEL_LEN": str(a.max_model_len), "RL_VLLM_GPU_MEM": str(a.gpu_mem),
                "CUDA_VISIBLE_DEVICES": "0" if single else "0,1,2,3", "RL_VLLM_DP": "1" if single else "4"}
         if fmt == "bf16":
@@ -207,7 +227,10 @@ def phase_serve(a, work: Path) -> dict:
             time.sleep(10)
         r = {"up": up, "start_s": round(time.time() - t0), "memory": _server_memory(logf)}
         if up:
-            client = ["scripts/posttrain/infer/bench_client.py", "--unseeded", "--url", url, "--tokenizer", a.model]
+            # the base export has no chat template (chat requests answer 400): plain completions
+            client = ["scripts/posttrain/infer/bench_client.py", "--unseeded", "--url", url, "--tokenizer", a.model,
+                      "--api", "completions"]
+            r["serving_memory"] = _serving_memory(url)
             run(py(client + ["--levels", "4", "--max-tokens", "16"]), w / "warmup.txt", timeout=1800)
             levels = a.levels_single if single else a.levels
             for c in levels.split(","):
