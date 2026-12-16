@@ -59,5 +59,6 @@ slurm:
   sbatch:
     nodes: ${aux.nodes}
     time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
 
 stage: posttrain
