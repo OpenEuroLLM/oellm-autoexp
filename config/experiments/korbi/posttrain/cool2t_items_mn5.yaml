@@ -1,0 +1,45 @@
+# @package _global_
+# Item pools of the 2T-cooldown generation fleet (docs/nucleus_hybrid_posttraining/cool2t_items.md):
+# scripts/posttrain/traces/cool2t_items.py over config/posttrain/synthgen/items/cool2t_items_v1.yaml. CPU only, no GPU,
+# no Slurm: job.local starts the driver as a detached process on the MN5 LOGIN; the driver only waits, every unit of
+# work (a pool chunk, a refs slice, a shard) is its own worker process well under the login's 300 s CPU limit, at most
+# `workers` (config) in parallel. Resumable: finished units have markers in <out>/_work/_done/.
+#   R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_itempools
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     -C $S/config --config-name experiments/korbi/posttrain/cool2t_items_mn5 --yes [aux.args='--stages cand filter']
+# The seed-only Dolci pools (regen_*) read a local parquet: their `cand` stage runs on the workstation
+# (cool2t_items_dolci_local.yaml) and is rsynced into <out>/_work before this job's `filter` stage needs them.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  code: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_itempools
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  config: ${aux.code}/config/posttrain/synthgen/items/cool2t_items_v1.yaml
+  out: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t
+  args: ""
+  time: "12:00:00"
+
+backend:
+  command: PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/cool2t_items.py run --config ${aux.config} --py ${aux.py} ${aux.args}
+
+job:
+  local: true
+  name: cool2t_items
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: ${aux.time}
+
+stage: posttrain

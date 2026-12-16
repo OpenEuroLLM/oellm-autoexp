@@ -1,0 +1,31 @@
+# @package _global_
+# The seed-only Dolci-Instruct-SFT pools of the cool2t item build (regen_nothink / regen_think / regen_safety in
+# config/posttrain/synthgen/items/cool2t_items_v1.yaml): their `cand` stage reads the LOCAL parquet copy
+# (~/.cache/huggingface, 2.9 GB, the registry's seed_use: seed_only), so it runs on the WORKSTATION into a scratch dir,
+# is rsynced into MN5's <out>/_work (candidates + done markers) and deleted here. The MN5 job
+# (cool2t_items_mn5.yaml) then filters / dedups / selects / writes them with the other pools.
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config \
+#     --config-name experiments/korbi/posttrain/cool2t_items_dolci_local --yes
+defaults:
+  - cool2t_items_mn5
+  - override /slurm: local
+  - _self_
+
+aux:
+  code: ${oc.env:PWD}
+  py: python
+  config: ${aux.code}/config/posttrain/synthgen/items/cool2t_items_v1.yaml
+  local_out: /tmp/cool2t_items_dolci
+  remote: marenostrum_new
+  pools: regen_nothink regen_think regen_safety
+
+backend:
+  command: >-
+    PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/cool2t_items.py run --config ${aux.config}
+    --py ${aux.py} --stages cand --pools ${aux.pools} --workers 12 --set out=${aux.local_out}
+    && rsync -a ${aux.local_out}/_work/ ${aux.remote}:${aux.out}/_work/
+    && rm -rf ${aux.local_out}
+
+job:
+  name: cool2t_items_dolci
+  base_output_dir: ${oc.env:PWD}/output/cool2t_items_dolci

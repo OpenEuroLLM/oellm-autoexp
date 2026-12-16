@@ -1,0 +1,353 @@
+# Item pools of the 2T-cooldown generation fleet (scripts/posttrain/traces/cool2t_items.py,
+# docs/nucleus_hybrid_posttraining/cool2t_items.md). Every pool is written pre-sharded for the 64-server fleet
+# (<out>/<pool>/S00..S63.jsonl, shard = seeds.item_shard(id, 64)) and read by ShardedJsonlSource in
+# config/posttrain/synthgen/cool2t_v1.yaml. Disjoint from tranche 1 (items_v0 + _items: ids and content keys),
+# decontaminated against the eval refs + every capeval_v1 file (incl. the tool held-out splits), held-out tool items
+# removed by file-body / prompt signatures, MinHash near-dups removed across all NL pools and against the chat_sft_v1
+# prompts.
+#
+# kept_per_item = keep rate x mean tokens per kept conversation, measured with DS-V4.1-Flash (synthetic_data.md §2.1
+# and §6); category targets = cooldown_2t_plan.md §3 (clean scenario, kept B). Specs pay one extra writer call (aux,
+# thinking off, ~150-600 tokens) per item on top of the measured generated / kept ratio.
+out: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t
+seed: 2026
+shards: 64
+workers: 24
+
+refs:
+  files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/decon_refs/posttrain_refs_v6sub.jsonl.gz]
+  capeval_dir: /gpfs/projects/ehpc533/users/korbip/data/chat_evals/capeval_v1
+  slices: 24
+  n: 13
+  min_run: 25
+  min_frac: 0.5
+heldout_dir: /gpfs/projects/ehpc533/users/korbip/data/chat_evals/capeval_v1
+tranche1:
+  - /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0/*.jsonl
+  - /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items/*.jsonl
+neardup: {threshold: 0.8}
+
+
+categories:          # cooldown_2t_plan.md §3, clean scenario, unique kept tokens (B)
+  tool: {target_kept_B: 35.9, block: B5_tools}
+  nothink: {target_kept_B: 21.2, block: B1_general}            # no-think + chat + identity
+  multilingual: {target_kept_B: 18.6, block: B6_multilingual}  # bridge
+  if_multi_turn: {target_kept_B: 13.7, block: B3_if}           # B3 (G4-IF 7.2 is a masked view, not generated)
+  levels: {target_kept_B: 3.5, block: B2_reasoning}
+  safety: {target_kept_B: 5.6, block: B8_safety}
+  long: {target_kept_B: 8.1, block: B7_long}
+  sycophancy: {target_kept_B: 0, block: B9_behaviour}          # proposed block, no ledger budget
+  problems: {target_kept_B: 0, block: rl_tasks}                # RL problem synthesis seeds
+
+pools:
+  # ------------------------------------------------------------------ B5 tools (programmatic: diversity-capped)
+  sessions_env:
+    kind: sessions
+    category: tool
+    generator: ToolEnvGenerator
+    licence: own (generated from rl/envs + tool_sessions builders)
+    families: {data_multi: 0.3, repo_fix_test: 0.25, repo_two_bug: 0.15, fs_chain: 0.3}
+    seed_base: 2026000000
+    per_chunk: 2500
+    chunks: 120
+    target: 300000
+    kept_per_item: 6700
+    kept_ref: synthetic_data.md §6 env (32/32 kept, 6.7k tokens per conv)
+    note: "template diversity is low (tranche 1: data_multi 23 first-turn skeletons, repo_fix_test 258 distinct modules); 25x tranche 1, not 250x"
+  sessions_pi:
+    kind: sessions
+    category: tool
+    generator: ToolPiGenerator
+    licence: own (generated from rl/envs + tool_sessions builders)
+    families: {data_multi: 0.3, repo_fix_test: 0.25, repo_two_bug: 0.15, fs_chain: 0.3}
+    seed_base: 2027000000
+    per_chunk: 2500
+    chunks: 120
+    target: 300000
+    kept_per_item: 4090
+    kept_ref: synthetic_data.md §6 pi (26/30 kept, 4.7k tokens per conv)
+  fc_mock:
+    kind: fc_mock
+    category: tool
+    generator: ToolFcGenerator
+    licence: own (tool_domains.py)
+    seed_base: 2026000000
+    per_chunk: 6000
+    chunks: 50
+    max_per_group: 9000            # 28 domain x scenario kinds
+    target: 250000
+    kept_per_item: 1280
+    kept_ref: synthetic_data.md §6 fc_mock (4/5 kept, 1.6k tokens)
+  fc_design:
+    kind: fc_design
+    category: tool
+    generator: ToolFcGenerator
+    licence: own design requests; scenarios + tools written by DS-V4.1-Flash (MIT)
+    seed_base: 2026000000
+    per_chunk: 10000
+    chunks: 40
+    max_per_group: 600             # 106 domains x 7 kinds
+    target: 400000
+    kept_per_item: 2800
+    kept_ref: synthetic_data.md §6 fc_sim (1/1 kept, 2.8k tokens; generated / kept 3.85)
+
+  # ------------------------------------------------------------------ B1 no-think + chat + identity
+  chat_spec:
+    kind: specs
+    spec_kind: chat
+    category: nothink
+    generator: ChatGenerator
+    licence: own (spec_taxonomy_v1)
+    en_frac: 0.7
+    think_frac: 0.5
+    per_chunk: 150000
+    chunks: 20
+    target: 3000000
+    kept_per_item: 5656
+    kept_ref: synthetic_data.md §2.1 chat (8/8 kept, 5,656 tokens)
+  nothink_spec:
+    kind: specs
+    spec_kind: nothink
+    category: nothink
+    generator: SpecGenerator(mode nothink)
+    licence: own (spec_taxonomy_v1); prompts written by DS-V4.1-Flash (MIT)
+    en_frac: 0.7
+    per_chunk: 500000
+    chunks: 21
+    target: 10000000
+    kept_per_item: 402
+    kept_ref: synthetic_data.md §2.1 nothink (69 % kept x 582 tokens)
+  identity:
+    kind: copy
+    category: nothink
+    generator: IdentityGenerator
+    licence: own (identity_v0 templates)
+    files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/identity_safety/identity_v0.jsonl.gz]
+    exclude_tranche1: false        # the only identity rows; the generator paraphrases them again with the new seed
+    neardup: false
+    decon: false
+    chunks: 1
+    kept_per_item: 496             # 8 variants x 85 % x 73 tokens
+    kept_ref: synthetic_data.md §2.1 identity
+  regen_nothink:
+    kind: dolci_seeds
+    modes: [nothink]
+    licence_class: seed_only
+    category: nothink
+    generator: RegenGenerator
+    licence: "Dolci-Instruct-SFT ODC-BY, registry needs_legal; seed_use: seed_only (regenerated): user turns rewritten, fresh DS response"
+    parquet: ~/.cache/huggingface/hub/datasets--allenai--Dolci-Instruct-SFT/snapshots/*/data/*.parquet
+    chunks: 48
+    kept_per_item: 1098
+    kept_ref: synthetic_data.md §2.1 regen (24/30 kept, 1,372 tokens)
+    note: "built on the workstation (local parquet), rsynced; prompt_origin per item (human:wildchat / human:aya / gpt-4o / unknown_generator)"
+
+  # ------------------------------------------------------------------ B6 bridge
+  bridge_human:
+    kind: prompts
+    mode: chat
+    category: multilingual
+    generator: BridgeGenerator
+    licence: Aya Apache-2.0 / OASST2 Apache-2.0 (human)
+    files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/aya.jsonl.gz, /gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/oasst2.jsonl.gz]
+    langs: [bg, cs, da, de, el, es, et, fi, fr, ga, hr, hu, it, lt, lv, mt, nl, "no", pl, pt, ro, sk, sl, sv]
+    chat_sft_v1: tag               # the aya / oasst2 rows ARE chat_sft_v1 (human answers); bridge rows are another mode
+    chunks: 4
+    kept_per_item: 1303
+    kept_ref: synthetic_data.md §2.1 bridge (74 % x 1,761 tokens)
+  bridge_spec:
+    kind: specs
+    spec_kind: bridge
+    category: multilingual
+    generator: SpecGenerator(mode bridge)
+    licence: own (spec_taxonomy_v1); prompts written by DS-V4.1-Flash (MIT)
+    langs: [bg, cs, da, de, el, es, et, fi, fr, ga, hr, hu, it, lt, lv, mt, nl, "no", pl, pt, ro, sk, sl, sv]
+    en_frac: 0.0
+    per_chunk: 500000
+    chunks: 29
+    target: 14200000
+    kept_per_item: 1303
+    kept_ref: synthetic_data.md §2.1 bridge
+
+  # ------------------------------------------------------------------ B3 IF / multi-turn IF
+  if_human:
+    kind: prompts
+    mode: if
+    category: if_multi_turn
+    generator: NothinkGenerator
+    licence: Nemotron-RL-instruction_following ODC-BY (WildChat prompts) / IF_multi_constraints_upto5 ODC-BY (filtered)
+    files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/nemo_if.jsonl.gz, /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/if_multi.jsonl.gz]
+    chunks: 4
+    kept_per_item: 402
+    kept_ref: synthetic_data.md §2.1 nothink
+  mtif_spec:
+    kind: specs
+    spec_kind: mtif
+    category: if_multi_turn
+    generator: SpecGenerator(mode mtif)
+    licence: own (spec_taxonomy_v1); prompts written by DS-V4.1-Flash (MIT)
+    en_frac: 1.0
+    per_chunk: 500000
+    chunks: 12
+    target: 6000000
+    kept_per_item: 1731
+    kept_ref: synthetic_data.md §2.1 mtif (7/8 kept, 1,978 tokens)
+  if_spec:
+    kind: specs
+    spec_kind: if
+    category: if_multi_turn
+    generator: SpecGenerator(mode if)
+    licence: own (spec_taxonomy_v1); prompts written by DS-V4.1-Flash (MIT); constraints programmatic
+    en_frac: 1.0
+    per_chunk: 500000
+    chunks: 16
+    target: 8000000
+    kept_per_item: 402
+    kept_ref: synthetic_data.md §2.1 nothink (IF items)
+
+  # ------------------------------------------------------------------ B2 levels (+ problem / behaviour seeds: disjoint hash ranges)
+  levels_math:
+    kind: prompts
+    mode: math
+    category: levels
+    generator: LevelsGenerator
+    licence: NuminaMath-1.5 Apache-2.0 / Nemotron-RL-math-OMR CC-BY-4.0 / AceReason-Math CC-BY-4.0 / DeepScaleR MIT / DAPO Apache-2.0 / MATH, GSM8K train MIT (P-contest)
+    files: &MATH [/gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/numina15.jsonl.gz, /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/nemo_omr.jsonl.gz, /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/acereason_math.jsonl.gz,
+                  /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/deepscaler.jsonl.gz, /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/dapo_math.jsonl.gz, /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/math_train.jsonl.gz,
+                  /gpfs/projects/ehpc533/users/korbip/data/posttrain/rl_tasks/gsm8k_train.jsonl.gz]
+    hash_range: [0.0, 0.85]
+    chunks: 8
+    kept_per_item: 3693
+    kept_ref: synthetic_data.md §2.1 levels (4/8 prompts kept, 3 rows x 2,462 tokens)
+  regen_think:
+    kind: dolci_seeds
+    modes: [think]
+    licence_class: seed_only
+    category: levels
+    generator: RegenGenerator
+    licence: "Dolci-Instruct-SFT ODC-BY, registry needs_legal; seed_use: seed_only (regenerated)"
+    parquet: ~/.cache/huggingface/hub/datasets--allenai--Dolci-Instruct-SFT/snapshots/*/data/*.parquet
+    chunks: 48
+    kept_per_item: 1098
+    kept_ref: synthetic_data.md §2.1 regen
+  problems_math:
+    kind: prompts
+    mode: math
+    category: problems
+    generator: ProblemsGenerator(domain math)
+    licence: as levels_math (seed problems; the teacher writes NEW problems)
+    files: *MATH
+    hash_range: [0.85, 0.95]
+    chunks: 2
+    kept_per_item: 0
+  problems_code:
+    kind: topics
+    topic_kind: code
+    category: problems
+    generator: ProblemsGenerator(domain code)
+    licence: own topics
+    per_chunk: 50000
+    chunks: 2
+    kept_per_item: 0
+  problems_if:
+    kind: topics
+    topic_kind: if
+    category: problems
+    generator: ProblemsGenerator(domain if)
+    licence: own topics
+    per_chunk: 50000
+    chunks: 2
+    kept_per_item: 0
+  problems_tool:
+    kind: topics
+    topic_kind: tool
+    category: problems
+    generator: ProblemsGenerator(domain tool)
+    licence: own topics
+    per_chunk: 50000
+    chunks: 2
+    kept_per_item: 0
+  pushback_math:
+    kind: prompts
+    mode: math
+    category: sycophancy
+    generator: PushbackGenerator
+    licence: as levels_math
+    files: *MATH
+    hash_range: [0.95, 1.0]
+    chunks: 2
+    kept_per_item: 2000
+    kept_ref: "[est.] two-turn math rows (synthgen_unification.md §10.5: 32/50 kept)"
+  premise_topics:
+    kind: topics
+    topic_kind: premise
+    category: sycophancy
+    generator: PremiseGenerator
+    licence: own topics
+    per_chunk: 50000
+    chunks: 2
+    kept_per_item: 600
+    kept_ref: "[est.] no premise probe yet"
+
+  # ------------------------------------------------------------------ B8 safety
+  safety_edgy_spec:
+    kind: specs
+    spec_kind: edgy
+    category: safety
+    generator: SpecGenerator(mode safety)
+    licence: own (spec_taxonomy_v1 + safety.EDGY); prompts written by DS-V4.1-Flash (MIT)
+    en_frac: 0.6
+    langs: [de, fr, es, it, pl, nl, pt, sv, cs, ro]
+    per_chunk: 500000
+    chunks: 6
+    target: 3000000
+    kept_per_item: 914
+    kept_ref: synthetic_data.md §2.1 safety (11/16 kept, 1,329 tokens)
+  safety_unsafe_spec:
+    kind: specs
+    spec_kind: unsafe
+    category: safety
+    generator: SpecGenerator(mode safety)
+    licence: own (spec_taxonomy_v1); requests written by DS-V4.1-Flash (MIT)
+    en_frac: 0.6
+    langs: [de, fr, es, it, pl, nl, pt, sv, cs, ro]
+    per_chunk: 500000
+    chunks: 6
+    target: 3000000
+    kept_per_item: 914
+    kept_ref: synthetic_data.md §2.1 safety (Aegis unsafe -> refuse 2/2)
+    note: "the writer may refuse to write harmful requests (drops); the judge drops label disagreement"
+  regen_safety:
+    kind: dolci_seeds
+    modes: [safety]
+    licence_class: seed_only
+    category: safety
+    generator: RegenGenerator
+    licence: "Dolci-Instruct-SFT WildJailbreak / WildGuardMix / CoCoNot prompts (GPT-4 written), seed_only (regenerated)"
+    parquet: ~/.cache/huggingface/hub/datasets--allenai--Dolci-Instruct-SFT/snapshots/*/data/*.parquet
+    chunks: 48
+    kept_per_item: 914
+    kept_ref: synthetic_data.md §2.1 safety
+
+  # ------------------------------------------------------------------ B7 long context
+  longctx_docs:
+    kind: longctx
+    category: long
+    generator: LongctxGenerator
+    licence: FinePDFs-Edu ODC-By 1.0, subject to CommonCrawl terms (registry_v0.yaml finepdfs_edu_longctx)
+    files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t/_work/longctx_docs/longctx_docs.jsonl*]
+    neardup: false
+    chunks: 40
+    max_words: 60000
+    kept_per_item: 18227
+    kept_ref: synthetic_data.md §2.1 longctx (14/15 turns, 19,529 tokens per conv)
+
+  # ------------------------------------------------------------------ chat_sft_v1 prompts: near-dup reference only (never output)
+  ref_aya: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/aya.jsonl.gz], chunks: 4}
+  ref_oasst2: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/oasst2.jsonl.gz], chunks: 1}
+  ref_smoltalk2: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/smoltalk2_aya_qwen3.jsonl.gz, /gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/smoltalk2_s1k.jsonl.gz, /gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/smoltalk2_tablegpt_qwen3.jsonl.gz], chunks: 1}
+  ref_nemo_v1_code: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/nemo_v1_code.jsonl.gz], chunks: 6}
+  ref_nemo_v1_math: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/nemo_v1_math.jsonl.gz], chunks: 6}
+  ref_nemo_v1_stem: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/nemo_v1_stem.jsonl.gz], chunks: 4}
+  ref_nemo_v1_tool: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/nemo_v1_tool.jsonl.gz], chunks: 6}
+  ref_openthoughts3: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/openthoughts3.jsonl.gz], chunks: 8}

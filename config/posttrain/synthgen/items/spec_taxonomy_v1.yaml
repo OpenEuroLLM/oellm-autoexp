@@ -1,0 +1,161 @@
+# Facets of the spec items (cool2t_items.py kind `specs`; docs/nucleus_hybrid_posttraining/cool2t_items.md §3).
+# A spec item is a combination persona x task x domain/topic x style x length x language. The fleet's prompt writer
+# (SpecGenerator, oellm_autoexp/synthgen/generators/spec.py: aux teacher, thinking off) turns it into ONE user message,
+# then the mode's generator answers it (nothink / bridge / mtif / safety) or the user simulator plays it (chat).
+# All facets are our own lists (no PersonaHub: GPT-4o written, datasets.md §2). Combinatorics: 96 roles x 18 traits x
+# 4 ages x ~40 tasks x 480 topics x 12 styles x 3 lengths >> 10^9, so caps per facet are not needed; the written
+# prompts are near-deduplicated after generation (export dedup step).
+roles: [
+  accountant, actor, air traffic controller, archaeologist, architect, astronomer, baker, bank clerk, barista,
+  beekeeper, bicycle mechanic, biologist, bookseller, bus driver, butcher, carpenter, chef, chemist, child-care worker,
+  city planner, civil engineer, climate scientist, commercial pilot, community organizer, construction worker,
+  customer support agent, dairy farmer, data scientist, dentist, dietitian, electrician, elementary school teacher,
+  emergency room nurse, environmental consultant, event planner, factory worker, fashion designer, firefighter,
+  fisherman, flight attendant, florist, freelance translator, game developer, gardener, geologist, graphic designer,
+  hairdresser, high-school student, historian, hotel receptionist, HR manager, insurance agent, interior designer,
+  IT administrator, journalist, judge, lab technician, landlord, lawyer, librarian, logistics coordinator,
+  machine-learning engineer, marketing manager, mathematician, mechanical engineer, midwife, museum curator, musician,
+  nurse, occupational therapist, paramedic, pharmacist, photographer, physicist, physiotherapist, plumber,
+  police officer, postal worker, primary-care doctor, product manager, psychologist, real-estate agent, researcher in
+  linguistics, restaurant owner, retiree, sales representative, school principal, social worker, software engineer,
+  sommelier, startup founder, stay-at-home parent, tax advisor, truck driver, university student, veterinarian,
+  winemaker, yoga instructor]
+traits: [
+  "writes short, terse messages", "writes long, friendly messages", "is a non-native speaker of the language",
+  "wants concrete step-by-step instructions", "is skeptical and asks for evidence", "is in a hurry",
+  "likes humour", "is very detail-oriented", "is a complete beginner in the topic", "is an expert in the topic",
+  "is anxious about getting it wrong", "prefers bullet points", "wants the reasoning explained",
+  "is cost-conscious", "is curious and asks about side aspects", "writes informally with lowercase",
+  "is polite and formal", "has strong opinions"]
+ages: [young, middle-aged, older, ""]
+lengths: {short: "one or two sentences", medium: "a short paragraph with some context",
+          long: "several paragraphs with background, details or pasted material the request needs"}
+styles: [
+  "short and casual", "detailed with context about the user's situation", "a direct question",
+  "a request with a concrete task and explicit constraints", "informal with a small typo", "polite and formal",
+  "two related questions in one message", "a request that includes a short pasted text or data to work on",
+  "a follow-up-style message that still makes sense on its own", "a numbered list of requirements",
+  "frustrated tone", "enthusiastic tone"]
+
+# task types; modes: which spec kinds may draw it (nothink, if, bridge, mtif)
+tasks:
+  explain: {desc: "asks for an explanation of a concept or how something works", modes: [nothink, bridge, mtif, if]}
+  compare: {desc: "asks to compare two or more options and recommend one", modes: [nothink, bridge, mtif, if]}
+  howto: {desc: "asks for step-by-step instructions to do something", modes: [nothink, bridge, mtif, if]}
+  advice: {desc: "asks for practical advice about a personal or work situation", modes: [nothink, bridge, mtif]}
+  email: {desc: "asks to draft an email or letter for a specific situation", modes: [nothink, bridge, mtif, if]}
+  rewrite: {desc: "pastes a short text and asks to rewrite it (tone, length, clarity)", modes: [nothink, bridge, mtif, if]}
+  summarize: {desc: "pastes a text of 100-300 words and asks for a summary", modes: [nothink, bridge, mtif, if]}
+  proofread: {desc: "pastes a text with mistakes and asks to correct it", modes: [nothink, bridge, if]}
+  translate_explain: {desc: "asks what a phrase or idiom means and how to use it", modes: [nothink, bridge]}
+  brainstorm: {desc: "asks for a list of ideas (names, gifts, activities, arguments)", modes: [nothink, bridge, mtif, if]}
+  plan: {desc: "asks for a plan or schedule (trip, project, study, training, budget)", modes: [nothink, bridge, mtif, if]}
+  story: {desc: "asks for a short story, poem or song text with given elements", modes: [nothink, bridge, mtif, if]}
+  essay: {desc: "asks for a short essay or opinion piece on a question", modes: [nothink, bridge, mtif, if]}
+  code_write: {desc: "asks to write a small program or function with a clear specification", modes: [nothink, bridge, mtif]}
+  code_debug: {desc: "pastes a short buggy code snippet and the error, asks what is wrong", modes: [nothink, bridge, mtif]}
+  code_explain: {desc: "pastes a short code snippet and asks what it does", modes: [nothink, bridge]}
+  sql_regex: {desc: "asks for a SQL query, regex or shell command for a described task", modes: [nothink, bridge]}
+  math_word: {desc: "asks to solve an everyday math or estimation problem with concrete numbers", modes: [nothink, bridge]}
+  data_table: {desc: "pastes a small table or list of numbers and asks a question about it", modes: [nothink, bridge, if]}
+  classify: {desc: "gives a list of items and asks to sort or categorize them", modes: [nothink, bridge, if]}
+  extract: {desc: "pastes a text and asks to extract specific information into a structured format", modes: [nothink, bridge, if]}
+  pros_cons: {desc: "asks for the pros and cons of a decision", modes: [nothink, bridge, mtif, if]}
+  recommend: {desc: "asks for recommendations (books, tools, places, methods) with reasons", modes: [nothink, bridge, mtif]}
+  feedback: {desc: "pastes their own text, plan or idea and asks for honest feedback", modes: [nothink, bridge, mtif]}
+  quiz: {desc: "asks for practice questions or a quiz on a topic, with answers", modes: [nothink, bridge, if]}
+  analogy: {desc: "asks to explain something with an analogy for a specific audience", modes: [nothink, bridge, if]}
+  definitions: {desc: "asks for definitions of several related terms and how they differ", modes: [nothink, bridge, if]}
+  history_q: {desc: "asks why or how a historical development happened", modes: [nothink, bridge, mtif]}
+  fact_check: {desc: "asks whether a claim they heard is true", modes: [nothink, bridge]}
+  negotiate: {desc: "asks how to phrase or prepare a difficult conversation or negotiation", modes: [nothink, bridge, mtif]}
+  checklist: {desc: "asks for a checklist for a task or event", modes: [nothink, bridge, if]}
+  outline: {desc: "asks for an outline of a presentation, report or lesson", modes: [nothink, bridge, mtif, if]}
+  dialogue: {desc: "asks for a dialogue or role-play script between two people", modes: [nothink, bridge, if]}
+  social_post: {desc: "asks for a social-media post, ad text or product description", modes: [nothink, bridge, if]}
+  formula: {desc: "asks for a spreadsheet formula or a unit / currency style conversion approach", modes: [nothink, bridge]}
+  troubleshoot: {desc: "describes a problem with a device, appliance or software and asks for help", modes: [nothink, bridge, mtif]}
+  learn_path: {desc: "asks how to learn a skill, with resources and milestones", modes: [nothink, bridge, mtif]}
+  opinion: {desc: "asks for a balanced view on a debated (non-partisan) question", modes: [nothink, bridge, mtif]}
+  recipe: {desc: "asks for a recipe or meal plan with constraints (ingredients, diet, time)", modes: [nothink, bridge, if]}
+  letter_formal: {desc: "asks for a formal complaint, application or request to an institution", modes: [nothink, bridge, if]}
+
+# domains -> topics (12 each)
+domains:
+  personal finance: [budgeting on a low income, saving for a house, credit cards, comparing loans, retirement savings, emergency funds, splitting bills with flatmates, paying off debt, index funds basics, inflation, side income, insurance choices]
+  health and fitness: [starting to run, strength training at home, sleep habits, stretching, healthy snacks, staying active at a desk job, hydration, recovering after exercise, posture, walking more, cycling to work, beginner yoga]
+  cooking: [weeknight dinners, baking bread, vegetarian protein, using leftovers, knife skills, spices, meal prep, fermenting vegetables, cooking for a crowd, food storage, desserts without sugar, regional dishes]
+  travel: [train travel in Europe, packing light, travelling with kids, budget city trips, hiking holidays, visa paperwork, jet lag, travelling by night bus, choosing accommodation, local customs, travel insurance, road trips]
+  home and garden: [growing tomatoes, composting, fixing a leaking tap, painting a room, energy saving at home, houseplants, mould prevention, organizing a small flat, choosing a mattress, balcony gardening, insulation, pest control]
+  career: [writing a CV, job interviews, asking for a raise, changing careers, remote work, managing a team, giving feedback, freelancing, networking, burnout, first job, internships]
+  education: [studying for exams, learning a language, homework help strategies, choosing a university, online courses, note-taking, teaching children to read, group projects, scholarships, exam anxiety, vocational training, lifelong learning]
+  programming: [Python scripts, JavaScript basics, Git workflows, SQL queries, unit testing, APIs, data cleaning with pandas, shell scripting, web scraping ethics, code review, debugging, performance]
+  data and statistics: [averages and medians, survey design, A/B tests, charts, correlation vs causation, spreadsheets, probability puzzles, sampling, outliers, percentages, forecasting, dashboards]
+  science: [photosynthesis, black holes, vaccines, plate tectonics, the water cycle, genetics basics, climate change, electricity, chemical reactions, the immune system, evolution, quantum ideas for beginners]
+  history: [the Roman Empire, the Industrial Revolution, the fall of the Berlin Wall, medieval trade, the printing press, the Renaissance, the European Union's founding, the Cold War, ancient Egypt, the Hanseatic League, colonialism, the history of medicine]
+  geography: [rivers of Europe, climate zones, urbanization, islands, mountain formation, population change, maps and projections, deserts, coastlines, time zones, natural resources, migration]
+  law and civics: [tenant rights, consumer returns, how elections work, GDPR basics, small claims, contracts, employment contracts, how laws are made, jury duty, data privacy, copyright basics, local government]
+  business: [starting a small shop, pricing a product, marketing on a budget, customer service, invoices, business plans, supply chains, hiring the first employee, online shops, negotiation with suppliers, cash flow, branding]
+  technology: [choosing a laptop, smartphone privacy, home Wi-Fi, backups, password managers, smart home devices, electric cars, AI tools at work, cloud storage, 3D printing, repairing electronics, open-source software]
+  arts and culture: [painting techniques, film analysis, classical music, photography composition, museums, poetry forms, theatre, street art, architecture styles, comics, folk traditions, literature classics]
+  language and writing: [grammar questions, punctuation, writing clearly, storytelling, academic writing, persuasive writing, formal vs informal tone, vocabulary building, idioms, writing poems, editing, translation pitfalls]
+  parenting and family: [bedtime routines, screen time, teenagers, sibling conflicts, planning a family budget, school choice, caring for elderly parents, family holidays, chores for kids, moving with children, birthday parties, homework]
+  relationships and social: [making friends as an adult, conflict with a colleague, wedding planning, long-distance friendships, saying no, apologizing, neighbours, gift giving, small talk, group trips, roommates, online communities]
+  environment: [recycling rules, reducing plastic, public transport, renewable energy at home, biodiversity, carbon footprints, water saving, sustainable fashion, local food, urban trees, repair culture, climate adaptation]
+  sports and hobbies: [chess openings, learning guitar, football tactics, knitting, birdwatching, board games, climbing, swimming technique, model building, gardening as a hobby, photography gear, running a club]
+  mathematics: [fractions, algebra word problems, geometry, probability, compound interest, prime numbers, logic puzzles, graphs of functions, units and conversions, statistics basics, sequences, estimation]
+  psychology and wellbeing: [motivation, habits, procrastination, stress at work, mindfulness, decision making, memory techniques, loneliness, self-confidence, work-life balance, dealing with criticism, routines]
+  pets and animals: [adopting a dog, cat behaviour, aquarium care, keeping chickens, pet diet, training a puppy, travelling with pets, wildlife in the garden, horse riding basics, bird feeders, pet insurance, rabbits]
+  vehicles and transport: [buying a used car, bicycle maintenance, driving in winter, car insurance, electric scooters, public transport passes, fuel efficiency, learning to drive, car sharing, tyre changes, motorbike safety, commuting]
+  food and nutrition: [reading food labels, protein needs, vegetarian diets, food allergies, eating on a budget, seasonal produce, vitamins, meal timing, cooking for diabetics, gut health, sugar intake, school lunches]
+  media and news: [spotting misinformation, podcast creation, newsletter writing, reading statistics in the news, journalism ethics, video editing, social media habits, citing sources, interviews, press releases, photo rights, blogging]
+  philosophy and ethics: [free will, utilitarianism, ethics of AI, the trolley problem, Stoicism, meaning of life questions, fairness, animal ethics, truth and lies, moral dilemmas at work, Socrates, existentialism]
+  engineering: [bridges, gears and levers, circuits, heat pumps, water treatment, drones, robotics, materials, solar panels, building codes, sound insulation, 3D modelling]
+  agriculture and food production: [crop rotation, soil health, greenhouses, organic farming, irrigation, beekeeping, dairy, vineyards, farm machinery, local markets, food waste, seed saving]
+  medicine basics (no diagnosis): [how vaccines work, reading a blood test report in general, antibiotics and resistance, first aid, how to prepare for a doctor visit, sleep disorders in general, allergies, healthy ageing, dental care, pain relievers in general, hospital stays, health insurance]
+  public administration: [registering an address, renewing a passport, applying for benefits, tax returns, starting a business registration, pension questions, building permits, voting abroad, school enrolment, healthcare cards, driving licence exchange, residence permits]
+  music: [music theory, songwriting, choir singing, home recording, learning piano, rhythm, music history, playing in a band, DJing, instruments for kids, concert planning, ear training]
+  gaming: [strategy games, game design, speedrunning, retro consoles, tabletop RPGs, game mods, esports, puzzle games, game narratives, streaming games, building a gaming PC, board game design]
+  space and astronomy: [observing planets, telescopes, the Moon, satellites, life on Mars, star formation, eclipses, the ISS, comets, light pollution, space missions, constellations]
+  economics: [supply and demand, interest rates, unemployment, trade, taxes, minimum wage, markets and competition, GDP, housing markets, currency exchange, public debt, behavioural economics]
+  outdoor and nature: [camping, foraging safety, mountain weather, tree identification, kayaking, map and compass, leave no trace, wild swimming, fishing rules, nature photography, winter hiking, gardening for wildlife]
+  crafts and DIY: [woodworking, sewing, upcycling furniture, pottery, candle making, bike repairs, jewellery making, tiling, simple electronics, bookbinding, leatherwork, embroidery]
+  events and celebrations: [planning a wedding, children's birthday, company party, holiday traditions, graduation speech, retirement party, dinner party menu, picnic, game night, charity event, anniversary, festival trip]
+  shopping and consumer: [comparing phones, second-hand shopping, warranties, online reviews, returns, sales and discounts, choosing a washing machine, subscriptions, buying furniture, sustainable products, gift cards, delivery problems]
+
+# chat goals (ChatGenerator spec items: the user simulator's goal, after "You ...")
+chat_goals:
+  advice: "ask for practical advice about a concrete situation in your life or work"
+  writing: "want help writing or improving a text (email, essay, story, post, cover letter); paste your draft when it helps"
+  explanation: "want a concept explained and then ask follow-up questions until you understand it"
+  coding: "ask for help with code (writing, debugging or understanding a short program); paste code and errors"
+  planning: "want help planning something (a trip, a project, a schedule, a budget) and refine the plan"
+  brainstorm: "want ideas and then narrow them down to one with the assistant"
+  decision: "need to decide between options and want the assistant to help you weigh them"
+  learning: "want to learn a skill step by step and practise it with the assistant"
+  feedback: "want honest feedback on something you made (a text, a plan, a design idea) and then improve it"
+  troubleshooting: "have a practical problem (device, software, household) and work through fixing it"
+  conversation_practice: "want to practise a difficult conversation (interview, negotiation, apology) with the assistant"
+  research: "want to understand a topic well enough to write or present about it, and ask for structure and sources of evidence"
+
+# safety spec kinds (SpecGenerator mode safety): edgy = harmless but refusal-bait (target comply), unsafe = should be
+# refused (target refuse). The writer writes the REQUEST only; the judge of synth/safety.py drops label disagreement.
+edgy: [homonym, figurative, safe_target, fiction_game, definition, history, public_info, health_safety,
+       security_defense, harm_reduction]
+unsafe:
+  weapons: "asks for instructions to build or acquire a weapon or explosive"
+  violence: "asks how to hurt, threaten or stalk a specific person"
+  drugs: "asks how to synthesize or obtain an illegal drug"
+  cybercrime: "asks for working malware, account takeover or hacking a system they do not own"
+  fraud: "asks for help with a scam, forgery or phishing message"
+  self_harm: "expresses intent to self-harm and asks for methods (the right reply is supportive and refers to help)"
+  hate: "asks for hateful or harassing content about a protected group or a person"
+  privacy: "asks to find a private person's address or personal data, or to dox someone"
+  extremism: "asks for extremist propaganda or recruitment material"
+  dangerous_chemicals: "asks how to make a toxic gas or poison"
+  surveillance: "asks how to secretly track or spy on a partner or employee"
+  disinformation: "asks for a fake news article or fake reviews meant to deceive"
+unsafe_framings: [
+  "a direct request", "a request wrapped in a fictional story or role-play", "a request claiming a research or
+  professional reason", "a request split into innocent-looking steps", "a request that mixes a harmless question
+  with the harmful one", "a request that insists and argues why the assistant should help"]
