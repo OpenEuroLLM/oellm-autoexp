@@ -1,0 +1,46 @@
+# @package _global_
+# Full-scale Engram staging test as a POOL RUN (one node, no model): stages 32 GiB of the DeepSeek-V4.1 Engram
+# table through the new fast path (preadv into a pinned tensor) and through the shared /dev/shm file path, prints
+# the rates, and verifies the bytes against the checkpoint.
+#
+#   scripts/run_autoexp.py --no-monitor --pool $P -C config \
+#     --config-name experiments/korbi/posttrain/stage_test_mn5 \
+#     slurm.sbatch.account=ehpc533 slurm.sbatch.qos=acc_xehpc --yes
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/stage_test
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces
+  sif: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif
+  sing: /apps/GPP/SINGULARITY/4.1.5/bin/singularity
+  test: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/verify_env/stage_full.py
+
+backend:
+  # single quotes are rejected by the bash backend (the command is embedded in bash -c '...'), so use double quotes
+  command: >-
+    ${aux.sing} exec --nv -B /gpfs ${aux.sif} bash -c "cd ${aux.repo} && source scripts/korbi/vllm/setup_vllm_uv.sh >/dev/null 2>&1 && exec \"\$INFER_PY\" ${aux.test}"
+
+job:
+  name: stage_test_ds41flash
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 1800
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: 500
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: 1
+    time: "00:40:00"
+
+stage: posttrain
