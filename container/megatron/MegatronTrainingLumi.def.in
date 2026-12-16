@@ -1,42 +1,40 @@
 Bootstrap: localimage
-From: /scratch/project_465002530/containers/laif-rocm-6.4.4-pytorch-2.9.1-te-2.4.0-fa-2.8.0-triton-3.2.0-2026-03-19.sif
+From: /appl/local/laifs/containers/lumi-multitorch-u24r72f21m50t213-20261203_155213/lumi-multitorch-plus-u24r72f21m50t213-20261203_155213.sif
 
 %files
     ${REPO_ROOT} /workspace/oellm-autoexp
     ${REQUIREMENTS_PATH} /workspace/${REQUIREMENTS_BASENAME}
 
 %post
-# set -euo pipefail
-mkdir -p /workspace/oellm-autoexp/provenance
-mkdir -p /workspace/cache
-cd /workspace
+    mkdir -p /workspace/oellm-autoexp/provenance
+    mkdir -p /workspace/cache
+    cd /workspace
 
-python3 /workspace/oellm-autoexp/container/gen_constraints.py \
-    --output /workspace/constraints.installed.txt \
-    --exclude pip setuptools wheel antlr4-python3-runtime omegaconf hydra-core huggingface_hub typing_extensions transformers
+    python3 /workspace/oellm-autoexp/container/gen_constraints.py \
+        --output /workspace/constraints.installed.txt \
+        --exclude pip setuptools wheel antlr4-python3-runtime omegaconf hydra-core huggingface_hub typing_extensions transformers
 
-if [ -f "/workspace/${REQUIREMENTS_BASENAME}" ]; then
+    if [ -f "/workspace/${REQUIREMENTS_BASENAME}" ]; then
+        python3 -m pip install --no-cache-dir \
+            -c /workspace/constraints.installed.txt \
+            -r "/workspace/${REQUIREMENTS_BASENAME}"
+    fi
+
+    if [ -d "/workspace/oellm-autoexp/submodules/Megatron-LM" ]; then
+        python3 -m pip install --no-cache-dir \
+            -c /workspace/constraints.installed.txt \
+            -e /workspace/oellm-autoexp/submodules/Megatron-LM
+    fi
+
     python3 -m pip install --no-cache-dir \
         -c /workspace/constraints.installed.txt \
-        -r "/workspace/${REQUIREMENTS_BASENAME}"
-fi
+        -e /workspace/oellm-autoexp
 
-if [ -d "/workspace/oellm-autoexp/submodules/Megatron-LM" ]; then
-    python3 -m pip install --no-cache-dir \
-        -c /workspace/constraints.installed.txt \
-        -e /workspace/oellm-autoexp/submodules/Megatron-LM
-fi
-
-python3 -m pip install --no-cache-dir \
-    -c /workspace/constraints.installed.txt \
-    -e /workspace/oellm-autoexp
-
-python3 -m pip uninstall -y megatron-core || true
+    python3 -m pip uninstall -y megatron-core || true
 
 %test
-cd /workspace/oellm-autoexp
-python scripts/run_autoexp.py --help >/dev/null
+    cd /workspace/oellm-autoexp
+    python scripts/run_autoexp.py --help >/dev/null
 
 %help
-    A custom built container built on top of laif-rocm-6.4.4-pytorch-2.9.1-te-2.4.0-fa-2.8.0-triton-3.2.0-2026-03-19.sif
-    for OELLM AutoExp
+    A custom built container built on top of one of the containers provided by Lumi AI factory
