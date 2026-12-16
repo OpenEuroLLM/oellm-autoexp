@@ -280,3 +280,5 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 - Mass synthetic-data generation on the main run's buffer nodes (low-priority pool runs on excluded nodes, placement guard + yield, tranche-1 plan): [`synthgen_mn5.md`](synthgen_mn5.md).
 
 **Todo list for review (2026-12-16)** (status per area, the new capability-evaluation → blind-spot loop, data / anneal / RL / release items with priorities and owners): [`todo.md`](todo.md).
+
+**DSpark drafter for the 84B, trained before RL** (design from DeepSeek DSpark / DFlash / EAGLE-3, token-ids-only data + online hidden states from a vLLM extract_hidden_states server, pool runs, `method: dspark` serving, rollout-server flag and drafter hot-swap): [`drafter.md`](drafter.md) part II.
