@@ -108,7 +108,7 @@ def main() -> int:
         env = {k: x for k, x in os.environ.items() if k != "CUDA_DEVICE_MAX_CONNECTIONS"}
         print(" ".join(shlex.quote(c) for c in cmd), flush=True)
         return subprocess.call(cmd, env=env)
-    assert out, "no --packing-plan-path in the run's arguments (aux.chat_plans=[]?): pass --out"
+    assert out, "no --packing-plan-path in the run's arguments (packing_plan_path null?): pass --out"
     common = ["--data-args-path", v["data-args-path"][0], "--data-cache-path", v["data-cache-path"][0]]
     if a.stage == "plan":
         cmd = [py, os.path.join(HERE, "build_chat_packing_plan.py"), *common,

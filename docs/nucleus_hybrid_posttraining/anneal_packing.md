@@ -242,10 +242,13 @@ python scripts/posttrain/anneal/prepare_anneal_chat_plan.py check --sbatch $S
 - **Where the plan goes:** `aux.chat_plans` defaults to
   `${posttrain_root}/packing_plans/<suite>/<arm>[_p<phase>]`, i.e. `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/
   packing_plans/...`. The phase suffix applies to the two-phase anneal.
-- **Switching the plan off:** `aux.chat_plans=[]`. This is already set for the decay probes (the main run's stream
-  and its own plans) and for the micro arm NC (no chat).
+- **Switching the plan off:** `aux.chat_plan_on=false` (the start condition stops waiting for it) plus
+  `backend.megatron.packing_plan_path=null` (decay probes, adaptability probe and micro arm NC set both). Text plans next
+  to the chat plan: `'backend.megatron.packing_plan_path=[<chat plan>,<text plan>,...]'`. (The former
+  `aux.chat_plans` list never rendered: its interpolated element reached Megatron's argument list detached; fixed
+  2026-12-16.)
 - **Optional semantic text plans** of the same blend: run the cross_doc_seqs pipeline with
-  `extract_doc_stream.py --skip-chat`, then pass `aux.text_plans=[<dir>,...]`. The two plan sets replace disjoint
+  `extract_doc_stream.py --skip-chat`, then list them in `backend.megatron.packing_plan_path` after the chat plan. The two plan sets replace disjoint
   samples. Megatron merges their overlapping step ranges (`plan_coverage`, `351058c49`).
 
 ## 7. Tests
@@ -284,7 +287,7 @@ python scripts/posttrain/anneal/prepare_anneal_chat_plan.py check --sbatch $S
 - **The cache step needs a node per blend.** `prepare_anneal_chat_plan.py cache` must run once per arm or phase,
   on one node, before the plan can be built. Otherwise the start condition waits forever. Micro anneals have 10-18
   arms, so this is ~10-18 node-hours of index building that rank 0 used to do at each arm's start. If that cost is
-  unwanted, keep `aux.chat_plans=[]` for the D1 / D2 arms (the ranking of the mixes is unaffected) and use plans for
+  unwanted, switch the plan off (above) for the D1 / D2 arms (the ranking of the mixes is unaffected) and use plans for
   the chat-share arms CH05 / CH20, VERIFY and the final. *Decision for the user.*
 - **Not run on MN5 data yet:** the `cache` / `plan` / `check` stages on a real anneal mix. No anneal mix exists on
   MN5 yet (`data/anneal/` is empty). They are tested on the tiny blend (GPU smoke) and through the simulation.
