@@ -249,3 +249,26 @@ def test_head_address_prefers_an_address_the_node_owns():
     # resolution fails: the name, or a bindable local address
     assert head_address("n1", resolve=lambda h: (_ for _ in ()).throw(OSError("x")), local=[], can_bind=bad) == "n1"
     assert head_address("n1", resolve=lambda h: (_ for _ in ()).throw(OSError("x")), local=["10.0.0.5"], can_bind=ok) == "10.0.0.5"
+
+
+def test_tpep_layout_is_tensor_and_expert_parallel_only():
+    """TP x EP across nodes: no data parallel, hence no DP rendezvous store and DSpark stays available."""
+    s = PT.apply_layout({"weights": "x"}, "tpep", 2)
+    assert (s["tp"], s["pp"], s["dp"], s["ep"]) == (8, 1, 1, True)
+    s1 = PT.apply_layout({"weights": "x"}, "tpep", 1)
+    assert (s1["tp"], s1["pp"], s1["dp"], s1["ep"]) == (4, 1, 1, True)
+    argv = PT.parallel_argv(dict(s), ["n1", "n2"], 1)
+    assert "--enable-expert-parallel" in argv and "--headless" in argv
+    assert argv[argv.index("--tensor-parallel-size") + 1] == "8"
+    assert argv[argv.index("--pipeline-parallel-size") + 1] == "1"
+    assert "--data-parallel-size" not in argv
+
+
+def test_warm_snippet_uses_64_workers_by_default():
+    PT.WARM_CACHE = True
+    try:
+        argv = PT.container_argv("fork", ["-m", "x"], weights="/w")
+    finally:
+        PT.WARM_CACHE = False
+    inner = argv[argv.index("-c") + 1]
+    assert "OELLM_WARM_WORKERS:-64" in inner and "dd of=/dev/null" in inner

@@ -136,12 +136,18 @@ def apply_layout(serve: dict, layout: str, nnodes: int = 1) -> dict:
     is also how the 192 GB of Engram tables get split: 2 nodes put ~189 GB of pinned host memory on each node,
     which does not fit the node's commit limit (255 GiB, 72 GiB already committed), while 3 nodes need ~126 GB.
     "tppp": TP4 x PP2 (arm (a) of deepinfer_hopper.md §5.2), no cross-node DP store, but DSpark is refused.
+    "tpep": TP x EP over all GPUs of all nodes (tp = 4 * nnodes, pp = 1, dp = 1): no DP store, no pipeline
+    parallelism, so DSpark stays available and the Engram tables shard over the TP ranks.
     """
     if layout in ("", "auto"):
         return serve
     out = dict(serve)
     if layout == "dp":
         out.update(tp=1, pp=1, dp=4 * max(1, nnodes), ep=True)
+    elif layout in ("tpep", "tp"):
+        # tensor parallel across all GPUs of all nodes with expert parallel, no data parallel: there is no DP
+        # rendezvous store, and the Engram tables shard over the TP ranks (8 ranks on 2 nodes -> ~101 GB/node).
+        out.update(tp=4 * max(1, nnodes), pp=1, dp=1, ep=True)
     elif layout == "tppp":
         out.update(tp=4, pp=2, dp=1, ep=False)
     else:
@@ -219,8 +225,12 @@ def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:
         return argv
     argv = ["--tensor-parallel-size", str(serve["tp"]),
             "--pipeline-parallel-size", str(serve["pp"])]
+    if serve.get("ep"):
+        # TP x EP without DP: experts sharded over the TP ranks (no DP store involved)
+        argv.append("--enable-expert-parallel")
     if len(nodes) > 1:
-        argv += ["--nnodes", str(len(nodes)), "--node-rank", str(rank), "--master-addr", head]
+        argv += ["--nnodes", str(len(nodes)), "--node-rank", str(rank), "--master-addr",
+                 head_address(head)]
     if rank > 0:
         argv.append("--headless")
     return argv
@@ -269,7 +279,7 @@ def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int
 WARM_SNIPPET = (
     'if [ -n "$OELLM_WARM_CACHE" ]; then '
     'find "{weights}" -maxdepth 1 -name "*.safetensors" -print0 2>/dev/null | '
-    'xargs -0 -P 16 -n 1 dd of=/dev/null bs=64M status=none >/dev/null 2>&1; fi; '
+    'xargs -0 -P "${{OELLM_WARM_WORKERS:-64}}" -n 1 dd of=/dev/null bs=64M status=none >/dev/null 2>&1; fi; '
 )
 
 

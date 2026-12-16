@@ -17,7 +17,6 @@ defaults:
 aux:
   teacher: ds41flash
   engine: fork
-  layout: dp
   work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/gen_v0
   port: 8200
   repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces
@@ -25,11 +24,12 @@ aux:
   script: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces/scripts/posttrain/traces/pool_teacher.py
   nodes: 2
   time: "08:00:00"
-  levels: "8,32,64"
+  levels: "8,32,64,192"
   tokens: 512
   tag: bench_ds41flash_fork
   engram_across_dp: true
   spec: ""                 # "" or dspark5 (speculative decoding)
+  layout: auto             # auto | dp | tpep (tp x ep, no DP store) | tppp
   extra: ""                # extra engine flags, e.g. "--enable-prefix-caching --max-num-seqs 512"
 
 backend:
@@ -42,7 +42,7 @@ backend:
   command: >-
     ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout}
     --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
-    --engram-across-dp
+    --engram-across-dp --layout ${aux.layout}
 
 job:
   name: teacher_bench_ds41flash_fork
