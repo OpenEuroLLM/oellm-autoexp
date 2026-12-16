@@ -171,19 +171,21 @@ measured budgets; (c) as above.
 
 ## 3. Data composition for the anneal (P0/P1)
 
-- [ ] **Fix the mix builder's epoch guard** [me]. `--check-exists` overwrites the epoch-cap violation, so an
+- [x] **Fix the mix builder's epoch guard** [me]. *Done 2026-12-16: independent checks, joint ramp first, atomic publish,
+  manifest + `--verify` start condition (single_phase_anneal.md §7.0).* `--check-exists` overwrites the epoch-cap violation, so an
   over-cap mix can be written. Validate the joint ramp before publishing either phase, and publish a manifest
   (files, hashes, budget, checks) that gates the launch ([posttraining_improvement.md](posttraining_improvement.md)).
-- [ ] **Token ledger per phase** [me]: unique / sampled / kept after packing / supervised tokens, effective epochs
+- [x] **Token ledger per phase** [me] (*done 2026-12-16 for the main-run decay 2T / 1T, data_plan_overview.md §2.2*): unique / sampled / kept after packing / supervised tokens, effective epochs
   per source, GPU-h per 1B supervised tokens.
 - [ ] **Pull the fresh licence-clean reserve** [me]: remaining Nemotron-Post-Training v1 shards (+15-25B) and
   OpenThoughts3 (+18B, expect ~65 % truncation drops), through the builder's hygiene filters.
-- [ ] **The non-synthetic missing groups** [me]:
+- [ ] **The non-synthetic missing groups** [me] (*2026-12-16: G2e 20.7M + G5 public 55M built, G4-IF none licence-clean,
+  G7 = long fresh views (job ready); far below the ledger's needs, anneal_data_collection.md*):
   - G2e English worked solutions (MGSM-en gap);
   - G4 instruction following;
   - G5 reading comprehension (public RC + synthetic span-QA with 20-25 % unanswerable, against over-abstention);
   - G7 long documents.
-- [ ] **New validation sets (P0.5):** chat, rc_qa, math_en_solutions, if, per-language [me].
+- [x] **New validation sets (P0.5):** (*12 sets built + wired, anneal_data_collection.md*) chat, rc_qa, math_en_solutions, if, per-language [me].
 - [ ] Delete the old chat shards `anneal_sources/chat_sft/` (26 GB) once nothing reads them [you: ok?].
 
 ---
@@ -205,10 +207,10 @@ measured budgets; (c) as above.
   - QAT (off by default);
   - packing plans for mix-ranking arms (off to save ~10-18 node-h?).
 - [ ] **4.5 Readiness** [me]:
-  - one read-only preflight script that resolves every path, sidecar, plan, bundle, export view and snapshot
-    stamp;
-  - protect the branch checkpoint;
-  - build the fresh-document views;
+  - [x] one read-only preflight script that resolves every path, sidecar, plan, bundle, export view and snapshot
+    stamp (*anneal_preflight.py, run on MN5 2026-12-16*);
+  - ~~protect the branch checkpoint~~ (*not needed: the main run itself decays to 10T, user 2026-12-16*);
+  - build the fresh-document views (*job ready, waits for the decay start*);
   - build the mixes and packing plans for the micro arms.
 - [ ] **4.6 Micro-anneals** [compute]: D1 mix arms, CH05 / CH20 / NC / "current pool only", K / Dm, each read out
   on the §1 capability suite + fixed validation sets + hygiene rows.

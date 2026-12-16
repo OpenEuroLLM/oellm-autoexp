@@ -282,3 +282,4 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 **Todo list for review (2026-12-16)** (status per area, the new capability-evaluation → blind-spot loop, data / anneal / RL / release items with priorities and owners): [`todo.md`](todo.md).
 
 **DSpark drafter for the 84B, trained before RL** (design from DeepSeek DSpark / DFlash / EAGLE-3, token-ids-only data + online hidden states from a vLLM extract_hidden_states server, pool runs, `method: dspark` serving, rollout-server flag and drafter hot-swap): [`drafter.md`](drafter.md) part II.
+- Anneal readiness (2026-12-16): main-run decay to 10T config, mix manifest gate, token ledger, preflight, fresh views job, P0.5 sets: [single_phase_anneal.md §7.0](single_phase_anneal.md), [data_plan_overview.md §2.2](data_plan_overview.md), [anneal_data_collection.md](anneal_data_collection.md).

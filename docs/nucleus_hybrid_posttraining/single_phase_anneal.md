@@ -288,6 +288,62 @@ conversations, 10,148 tokens, of which 4,658 carry loss (46 %). 1,500 plain docu
 
 ## 7. Launch readiness: what exists, what is missing, the commands
 
+### 7.0 Readiness 2026-12-16: the anneal is the main run's own decay to 10T
+
+**Plan change (user, 2026-12-16).** There is no separate branch anneal from 111,899. The main run keeps its
+constant phase and decays to **10T total tokens** with the 1-sqrt + merging schedule
+([cooldown_schedule.md](cooldown_schedule.md)). The anneal mix enters as a **new data phase of the main-run config**:
+`config/experiments/korbi/posttrain/anneal_main_decay_mn5.yaml`. Same job name, root, ckpt dirs and priority 150 as
+the main run. It adds masked chat via sidecars, `--loss-token-floor 1`, the chat packing plan per phase, the online
+1-sqrt weight average over the last 25 %, and the two-phase chat ramp (late phase = the last 30 %).
+- 10T is step 149,011 (2^26 tokens per step). 8T = 119,209 is already passed: the run was at 125,000 (8.39T) on
+  2026-12-16.
+- `aux.anneal_tokens=1e12` is the 9T -> 10T variant. `aux.decay_start=<save>` sets the start directly (125,000 ->
+  1.61T of decay).
+- The micro arms branch from a main-run save near the decay start (`anneal_base_mn5 aux.branch_it`, 124,000 pending;
+  no 111,899 copy). `anneal_final_mn5.yaml` is kept only as the template the main-decay config builds on.
+- The §7 material below is the dated 2026-12-11 record.
+
+**Built this session**
+- **Mix gate.** `build_anneal_mix.py` runs every check before writing anything: epoch caps and `--check-exists`
+  independently, plus the joint ramp. It then publishes atomically, with a `<mix>.manifest.json` per mix (sha256,
+  tokens, epochs, checks, git rev, SYNC_STAMP). A failed build writes `<mix>.failed.json`, which invalidates an older
+  manifest. Every micro / final / main-decay config waits on `build_anneal_mix.py --verify` as a start condition.
+- **Token ledger.** `token_ledger.py` (see [data_plan_overview.md §2.2](data_plan_overview.md)).
+- **Preflight.** `anneal_preflight.py`, config `config/posttrain/anneal_preflight/v1.yaml`, job `anneal_preflight_mn5.yaml`.
+- **Fresh views.** `fresh_doc_views.py --preset main --consumed-to <decay start>`, job `anneal_fresh_views_mn5.yaml`
+  (`aux.kind=long` for G7).
+- **P0.5 sets.** 12 sets, wired into `aux.extra_valid_*`
+  ([anneal_data_collection.md](anneal_data_collection.md)).
+- **Render fix.** Every micro / final render had failed since the packing-plan change ("aux.chat_plan not found").
+  `aux.chat_plan_on` + a literal `packing_plan_path` fix it.
+
+**Preflight on MN5** (snapshot `autoexp_annealready`, Megatron 7e8ee470e; login node, read-only; report in
+`/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/preflight/preflight_20261216.md`):
+
+| item | main_decay_from_125000 | main_decay_1T | micro M0 / K / Dm |
+|---|---|---|---|
+| render (19 valid sets, sidecar flag, loss floor, 1-sqrt average, phases `23691,<start>`) | PASS | PASS | PASS |
+| snapshot Megatron (all required flags; no git in the snapshot for the ancestry test) | PASS | PASS | PASS |
+| checkpoint | PASS: tracker 125,000 == start (the main run is still running past it) | WARN: 125,000 < 134,110 | WARN: not seeded, the main run's iter_0124000 exists |
+| mix + manifest | **FAIL**: no anneal mix built (none can pass the caps today, §7.0 below) | **FAIL** | **FAIL** |
+| packing plans | **FAIL**: none built | **FAIL** | **FAIL** |
+| fixed valid sets (7 + 12 P0.5, sidecars checked) | PASS | PASS | PASS |
+| tokenizer, data cache | PASS | PASS | PASS |
+| export 115000 (`.downstream_ready`, chat template, eos [2, 20] = `<eos>`, `<\|im_end\|>`) | PASS | PASS | PASS |
+| start conditions (tracker test, plan `complete.json`, mix gate) | plan + gate FAIL | all FAIL | seed + plan + gate FAIL |
+
+**What blocks the launch.**
+1. **Chat data.** The ledger shows that no CH mix passes its caps with today's 4.53B pool, not even M0 at 10B
+   (B1 at 8.4 epochs). The decay needs 17-74B unique chat tokens.
+2. **The decay start** [user]. After it come the fresh views at it, `mask_chatml_shards.py` on them, and
+   `build_anneal_mix.py --ramp chat_late --anneal-tokens <decay tokens> --path-map v8ml-stages/s3=v8ml-fresh/s3
+   --check-exists`.
+3. **The packing plans per phase.** Render with `--dry-run`, then `prepare_anneal_chat_plan.py cache / plan / check`.
+4. **The main run's exit.** The main run must save and stop at the decay start before `anneal_main_decay_mn5`
+   (`--replace`) is enqueued. The preflight's tracker check must then pass with no later save.
+
+
 **Rendered locally** (`run_autoexp.py --dry-run --dry-run-root <scratch>`), all rc 0:
 - micro M0 / G1-G6 / NC / CH05 / CH20 / D2_01 / VERIFY;
 - decay probes dec149 / dec894;
