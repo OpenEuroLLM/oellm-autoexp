@@ -94,11 +94,16 @@ class LedgerConfig:
         scen = []
         for s in d.get("scenarios") or []:
             phases = [Phase(**p) for p in s.pop("phases")]
+            for p in phases:       # YAML 1.1 reads 2.0e12 (no sign in the exponent) as a string
+                p.frac = float(p.frac)
+                p.shares = {k: float(v) for k, v in p.shares.items()}
+            s["tokens"] = float(s["tokens"])
             if abs(sum(p.frac for p in phases) - 1) > 1e-9:
                 raise SystemExit(f"scenario {s['name']}: phase fractions sum to {sum(p.frac for p in phases)}")
             scen.append(Scenario(phases=phases, **s))
         d["scenarios"] = scen
         cfg = LedgerConfig(**d)
+        cfg.gpu_h_per_btok, cfg.max_cpu_s = float(cfg.gpu_h_per_btok), float(cfg.max_cpu_s)
         for p in ("spec", "inventory"):
             v = getattr(cfg, p)
             if not os.path.isabs(v):
@@ -262,8 +267,9 @@ def ledger(cfg: LedgerConfig, inv: Inventory) -> dict:
             else:   # as build_anneal_mix.build_arm: the groups the phase changes against its reference
                 ref = bam.reference_shares(spec, inv.base_group_shares(), {"shares": dict(ph.shares)} if ph.shares
                                            else dict(arm))
+                named = set(arm.get("shares") or {}) | set(arm.get("boost") or {}) | set(ph.shares)
                 use_extras = set(arm.get("extras", [g for g in spec.groups
-                                                    if abs(shares[g] - ref.get(g, 0.0)) > 1e-12
+                                                    if (g in named and abs(shares[g] - ref.get(g, 0.0)) > 1e-12)
                                                     or (g in spec.default_shares and shares[g] > 0)]))
             P = {"name": ph.name, "frac": ph.frac, "tokens": T, "shares": dict(shares), "groups": {}}
             sup_tot = kept_tot = 0.0
@@ -348,7 +354,7 @@ def markdown(cfg: LedgerConfig, L: dict, inv: Inventory) -> str:
     out.append(f"Inventory scanned {L['inventory_updated']}; packing `{L['packing']}`; {cfg.gpu_h_per_btok:g} GPU-h per 1B "
                "tokens. B = billions of tokens.\n")
     out.append("| scenario | tokens | phases: CH share | chat sampled | supervised (all) | chat supervised | GPU-h | "
-               "GPU-h / 1B sup. | GPU-h / 1B chat sup. | max chat epochs today |")
+               "GPU-h / 1B sup. | GPU-h / 1B chat sup. | max epochs of an existing extra (a build today) |")
     out.append("|---|---:|---|---:|---:|---:|---:|---:|---:|---|")
     for S in L["scenarios"]:
         ph = ", ".join(f"{p['name']} {100 * p['frac']:.0f} %: {100 * p['shares'].get('CH', 0):.0f} %" for p in S["phases"])

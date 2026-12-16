@@ -256,7 +256,10 @@ def build_arm(spec: Spec, rows, extras, name: str, arm: dict, path_map, respread
     base = reference_shares(spec, base_group_shares(rows), arm)
     shares = arm_group_shares(spec, base, arm)
     # extras come in where the arm changes a group against its reference (default_shares groups: whenever > 0)
-    changed = [g for g in spec.groups if abs(shares[g] - base.get(g, 0.0)) > 1e-12
+    # (only groups the arm NAMES in shares / boost: the proportional rescale of the others is not a change -- before
+    # 2026-12-16 CH05 / CH20 pulled in G2e / G4-IF because every non-fixed group moved with the chat share)
+    named = set(arm.get("shares") or {}) | set(arm.get("boost") or {})
+    changed = [g for g in spec.groups if (g in named and abs(shares[g] - base.get(g, 0.0)) > 1e-12)
                or (g in spec.default_shares and shares[g] > 0)]
     use_extras = set(arm.get("extras", changed))
     use_quality = set(arm.get("quality", []))
