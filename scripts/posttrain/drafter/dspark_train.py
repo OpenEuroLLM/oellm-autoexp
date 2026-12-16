@@ -432,6 +432,14 @@ def main(argv: list[str] | None = None) -> int:
             if order_state["perm"] is not None:
                 order_state["epoch"] += 1
                 order_state["cursor"] = rank
+                # the generation run may still be appending: pick up the new sequences at every epoch
+                fresh, _ = split_heldout(read_sequences(cfg.data.sequences, cfg.data.min_gen_tokens),
+                                         cfg.data.heldout_frac, tr.seed)
+                known = {r["id"] for r in seqs}
+                seqs.extend(r for r in fresh if r["id"] not in known)
+                n = len(seqs)
+                if rank == 0:
+                    print(f"[dspark] epoch {order_state['epoch']}: {n} training sequences", flush=True)
             g = torch.Generator().manual_seed(tr.seed * 1000 + order_state["epoch"])
             order_state["perm"] = torch.randperm(n, generator=g).tolist()
         i = order_state["perm"][order_state["cursor"]]

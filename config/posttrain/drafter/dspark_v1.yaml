@@ -68,7 +68,7 @@ serve:
   train_env:
     RL_VLLM_PREFIX_CACHING: 0
     RL_VLLM_MAX_MODEL_LEN: 16384
-    RL_VLLM_GPU_MEM: 0.55
+    RL_VLLM_GPU_MEM: 0.58
     RL_VLLM_MAX_NUM_SEQS: 16
     RL_VLLM_TRANSFER: oellm_disk
     RL_VLLM_COMPILATION: '{"mode":0,"cudagraph_mode":"NONE"}'
