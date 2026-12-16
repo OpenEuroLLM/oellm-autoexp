@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import resource
 import sys
 import time
@@ -368,7 +369,8 @@ class Runner:
         add("choose", lambda: self.choose(n_moe))
         arm("keep", lambda m: "keep")
         bounds = np.linspace(0, n_moe, self.args.sens_groups + 1).round().astype(int)
-        groups = [(0, self.args.keep_first)] + [(int(x), int(y)) for x, y in zip(bounds[:-1], bounds[1:])]
+        groups = ([(0, self.args.keep_first)] if self.args.keep_first else []) + [
+            (int(x), int(y)) for x, y in zip(bounds[:-1], bounds[1:])]
         for lo, hi in groups:
             arm(f"sens_{lo}-{hi - 1}", lambda m, lo=lo, hi=hi: "best" if lo <= m < hi else "ref")
         for fmt in ("int4_asym64", "int4_sym64"):
@@ -682,6 +684,7 @@ class Runner:
         def gb(bits_of):
             return sum(per_layer[nm] * sum(bits_of(m, e) for e in range(n_exp)) for m, nm in enumerate(names)) / 8e9
 
+        nll = self.state["nll"]
         kb = SYM_BITS if best and "_sym" in best else ASYM_BITS
         bits = {"ref": lambda m, e: FP8_BITS,
                 "keep": lambda m, e: FP8_BITS if e in set(keep.get(str(m), [])) else kb}
@@ -689,14 +692,13 @@ class Runner:
             if arm_name.startswith(("rtn_", "gptq_")):
                 b_ = SYM_BITS if "_sym" in arm_name else ASYM_BITS
                 bits[arm_name] = lambda m, e, b_=b_: b_
-        nll = self.state["nll"]
         ref = nll["ref"]
         doms = list(ref)
         lines = ["# Q1 (login node): int4 experts / Engram, validation NLL change vs the FP8 export", "",
                  f"Export {self.args.model}; Engram reference = FP8 table (one scale per row). Paired by token; "
                  "± = standard error over the evaluation batches. keep / sens base: "
-                 f"{best}; keep = layers 0-{self.args.keep_first - 1} + {self.args.keep_frac:.0%} most damaged "
-                 "experts per layer at FP8.", "",
+                 f"{best}; keep = " + (f"layers 0-{self.args.keep_first - 1} + " if self.args.keep_first else "")
+                 + f"the {self.args.keep_frac:.0%} most damaged experts per layer at FP8.", "",
                  "| arm | " + " | ".join(doms) + " | mean | experts GB |", "|---|" + "---:|" * (len(doms) + 2)]
         for arm, r in nll.items():
             cells, ds = [], []
@@ -712,9 +714,12 @@ class Runner:
                 se = float(np.std(per, ddof=1) / np.sqrt(len(per))) if len(per) > 1 else float("nan")
                 ds.append(xa - ra)
                 cells.append(f"{xa - ra:+.4f} ± {se:.4f}")
-            if arm.startswith("sens_"):
-                lo, hi = (int(v) for v in arm[5:].split("-"))
+            sens = re.fullmatch(r"sens_(\d+)-(\d+)", arm)
+            if sens:
+                lo, hi = int(sens.group(1)), int(sens.group(2))
                 bf = lambda m, e, lo=lo, hi=hi: kb if lo <= m <= hi else FP8_BITS  # noqa: E731
+            elif arm.startswith("sens_"):
+                bf = bits["ref"]
             elif arm.startswith("engram_"):
                 bf = bits["ref"]
             elif arm == "deploy":
