@@ -1,0 +1,65 @@
+# P0.5 fixed validation sets of the anneal (README §2 P0.5), built by
+# scripts/posttrain/anneal/collect/build_p05_valid.py (launcher: config/experiments/korbi/posttrain/anneal_collect_p05.yaml)
+# -> /gpfs/projects/ehpc533/users/korbip/data/v8ml-valid/p05/<name>_text_document (+ <name>.info.json, p05_sets.txt).
+# Every document is held out from every training shard:
+#   chat / chat_reasoning: the valid/ shards of build_chat_mask_data.py (sha1 hash split; the train shards of the same
+#     build exclude them), assistant-only loss sidecar
+#   rc_qa / math_en_solutions: collect_sources.py <name>/valid (sha1 split of the context / problem id; item-level
+#     decon against the eval refs), answer-only loss sidecar
+#   if: Nemotron-Instruction-Following-Chat-v1 IF rows of its 2 % hash split (needs_legal for TRAINING; evaluation
+#     only; a later training build must keep valid_fraction 0.02), assistant-only loss sidecar
+#   lang_*: documents of one language of the held-out multilingual set (v8ml-valid/multilingual = flag-ml documents
+#     in the Megatron 998,2,0 validation part of the stage-3 views), plain full loss
+# Roots ({chat}, {collect}, {v8valid}) are given on the command line (local mirrors / build outputs).
+sets:
+  - name: chat
+    kind: merge
+    seq_length: 4096
+    target_tokens: 2000000
+    note: "general / tool / multilingual chat (chat_sft_v1 B1 B5 B6 valid), conversations <= 4095 tokens"
+    inputs:
+      - {glob: "{chat}/B1_general/*/valid/*_text_document"}
+      - {glob: "{chat}/B6_multilingual/*/valid/*_text_document"}
+      - {glob: "{chat}/B5_tools/*/valid/*_text_document", cap_tokens: 900000}
+  - name: chat_reasoning
+    kind: merge
+    seq_length: 65536
+    max_doc_tokens: 65535
+    target_tokens: 3000000
+    note: "reasoning traces (chat_sft_v1 B2 valid: nemo_v1 math / code / stem, openthoughts3), think blocks in loss"
+    inputs:
+      - {glob: "{chat}/B2_reasoning/*/valid/*_text_document", cap_tokens: 800000}
+  - name: rc_qa
+    kind: merge
+    seq_length: 4096
+    target_tokens: 2000000
+    note: "G5 public RC held out (tweetqa, qasper, cuad, tydiqa primary), ~22 % unanswerable, answer-only loss"
+    inputs:
+      - {glob: "{collect}/anneal_sources/G5/public/tweetqa/valid/shard_*_text_document"}
+      - {glob: "{collect}/anneal_sources/G5/public/qasper/valid/shard_*_text_document"}
+      - {glob: "{collect}/anneal_sources/G5/public/cuad/valid/shard_*_text_document"}
+      - {glob: "{collect}/anneal_sources/G5/public/tydiqa_primary/valid/shard_*_text_document", cap_tokens: 700000}
+  - name: math_en_solutions
+    kind: merge
+    seq_length: 4096
+    target_tokens: 2000000
+    note: "G2e held out (gsm8k train, MATH train, AQuA-RAT train; + OpenMathReasoning when built), solution-only loss"
+    inputs:
+      - {glob: "{collect}/anneal_sources/G2e/gsm8k_train/valid/shard_*_text_document"}
+      - {glob: "{collect}/anneal_sources/G2e/math_train/valid/shard_*_text_document"}
+      - {glob: "{collect}/anneal_sources/G2e/aqua_rat_train/valid/shard_*_text_document"}
+      - {glob: "{collect}/anneal_sources/G2e/omr_cot_solutions/valid/shard_*_text_document"}
+  - name: if
+    kind: merge
+    seq_length: 4096
+    target_tokens: 2000000
+    note: "verifiable-constraint IF conversations (Nemotron IF-Chat v1 IF rows, 2 % hash split), assistant-only loss"
+    inputs:
+      - {glob: "{collect}/anneal_sources/G4/if/nemo_if_chat/valid/shard_*_text_document"}
+  - {name: lang_deu, kind: language, lang: deu_Latn, source: "{v8valid}/multilingual_text_document", seq_length: 4096, target_tokens: 2000000, note: "held-out flag-ml deu_Latn documents"}
+  - {name: lang_fra, kind: language, lang: fra_Latn, source: "{v8valid}/multilingual_text_document", seq_length: 4096, target_tokens: 2000000, note: "held-out flag-ml fra_Latn documents"}
+  - {name: lang_spa, kind: language, lang: spa_Latn, source: "{v8valid}/multilingual_text_document", seq_length: 4096, target_tokens: 2000000, note: "held-out flag-ml spa_Latn documents"}
+  - {name: lang_ita, kind: language, lang: ita_Latn, source: "{v8valid}/multilingual_text_document", seq_length: 4096, target_tokens: 2000000, note: "held-out flag-ml ita_Latn documents"}
+  - {name: lang_pol, kind: language, lang: pol_Latn, source: "{v8valid}/multilingual_text_document", seq_length: 4096, target_tokens: 2000000, note: "held-out flag-ml pol_Latn documents"}
+  - {name: lang_nld, kind: language, lang: nld_Latn, source: "{v8valid}/multilingual_text_document", seq_length: 4096, target_tokens: 2000000, note: "held-out flag-ml nld_Latn documents"}
+  - {name: lang_por, kind: language, lang: por_Latn, source: "{v8valid}/multilingual_text_document", seq_length: 4096, target_tokens: 2000000, note: "held-out flag-ml por_Latn documents"}

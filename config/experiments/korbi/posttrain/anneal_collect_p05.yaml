@@ -1,0 +1,46 @@
+# @package _global_
+# P0.5 fixed validation sets (config/posttrain/anneal_collect/p05_valid.yaml; docs/nucleus_hybrid_posttraining/
+# anneal_data_collection.md §P0.5): mirror the held-out inputs that live on MN5 (chat_sft_v1 valid shards, the
+# v8ml-valid multilingual set) to the workstation, build the sets next to the collect_sources.py outputs and rsync
+# them to $DATA/v8ml-valid/p05 (size-verified). Run after the G2e / G5 / G4-if collections (anneal_collect_sources):
+#   python scripts/run_autoexp.py --local --config-name experiments/korbi/posttrain/anneal_collect_p05 --yes
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: base
+  - /sweep: none
+  - _self_
+
+aux:
+  repo: ${oc.env:PWD}
+  work: ${oc.env:ANNEAL_COLLECT_WORK,${aux.repo}/downloads/anneal_collect}
+  host: marenostrum_new
+  data: /gpfs/projects/ehpc533/users/korbip/data
+  only: ""                         # comma list of set names (default: all)
+
+backend:
+  command: >-
+    cd ${aux.repo} && mkdir -p ${aux.work}/mn5/chat_sft_v1 ${aux.work}/mn5/v8ml-valid &&
+    rsync -a --include="*/" --include="valid/*_text_document.*" --exclude="*" ${aux.host}:${aux.data}/anneal_sources/chat_sft_v1/ ${aux.work}/mn5/chat_sft_v1/ &&
+    rsync -a ${aux.host}:${aux.data}/v8ml-valid/multilingual_text_document.bin ${aux.host}:${aux.data}/v8ml-valid/multilingual_text_document.idx ${aux.host}:${aux.data}/v8ml-valid/multilingual.selection.npz ${aux.work}/mn5/v8ml-valid/ &&
+    python scripts/posttrain/anneal/collect/build_p05_valid.py --spec config/posttrain/anneal_collect/p05_valid.yaml
+    --root chat=${aux.work}/mn5/chat_sft_v1 --root collect=${aux.work}/out --root v8valid=${aux.work}/mn5/v8ml-valid
+    --out ${aux.work}/p05 --rsync-to ${aux.host}:${aux.data}/v8ml-valid/p05 --only "${aux.only}"
+
+job:
+  name: anneal_collect_p05
+  base_output_dir: ${aux.work}/runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 1800
+  state_events: []
+
+slurm:
+  template_path: templates/local_bash.sbatch   # no srun: workstation step (run_autoexp --local)
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    gres: null
+    time: "02:00:00"
+
+stage: data
