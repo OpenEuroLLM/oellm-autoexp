@@ -209,3 +209,12 @@ with bf16 weights and with the experts fake-quantized (PTQ = the same code path,
 5. Open: the post-anneal checkpoint's gap (re-run `login_q4_eval.sh` on the anneal export; chat-format data), an
    imatrix GGUF for comparison, benchmark accuracy at Q4 via the llama.cpp path (needs a 512 GB node), the overhead
    measurement on the real 84B layout.
+
+## 6. Update 2026-12-16: FP4 formats
+
+`--qat-format` also takes `nvfp4 | nvfp4m | mxfp4 | mxfp4u | mxfp4m`, bit-exact with the vLLM fork's FP4 expert
+serving (`OELLM_MOE_FP4`); details, the 84B accuracy table and serving measurements in
+[`fp4_serving.md`](fp4_serving.md). Same eval as §2: experts NVFP4 (least-squares scales) +0.0036 ± 0.0007, NVFP4
+(amax) +0.0040, MXFP4 +0.0050 .. +0.0069, next to Q4_K_M +0.0028 and sym-g128 +0.0074. The §5 recommendation changes
+in one case: if RL rollouts are served in FP4, run the trainer with the same `--qat-format` (then trainer and rollout
+policy are identical; the §5.3 mismatch disappears).
