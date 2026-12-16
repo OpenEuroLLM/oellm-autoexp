@@ -143,7 +143,10 @@ class MultiIFTask(Task):
     def grade_episode(self, rec, sample, tr):
         per_turn, failed = [], []
         for t, (turn, out) in enumerate(zip(rec["turns"], sample["turns"])):
-            p = split_reasoning(out["text"], out["finish_reason"], thinking=bool(tr.thinking))
+            text = out["text"]
+            if tr.prefill and not text.startswith(tr.prefill):  # generated before the prefill was known
+                text = tr.prefill + text
+            p = split_reasoning(text, out["finish_reason"], thinking=bool(tr.thinking))
             if not p.scorable or not p.answer.strip():
                 per_turn.append({"strict": False, "inst": [False] * len(turn["instruction_id_list"])})
                 failed += [f"t{t + 1}:{i}" for i in turn["instruction_id_list"]]
