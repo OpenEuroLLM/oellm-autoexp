@@ -274,7 +274,46 @@ def stage_tiny(a, cfg: dict, nodes: list[str], rank: int, deadline: float) -> in
     p = spawn(["python", "scripts/posttrain/infer/spec_decode_check.py", "compare", str(Path(a.work) / "tiny_none.json"),
                str(Path(a.work) / "tiny_dspark.json")], logs / "compare.log", python=True)
     p.wait()
+    if t.get("refit", True) and not STOP.is_set():
+        tiny_refit(a, cfg, drafter, logs)
     return 0
+
+
+def tiny_refit(a, cfg: dict, drafter: Path, logs: Path) -> None:
+    """Hot-swap check: server A starts with a perturbed drafter, server B with the trained one; push the trained
+    drafter into A (oellm_disk, push_drafter.py); A's greedy outputs and spec counters must then equal B's."""
+    t = cfg.get("tiny", {})
+    pert = drafter.parent / "dspark_perturbed"
+    k = str(cfg["arch"]["block_size"])
+    tool = str(HERE / "push_drafter.py")
+    p = spawn(["python", tool, "perturb", "--drafter", str(drafter), "--out", str(pert), "--scale", "0.5"],
+              logs / "perturb.log", python=True)
+    p.wait()
+    env = {"RL_VLLM_DP": "1", "RL_VLLM_PREFIX_CACHING": "0", "RL_VLLM_MAX_MODEL_LEN": "2048", "RL_VLLM_GPU_MEM": "0.3",
+           "RL_VLLM_MAX_NUM_SEQS": "16", "RL_VLLM_TRANSFER": "oellm_disk"}
+    urls = {}
+    for name, gpu, port, d in (("A", "0", 8311, pert), ("B", "1", 8312, drafter)):
+        srv = server(a.model, port, {**env, "CUDA_VISIBLE_DEVICES": gpu}, spec_args(str(d), int(k), {}),
+                     logs / f"refit_server_{name}.log")
+        urls[name] = (f"http://127.0.0.1:{port}", srv)
+    for name, (url, srv) in urls.items():
+        if not wait_server(url, srv, 1800):
+            log(f"refit check: server {name} not up")
+            return
+    meas = ["python", tool, "measure", "--prompts", t["prompts"], "--num-prompts", "16", "--max-tokens", "64",
+            "--serial"]
+
+    def measure(name: str, tag: str) -> None:
+        q = spawn(meas + ["--url", urls[name][0], "--tag", tag], logs / f"refit_measure_{tag}.log", python=True)
+        q.wait()
+
+    measure("A", "A_perturbed")
+    q = spawn(["python", tool, "push", "--url", urls["A"][0], "--drafter", str(drafter), "--sync-dir",
+               str(drafter.parent / "refit_sync")], logs / "refit_push.log", python=True)
+    q.wait()
+    measure("A", "A_pushed")
+    measure("B", "B_fresh")
+    stop_procs()
 
 
 STAGES = {"gen": stage_gen, "train": stage_train, "eval": stage_eval, "tiny": stage_tiny}
