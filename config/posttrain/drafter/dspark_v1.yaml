@@ -12,7 +12,7 @@ arch:
   block_size: 7               # anchor + 6 noise queries = 7 drafts per pass; trained with blocks of 3..7
   markov_rank: 256            # as DeepSeek's DSpark head
   swa_window: 2048            # bounded drafter KV (5 layers x 4 KV heads x 128 x bf16 = 10 KB / token, <= 2048 tokens)
-  target_layer_ids: [1, 27, 52, 78, 104]   # of 105 blocks; 104 = the last (final pre-norm hidden state)
+  target_layer_ids: [1, 26, 52, 78, 103]   # of 104 blocks; 103 = the last (its output = the final pre-norm hidden state)
   mask_token_id: 112          # <unused_99>
   draft_vocab_size: 65536     # the most frequent ids of the target's generations (+ ids 0..112), d2t
 loss: {gamma: 4.0, soft_weight: 1.0, hard_weight: 0.0, conf_weight: 0.1, chunk_rows: 1024}

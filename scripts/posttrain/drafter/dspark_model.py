@@ -50,7 +50,7 @@ class DraftArch:
     block_size: int = 7                # N: queries per draft pass = drafts per pass (anchor-first)
     markov_rank: int = 256
     swa_window: int = 2048             # 0 = full attention over the context
-    target_layer_ids: list[int] = field(default_factory=lambda: [1, 27, 52, 78, 104])
+    target_layer_ids: list[int] = field(default_factory=lambda: [1, 26, 52, 78, 103])
     mask_token_id: int = 112           # <unused_99> of the 262k agent tokenizer (a constant embedding row)
     vocab_size: int = 262144           # target vocabulary (markov_w1 rows, the shared embedding)
     draft_vocab_size: int = 65536      # 0 or = vocab_size: full vocabulary head, no d2t

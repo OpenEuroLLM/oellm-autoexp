@@ -115,6 +115,9 @@ def extraction_args(cfg: dict, model: str, shm: str) -> list[str]:
     """extract_hidden_states: aux ids = target_layer_ids + 1 (DFlash convention) and the final layer's output."""
     tcfg = json.load(open(os.path.join(model, "config.json")))
     n_layers = int(tcfg.get("num_hidden_layers") or len(tcfg["block_types"]))
+    bad = [j for j in cfg["arch"]["target_layer_ids"] if not 0 <= j < n_layers]
+    if bad:
+        raise SystemExit(f"target_layer_ids {bad} outside the target's {n_layers} layers")
     ids = sorted({j + 1 for j in cfg["arch"]["target_layer_ids"]} | {n_layers})
     spec = {"method": "extract_hidden_states", "num_speculative_tokens": 1,
             "draft_model_config": {"hf_config": {"eagle_aux_hidden_state_layer_ids": ids}}}

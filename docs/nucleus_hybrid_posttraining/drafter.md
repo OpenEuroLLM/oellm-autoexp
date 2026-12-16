@@ -283,7 +283,7 @@ we do RL/RL-like training."
 | choice | value | why |
 |---|---|---|
 | format | `Qwen3DSparkModel` checkpoint, `method: dspark` | one parallel pass for all drafts (our 262k head is the expensive part of a pass); the Markov head restores the intra-block dependency whose absence makes DFlash's acceptance collapse along the block at T > 0; the confidence head drives adaptive verification at high batch; served by the fork as is |
-| target features | aux (residual stream after layer j, mHC: stream mean) of blocks **[1, 27, 52, 78, 104]** of 105 | DFlash-style spread over depth; 104 is the last block, its output is the final pre-norm hidden state, which also gives the target's own distribution for the soft labels |
+| target features | aux (residual stream after layer j, mHC: stream mean) of blocks **[1, 26, 52, 78, 103]** of 104 | DFlash-style spread over depth; 103 is the last block, its output is the final pre-norm hidden state, which also gives the target's own distribution for the soft labels |
 | drafter state | **attention-only** (no CKDA / Engram) | vLLM's proposer gives drafters KV caches only (no mamba state); the target's hidden states already carry the long-range state; Engram n-grams sit in the target features |
 | attention | 16 heads x 128, 4 KV heads, **sliding window 2048** over the projected context, non-causal within the block | drafter KV 5 layers x 4 x 128 x 2 x bf16 = 10 KB / token, capped at 2048 tokens (20 MB / sequence) instead of growing with the 16-64k rollouts (the target's attention KV is 12 KB / token) |
 | depth / width | 5 layers, h 2048 (= target, shared embedding), MLP 6144 | DFlash's 5-layer recipe; 241 M in the body |
