@@ -1,0 +1,61 @@
+# @package _global_
+# FP4 (NVFP4 / MXFP4) expert serving + QAT measurements (docs/nucleus_hybrid_posttraining/fp4_serving.md) as a
+# LOWEST-PRIORITY pool run on the EXCLUDED nodes of the main run's host: scripts/posttrain/quant/fp4_pool.py under
+# the placement guard + yield of synthgen_run.py (--wrap: exits rc 0 unless every node is an excluded one; stops
+# when a run of priority >= 100 waits > 120 s, or on stop / preempt / host exit / signal / freeze markers).
+#
+#   R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_fp4
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+#     -C $S/config --config-name experiments/korbi/posttrain/fp4_serving_mn5 aux.tag=a aux.phases=tests,kernel,q4eval --yes
+#   # the 84B serving arms (needs the q4eval tokens for the logprob comparison):
+#   ... aux.tag=serve aux.phases=serve aux.time=04:00:00
+#
+# Phases: tests | kernel | q4eval | refit | rl | serve (fp4_pool.py --help). One node, 4 H100.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  tag: a
+  phases: tests,kernel,q4eval
+  fmt: nvfp4m                 # the FP4 format of the refit / rl phases
+  arms: fp8,nvfp4m,single_nvfp4m
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_fp4
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/fp4/${aux.tag}
+  tokens: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain_gpu_tests/int4qat/q4eval2/tokens.pt
+  guard: ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --wrap --
+  extra: ""
+  nodes: 1
+  time: "03:00:00"
+  priority: 1                 # below evals / generation (2-5); a main run (150+) is always placed first
+
+backend:
+  env:
+    REPO: ${aux.snapshot}
+  command: ${aux.py} ${aux.guard} ${aux.py} ${aux.snapshot}/scripts/posttrain/quant/fp4_pool.py --work ${aux.work} --phases ${aux.phases} --fmt ${aux.fmt} --arms ${aux.arms} --tokens ${aux.tokens} ${aux.extra}
+
+job:
+  name: fp4_${aux.tag}
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 7200
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: ${aux.priority}
+  # never retried by the pool on its own
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+
+stage: posttrain

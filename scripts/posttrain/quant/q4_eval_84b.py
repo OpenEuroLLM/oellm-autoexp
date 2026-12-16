@@ -140,6 +140,14 @@ VARIANTS = {
     "dense_shared": {"shared_up": "q4km", "shared_down": "q4km"},
     "dense_embed_head": {"embed": "q4km", "head": "q4km"},
     "dense_engram": {"engram_proj": "q4km", "engram_table": "q4km"},
+    # FP4 serving formats (fp4_serving.md): routed experts only (the vLLM OELLM_MOE_FP4 path), + shared experts
+    "exp_nvfp4": _uniform("nvfp4"),
+    "exp_nvfp4m": _uniform("nvfp4m"),
+    "exp_mxfp4": _uniform("mxfp4"),
+    "exp_mxfp4u": _uniform("mxfp4u"),
+    "exp_mxfp4m": _uniform("mxfp4m"),
+    "exp_shared_nvfp4m": {**_uniform("nvfp4m"), "shared_up": "nvfp4m", "shared_down": "nvfp4m"},
+    "dense_nvfp4m": {g: "nvfp4m" for g in ("shared_up", "shared_down", "attn", "attn_v", "ckda")},
     # the proposed release recipe: experts Q4_K_M, every other matrix Q8_0, Engram tables Q5_0
     "rec_exp_q4km_rest_q8": {**{g: "q4km" for g in EXPERT_GROUPS}, **{g: "q8_0" for g in DENSE_GROUPS},
                              "engram_table": "q5_0"},

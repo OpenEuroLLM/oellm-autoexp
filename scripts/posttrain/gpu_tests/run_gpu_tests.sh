@@ -137,6 +137,8 @@ if [[ ",$SUITES," == *",refit,"* ]]; then
     # the server's settings; the check gets them too, so the fresh server it starts runs the same kernels
     ENVS=(OELLM_TEST_VARIANT=$variant)
     [ "$variant" = vlayer_fp8 ] && ENVS+=(OELLM_MOE_FP8=w8a16 OELLM_MOE_FP8_DIRECT=1)
+    # REFIT_SERVER_ENV: more server env (word-split), e.g. OELLM_MOE_FP4=nvfp4m (fp4_serving.md)
+    ENVS+=(${REFIT_SERVER_ENV:-})
     # dp1 with CUDA graphs (the derived weight copies must be refreshed in place), dp2 eager (EP over 2 GPUs)
     for layout in "1 1 graphs" "2,3 2 eager"; do
       set -- $layout
@@ -234,6 +236,8 @@ EOF
     [[ "$MODE" == replay_* ]] && SRV_ENV=(OELLM_ROUTING_REPLAY=${MODE#replay_} OELLM_ROUTING_REPLAY_TAU=${RL_REPLAY_TAU:-0.02})
     # tldr: the untrained model writes no insight JSON; a fixed test insight exercises the hint / SFT paths
     TRAIN_ENV=(); [ "$MODE" = tldr ] && TRAIN_ENV=(MEGATRON_RL_TLDR_TEST_INSIGHT="Re-check the arithmetic.")
+    # RL_SERVER_ENV / RL_TRAIN_ARGS (word-split): e.g. OELLM_MOE_FP4=nvfp4m / --qat-format nvfp4m (fp4_serving.md)
+    SRV_ENV+=(${RL_SERVER_ENV:-})
     PID=$(start_server "$RLW/export" $RL_SERVER_GPUS $PORT $RL_SERVER_DP "$LOG.$MODE" RL_VLLM_TRANSFER=oellm_$PUSH "${SRV_ENV[@]}")
     if ! wait_health http://127.0.0.1:$PORT "$PID" "$LOG.$MODE"; then note "RL_SERVER FAIL $MODE"; stop_server "$PID"; continue; fi
     # disk: logprobs from full logits; nccl: through the Liger fused head (--rl-fused-logprobs)
@@ -269,7 +273,7 @@ EOF
       --rl-default-temperature 1.0 --rl-inference-logprobs-is-correction \
       --rl-inference-backend vllm --rl-vllm-endpoints "http://127.0.0.1:$PORT $RL_SERVER_DP" --rl-vllm-weight-sync "$PUSH" \
       --rl-vllm-sync-dir "$RLW/push_$MODE" --rl-vllm-sync-keep 4 --rl-vllm-tokenizer "$RLW/export" \
-      --rl-vllm-packed-buffer-mb 64 --moe-router-bias-update-rate 0.0 --engram-lr-mult 0.0 "${FUSED[@]}" \
+      --rl-vllm-packed-buffer-mb 64 --moe-router-bias-update-rate 0.0 --engram-lr-mult 0.0 "${FUSED[@]}" ${RL_TRAIN_ARGS:-} \
       > "$RLW/train_rl_$MODE.log" 2>&1
     RC=$?
     grep -E "vLLM weights pushed|rl/|reward" "$RLW/train_rl_$MODE.log" | tail -8
