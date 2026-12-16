@@ -82,6 +82,25 @@ def model_view(model: str, kind: str, template_override: str | None = None) -> d
             "both_eos_in_generation_config": not missing and len(eos) >= (2 if kind == "oellm" else 1)}
 
 
+def truncated_shards(model: str) -> list[str]:
+    """safetensors files shorter than their header says (a partial copy; 12-16: the shared
+    Qwen3-30B-A3B-Thinking-2507 had one, and vLLM died at load with 'incomplete metadata')."""
+    import struct
+
+    bad = []
+    for f in sorted(Path(model).glob("*.safetensors")):
+        try:
+            with f.open("rb") as fh:
+                n = struct.unpack("<Q", fh.read(8))[0]
+                hdr = json.loads(fh.read(n))
+            end = max((v["data_offsets"][1] for k, v in hdr.items() if k != "__metadata__"), default=0)
+            if 8 + n + end != f.stat().st_size:
+                bad.append(f.name)
+        except (OSError, ValueError, struct.error):
+            bad.append(f.name)
+    return bad
+
+
 def _json(p: Path) -> dict:
     try:
         return json.loads(p.read_text())
@@ -287,6 +306,10 @@ def main(argv: list[str] | None = None) -> int:
             print(shlex.join(client_argv(a, view, c, url)))
         return 0
 
+    bad = [] if a.url else truncated_shards(a.model)
+    if bad:
+        print(f"[capeval] {a.model}: truncated / unreadable shards {bad}; not starting", flush=True)
+        return 4
     if not a.no_guard:
         if not (pool_dir.is_dir() and host and rid):
             print("[capeval] not inside a pool run (AUTOEXP_POOL_DIR/HOST/RUN_ID unset): refusing", flush=True)

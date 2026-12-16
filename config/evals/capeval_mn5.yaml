@@ -20,7 +20,7 @@ models:
   - {label: amb_115000, kind: oellm, path: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_115000}
   - {label: amb_110000, kind: oellm, path: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_110000}
   - {label: qwen3_30b_a3b_thinking_2507, kind: ref, conditions: "chat,think,nothink",
-     path: /gpfs/projects/ehpc533/models/Qwen3-30B-A3B-Thinking-2507}
+     path: /gpfs/projects/ehpc533/users/korbip/models/Qwen3-30B-A3B-Thinking-2507}  # the shared copy has a truncated shard 6
   - {label: qwen3_30b_a3b_instruct_2507_fp8, kind: ref, conditions: "chat,think,nothink",
      path: /gpfs/projects/ehpc533/models/Qwen3-30B-A3B-Instruct-2507-FP8}
   - {label: qwen3_5_35b_a3b, kind: ref, conditions: "chat,think,nothink",

@@ -229,3 +229,15 @@ def test_taxonomy_classify_and_allocate():
     alloc = ft.allocate({"truncation": 2.0, "loop": 1.0, "wrong_answer": 0.0}, cfg, 1e8)
     assert alloc["wrong_answer"] == 0 and alloc["truncation"] > alloc["loop"] >= 5e6
     assert alloc["truncation"] <= cfg["classes"]["truncation"]["max_tokens"]
+
+
+def test_truncated_shards(tmp_path):
+    import struct
+
+    import capeval_run as cr
+
+    hdr = json.dumps({"w": {"dtype": "F32", "shape": [2], "data_offsets": [0, 8]}}).encode()
+    good = struct.pack("<Q", len(hdr)) + hdr + b"\0" * 8
+    (tmp_path / "a.safetensors").write_bytes(good)
+    (tmp_path / "b.safetensors").write_bytes(good[:-3])
+    assert cr.truncated_shards(str(tmp_path)) == ["b.safetensors"]
