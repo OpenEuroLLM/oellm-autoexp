@@ -29,11 +29,20 @@ Model (table):
   epochs         = sampled / unique (base sources: per source, the max per group is shown)
   needed unique  = sampled over the whole scenario (phases summed) / the component's epoch cap
   GPU-h          = tokens / 1e9 x gpu_h_per_btok (71 on the 84B, cooldown_schedule.md); per 1B supervised tokens.
+  masked views   = a phase's `masked_views` moves base sources (G4's ChatML SFT sets) OUT of their group into CH as
+                   assistant-only-loss views "CHv:<source>" (no double counting: the group loses their base weight,
+                   its freed share goes to the other non-fixed groups pro rata; CH_v8_sft_masked, the same documents,
+                   is dropped). Unique / loss tokens per view from the g4_chat_audit.py report (`audit`), cap
+                   `masked_view_cap`; the views take `fraction` of CH, split by base weight or by usable tokens.
+  generation     = per component of `generation.cost` (generated teacher tokens per kept token): the gap (needed
+                   unique - exists) x ratio -> GPU-h at the measured teacher speed (x prefill factor) and days on
+                   `generation.servers` servers.
 """
 
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import glob
 import json
 import os
@@ -53,6 +62,15 @@ import build_anneal_mix as bam  # noqa: E402
 
 # ------------------------------------------------------------------------------------------------ typed config
 @dataclass
+class MaskedViews:
+    fraction: float                               # of the CH group taken by the masked views
+    sources: list = field(default_factory=list)   # base sources; or one of the selectors below
+    select: str = ""                              # chatml_clean | chatml_all (from the audit; ChatML tokens >= 50 %)
+    split: str = "weight"                         # weight (base weight) | tokens (usable masked tokens)
+    exclude: list = field(default_factory=list)   # sources never moved (e.g. benchmark-derived P3)
+
+
+@dataclass
 class Phase:
     name: str
     frac: float                                   # of the scenario's tokens
@@ -60,6 +78,18 @@ class Phase:
     shares: dict = field(default_factory=dict)    # ... and / or absolute group shares on top (e.g. {CH: 0.02, G5: 0.02})
     extra_fractions: dict = field(default_factory=dict)
     extras: list = field(default_factory=list)    # groups whose extras are planned in (default: groups with share > 0)
+    masked_views: dict = field(default_factory=dict)   # -> MaskedViews (empty: none)
+    nodes: int = 0                                # informational (schedules): nodes the phase trains on
+
+
+@dataclass
+class Generation:
+    tok_s_per_server: float = 6304.0              # DS-V4.1-Flash + DSpark, 2 nodes (teacher_speed_mn5.md)
+    gpus_per_server: int = 8
+    servers: int = 64
+    prefill_factor: float = 1.2                   # uncached prefill on top of decode (tool_traces.md §7 rule)
+    cost: dict = field(default_factory=dict)      # component label -> generated teacher tokens per kept token
+    scenarios: list = field(default_factory=list)  # scenarios of the budget table (default: non-reference)
 
 
 @dataclass
@@ -83,6 +113,9 @@ class LedgerConfig:
     scenarios: list = field(default_factory=list)
     path_map: list = field(default_factory=list)
     max_cpu_s: float = 240.0
+    audit: str = ""                                      # g4_chat_audit.py report JSON (masked views)
+    masked_view_cap: float = 2.0
+    generation: dict = field(default_factory=dict)       # -> Generation
 
     @staticmethod
     def load(path: str) -> "LedgerConfig":
@@ -97,16 +130,26 @@ class LedgerConfig:
             for p in phases:       # YAML 1.1 reads 2.0e12 (no sign in the exponent) as a string
                 p.frac = float(p.frac)
                 p.shares = {k: float(v) for k, v in p.shares.items()}
+                p.extra_fractions = {k: float(v) for k, v in p.extra_fractions.items()}
+                if p.masked_views:
+                    p.masked_views = MaskedViews(**p.masked_views)
+                    p.masked_views.fraction = float(p.masked_views.fraction)
+                    assert p.masked_views.split in ("weight", "tokens"), p.masked_views.split
+                    assert p.masked_views.sources or p.masked_views.select in ("chatml_clean", "chatml_all"), \
+                        f"scenario {s['name']}: masked_views needs sources or select"
             s["tokens"] = float(s["tokens"])
             if abs(sum(p.frac for p in phases) - 1) > 1e-9:
                 raise SystemExit(f"scenario {s['name']}: phase fractions sum to {sum(p.frac for p in phases)}")
             scen.append(Scenario(phases=phases, **s))
         d["scenarios"] = scen
+        if d.get("generation"):
+            d["generation"] = Generation(**d["generation"])
         cfg = LedgerConfig(**d)
         cfg.gpu_h_per_btok, cfg.max_cpu_s = float(cfg.gpu_h_per_btok), float(cfg.max_cpu_s)
-        for p in ("spec", "inventory"):
+        cfg.masked_view_cap = float(cfg.masked_view_cap)
+        for p in ("spec", "inventory", "audit"):
             v = getattr(cfg, p)
-            if not os.path.isabs(v):
+            if v and not os.path.isabs(v):
                 setattr(cfg, p, os.path.join(ROOT, v))
         assert cfg.packing in ("plan", "plain"), cfg.packing
         return cfg
@@ -235,10 +278,56 @@ def phase_group_shares(spec: bam.Spec, inv: Inventory, ph: Phase) -> OrderedDict
     return bam.arm_group_shares(spec, ref, arm)
 
 
+VIEW = "CHv:"          # prefix of a masked view's extra name
+
+
+def load_audit(cfg: LedgerConfig, inv: Inventory) -> dict:
+    """The audit's per-source results; adds every source's masked view to the inventory as an extra of CH."""
+    if not cfg.audit:
+        return {}
+    a = json.load(open(cfg.audit))["sources"]
+    for s, r in a.items():
+        inv.extra[VIEW + s] = {"group": "CH", "tokens": int(r["masked_tokens"]), "loss": int(r["loss_tokens"]),
+                               "docs": 0, "datasets": {}}
+    return a
+
+
+def moved_sources(mv: MaskedViews, audit: dict, inv: Inventory) -> list[str]:
+    if mv.sources:
+        out = list(mv.sources)
+    else:
+        out = [s for s, r in audit.items() if r["chat_tok"] >= 0.5 and (mv.select == "chatml_all" or r["clean"])]
+    out = [s for s in out if s in inv.src_group and s not in set(mv.exclude)]
+    missing = [s for s in out if VIEW + s not in inv.extra]
+    if missing:
+        raise SystemExit(f"masked views without audit data: {missing}")
+    return sorted(out)
+
+
+def apply_masked_views(spec: bam.Spec, inv: Inventory, ph: Phase, shares: OrderedDict, moved: list[str]) -> OrderedDict:
+    """Moved sources leave their base group; the freed share goes to the other non-fixed groups pro rata."""
+    shares = OrderedDict(shares)
+    freed = 0.0
+    for g in {inv.src_group[s] for s in moved}:
+        srcs = [s for s in inv.src_group if inv.src_group[s] == g]
+        w = sum(inv.base_w[s] for s in srcs)
+        wm = sum(inv.base_w[s] for s in moved if inv.src_group[s] == g)
+        cut = shares.get(g, 0.0) * (wm / w if w else 0.0)
+        shares[g] -= cut
+        freed += cut
+    fixed = set(spec.fixed) | set(ph.shares)
+    adj = [g for g, v in shares.items() if g not in fixed and v > 0]
+    tot = sum(shares[g] for g in adj)
+    for g in adj:
+        shares[g] += freed * shares[g] / tot
+    return shares
+
+
 def ledger(cfg: LedgerConfig, inv: Inventory) -> dict:
     spec = bam.Spec(cfg.spec)
     ret = cfg.retention.get(cfg.packing, {})
     out = {"scenarios": [], "components": {}, "inventory_updated": inv.updated, "packing": cfg.packing}
+    audit = load_audit(cfg, inv)
 
     def loss_frac(name: str, g: str) -> float:
         e = inv.extra.get(name)
@@ -260,6 +349,9 @@ def ledger(cfg: LedgerConfig, inv: Inventory) -> dict:
         for ph in sc.phases:
             T = sc.tokens * ph.frac
             shares = phase_group_shares(spec, inv, ph)
+            moved = moved_sources(ph.masked_views, audit, inv) if ph.masked_views else []
+            if moved:
+                shares = apply_masked_views(spec, inv, ph, shares, moved)
             arm = spec.arms.get(ph.arm, {}) if ph.arm else {}
             over = {**(arm.get("extra_fractions") or {}), **ph.extra_fractions}
             if ph.extras:
@@ -271,7 +363,8 @@ def ledger(cfg: LedgerConfig, inv: Inventory) -> dict:
                 use_extras = set(arm.get("extras", [g for g in spec.groups
                                                     if (g in named and abs(shares[g] - ref.get(g, 0.0)) > 1e-12)
                                                     or (g in spec.default_shares and shares[g] > 0)]))
-            P = {"name": ph.name, "frac": ph.frac, "tokens": T, "shares": dict(shares), "groups": {}}
+            P = {"name": ph.name, "frac": ph.frac, "tokens": T, "shares": dict(shares), "groups": {},
+                 "nodes": ph.nodes, "moved": moved}
             sup_tot = kept_tot = 0.0
             for g, gs in shares.items():
                 if gs <= 0:
@@ -279,7 +372,16 @@ def ledger(cfg: LedgerConfig, inv: Inventory) -> dict:
                 gd = spec.groups[g]
                 ext = [(e["name"], float(over.get(e["name"], e["group_fraction"])))
                        for e in (gd.get("extra") or [])] if g in use_extras else []
-                srcs = [s for s in inv.src_group if inv.src_group[s] == g]
+                if g == "CH" and moved:
+                    # the views replace CH_v8_sft_masked (the same documents) and take `fraction` of CH
+                    mv = ph.masked_views
+                    ext = [(n, f) for n, f in ext if n != "CH_v8_sft_masked" and f > 0]
+                    fe = sum(f for _, f in ext)
+                    ext = [(n, (1 - mv.fraction) * f / fe) for n, f in ext] if fe else []
+                    wv = {s: (inv.base_w[s] if mv.split == "weight" else inv.extra[VIEW + s]["tokens"]) for s in moved}
+                    tw = sum(wv.values())
+                    ext += [(VIEW + s, (mv.fraction if fe else 1.0) * wv[s] / tw) for s in moved]
+                srcs = [s for s in inv.src_group if inv.src_group[s] == g and s not in moved]
                 ext_frac = sum(f for _, f in ext)
                 base_frac = (1.0 - ext_frac) if srcs else 0.0
                 planned = {n: (f if srcs else f / ext_frac) for n, f in ext} if ext_frac else {}
@@ -334,9 +436,12 @@ def ledger(cfg: LedgerConfig, inv: Inventory) -> dict:
             ep = v / inv.src_tokens[s] if inv.src_tokens[s] else float("inf")
             if ep > S["max_base_epochs"].get(g, (0, ""))[0]:
                 S["max_base_epochs"][g] = (ep, s)
+        vw = {n: v / inv.extra[n]["tokens"] for n, v in S["extra_sampled"].items()
+              if n.startswith(VIEW) and inv.extra[n]["tokens"]}
+        S["max_view_epochs"] = max(((e, n) for n, e in vw.items()), default=None)
         S["needs"] = {}
         for n, v in S["extra_sampled"].items():
-            cap = spec.extra_cap.get(n) or 1.0
+            cap = cfg.masked_view_cap if n.startswith(VIEW) else (spec.extra_cap.get(n) or 1.0)
             have = inv.extra.get(n, {}).get("tokens", 0)
             S["needs"][n] = {"sampled": v, "cap": cap, "needed_unique": v / cap, "exists": have,
                              "gap": max(0.0, v / cap - have)}
@@ -373,6 +478,7 @@ def markdown(cfg: LedgerConfig, L: dict, inv: Inventory) -> str:
     out.append("| component | cap | exists | " + " | ".join(names) + " |")
     out.append("|---|---:|---:|" + "---:|" * len(names))
     for label, members in comps.items():
+        members = expand_members(members, inv)
         have = sum(inv.extra.get(m, {}).get("tokens", 0) for m in members)
         caps = {L["scenarios"][0]["needs"].get(m, {}).get("cap") for m in members} if L["scenarios"] else set()
         cells = []
@@ -393,10 +499,81 @@ def markdown(cfg: LedgerConfig, L: dict, inv: Inventory) -> str:
                 cells.append("–" if not Gd else f"{100 * Gd['share']:.1f} % · {B(Gd['sampled'])} / {B(Gd['supervised'])}")
             out.append(f"| {S['name']} / {p['name']} | {B(p['tokens'])} | " + " | ".join(cells) +
                        f" | {B(p['supervised'])} | {p['gpu_h_per_b_sup']:.1f} |")
+    mv = [S for S in L["scenarios"] if any(p.get("moved") for p in S["phases"])]
+    if mv:
+        out.append("\nMasked G4 views (moved out of G4 into CH; sampled B / unique B = epochs):\n")
+        for S in mv:
+            moved = sorted({m for p in S["phases"] for m in p.get("moved", [])})
+            cells = []
+            for m in moved:
+                n = VIEW + m
+                u = inv.extra[n]["tokens"]
+                smp = S["extra_sampled"].get(n, 0.0)
+                cells.append(f"{m} {B(smp)}/{B(u)} = {smp / u if u else float('inf'):.2f}x")
+            out.append(f"- {S['name']}: " + "; ".join(cells))
+    out += generation_markdown(cfg, L.get("generation", {}))
     out.append("\nEffective epochs of the base groups' most-repeated source per scenario: " + "; ".join(
         f"{S['name']}: " + ", ".join(f"{g} {ep:.3f} ({s})" for g, (ep, s) in sorted(S["max_base_epochs"].items()))
         for S in L["scenarios"] if not S["reference"]) + ".")
     return "\n".join(out) + "\n"
+
+
+def expand_members(members: list, inv: Inventory) -> list[str]:
+    """Component members; shell patterns (e.g. "CHv:*") match the inventory's extras."""
+    out: list[str] = []
+    for m in members:
+        out += sorted(n for n in inv.extra if fnmatch.fnmatchcase(n, m)) if any(c in m for c in "*?[") else [m]
+    return out
+
+
+def generation_budget(cfg: LedgerConfig, L: dict, inv: Inventory) -> dict:
+    """Per scenario and component of generation.cost: the unique-token gap and what generating it costs."""
+    G = cfg.generation
+    if not G or not G.cost:
+        return {}
+    gph = G.gpus_per_server * 1e9 / G.tok_s_per_server / 3600 * G.prefill_factor   # GPU-h per 1B generated
+    fleet_per_day = G.servers * G.tok_s_per_server * 86400 / G.prefill_factor       # generated tokens per day
+    names = G.scenarios or [S["name"] for S in L["scenarios"] if not S["reference"]]
+    out = {"gpu_h_per_b_generated": gph, "fleet_generated_per_day": fleet_per_day, "scenarios": {}}
+    for S in L["scenarios"]:
+        if S["name"] not in names:
+            continue
+        rows, tot = {}, {"gap": 0.0, "generated": 0.0, "gpu_h": 0.0}
+        for label, ratio in G.cost.items():
+            members = expand_members(cfg.components.get(label, [label]), inv)
+            have = sum(inv.extra.get(m, {}).get("tokens", 0) for m in members)
+            need = sum(S["needs"].get(m, {}).get("needed_unique", 0.0) for m in members)
+            gap = sum(S["needs"].get(m, {}).get("gap", 0.0) for m in members)     # per member: no netting
+            gen = gap * float(ratio)
+            r = {"need": need, "have": have, "gap": gap, "ratio": float(ratio), "generated": gen,
+                 "gpu_h": gen / 1e9 * gph, "fleet_days": gen / fleet_per_day}
+            rows[label] = r
+            for k in tot:
+                tot[k] += r[k]
+        tot["fleet_days"] = tot["generated"] / fleet_per_day
+        out["scenarios"][S["name"]] = {"rows": rows, "total": tot}
+    return out
+
+
+def generation_markdown(cfg: LedgerConfig, gb: dict) -> list[str]:
+    if not gb:
+        return []
+    G = cfg.generation
+    out = [f"\nGeneration budget (gap = needed unique - exists, B; generated = gap x generated-per-kept; "
+           f"{gb['gpu_h_per_b_generated']:.0f} GPU-h per 1B generated = {G.gpus_per_server} GPUs / "
+           f"{G.tok_s_per_server:,.0f} tok/s per server x {G.prefill_factor:g} prefill; fleet = {G.servers} servers = "
+           f"{gb['fleet_generated_per_day'] / 1e9:.1f} B generated per day):\n"]
+    for name, d in gb["scenarios"].items():
+        out.append(f"**{name}**\n")
+        out.append("| component | needed | exists | gap | generated / kept | generated | GPU-h | fleet days |")
+        out.append("|---|---:|---:|---:|---:|---:|---:|---:|")
+        for label, r in d["rows"].items():
+            out.append(f"| {label} | {B(r['need'])} | {B(r['have'])} | {B(r['gap'])} | {r['ratio']:.2f} | "
+                       f"{B(r['generated'])} | {r['gpu_h']:,.0f} | {r['fleet_days']:.1f} |")
+        t = d["total"]
+        out.append(f"| **total** | | | **{B(t['gap'])}** | | **{B(t['generated'])}** | **{t['gpu_h']:,.0f}** | "
+                   f"**{t['fleet_days']:.1f}** |\n")
+    return out
 
 
 def spec_groups(L: dict) -> list[str]:
@@ -412,6 +589,7 @@ def spec_groups(L: dict) -> list[str]:
 def table(cfg: LedgerConfig, inventory: str, out_md: str, out_json: str) -> int:
     inv = Inventory(inventory or cfg.inventory)
     L = ledger(cfg, inv)
+    L["generation"] = generation_budget(cfg, L, inv)
     md = markdown(cfg, L, inv)
     if out_md:
         bam.write_atomic(out_md, md)

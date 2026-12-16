@@ -76,3 +76,55 @@ def test_scan_and_ledger(tree, tmp_path):
     assert ramp["chat_sampled"] == pytest.approx(200.0)
     md = tl.markdown(cfg, L, inv)
     assert "| chat |" in md and "**" in md
+
+
+def test_masked_views_move_sources_and_generation_budget(tree, tmp_path):
+    """A phase's masked_views moves a base source out of its group into CH (no double counting): the group loses its
+    base weight, the freed share goes to the other non-fixed groups pro rata, the view takes `fraction` of CH."""
+    tmp, spec = tree
+    d = yaml.safe_load(spec.read_text())
+    _write_idx(str(tmp / "data" / "chat" / "B1" / "x" / "s_0000_text_document"), 60)
+    d["groups"]["CH"] = {"sources": {}, "max_epochs": 2.0, "extra": [
+        {"name": "B1", "glob": "chat/B1/*/*_text_document.idx", "group_fraction": 0.5},
+        {"name": "B2", "glob": "chat/B2/*/*_text_document.idx", "group_fraction": 0.5, "todo": "data"},
+        {"name": "CH_v8_sft_masked", "glob": "v8m/s3", "group_fraction": 0.3, "todo": "data"}]}
+    d["fixed"] = ["G7", "CH"]
+    spec.write_text(yaml.safe_dump(d))
+    audit = tmp / "audit.json"
+    audit.write_text(json.dumps({"sources": {
+        "webB": {"chat_tok": 0.9, "clean": True, "masked_tokens": 150.0, "loss_tokens": 60.0},
+        "webA": {"chat_tok": 0.1, "clean": True, "masked_tokens": 5.0, "loss_tokens": 1.0}}}))
+    cfg_path = _cfg(tmp, spec, [
+        {"name": "mv", "tokens": 1000.0, "phases": [{
+            "name": "all", "frac": 1.0, "shares": {"CH": 0.2}, "extras": ["CH"],
+            "extra_fractions": {"CH_v8_sft_masked": 0.0},
+            "masked_views": {"fraction": 0.5, "select": "chatml_clean"}}]}],
+        audit=str(audit), masked_view_cap=2.0,
+        components={"chat": ["B1", "B2"], "views": ["CHv:*"]},
+        generation={"tok_s_per_server": 1000.0, "gpus_per_server": 8, "servers": 2, "prefill_factor": 1.0,
+                    "cost": {"chat": 2.0}})
+    cfg = tl.LedgerConfig.load(cfg_path)
+    assert tl.scan(cfg) == 0
+    inv = tl.Inventory(cfg.inventory)
+    L = tl.ledger(cfg, inv)
+    p = L["scenarios"][0]["phases"][0]
+    assert p["moved"] == ["webB"]                                    # webA is < 50 % ChatML
+    sh = p["shares"]
+    # base G1 .5 G2 .1 G3 .2 G6 .2 -> x0.8 (CH .2) -> webB's 20/50 of G1 (.16) moved -> redistributed pro rata
+    assert sh["G1"] == pytest.approx(0.30) and sh["G2"] == pytest.approx(0.10) and sh["G3"] == pytest.approx(0.20)
+    assert sh["CH"] == pytest.approx(0.20) and sum(sh.values()) == pytest.approx(1.0)
+    assert set(p["groups"]["G1"]["base"]) == {"webA"}                 # no double counting
+    ch = p["groups"]["CH"]["extras"]
+    assert "CH_v8_sft_masked" not in ch
+    assert ch["CHv:webB"]["sampled"] == pytest.approx(100.0) and ch["B1"]["sampled"] == pytest.approx(50.0)
+    assert ch["CHv:webB"]["supervised"] == pytest.approx(100.0 * 60 / 150)
+    S = L["scenarios"][0]
+    assert S["needs"]["CHv:webB"]["needed_unique"] == pytest.approx(50.0)
+    gb = tl.generation_budget(cfg, L, inv)
+    r = gb["scenarios"]["mv"]["rows"]["chat"]
+    # B1: 25 needed / 60 exist (no gap), B2: 25 needed / 0 exist -> gap 25 (per member, no netting)
+    assert r["gap"] == pytest.approx(25.0) and r["generated"] == pytest.approx(50.0)
+    assert gb["gpu_h_per_b_generated"] == pytest.approx(8 * 1e9 / 1000 / 3600)
+    L["generation"] = gb
+    md = tl.markdown(cfg, L, inv)
+    assert "Masked G4 views" in md and "Generation budget" in md and "| views |" in md
