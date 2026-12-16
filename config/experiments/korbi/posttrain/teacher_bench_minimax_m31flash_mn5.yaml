@@ -22,6 +22,8 @@ aux:
   repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces
   py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
   script: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces/scripts/posttrain/traces/pool_teacher.py
+  # placement guard + yield (synthgen_mn5.md §1): exits rc 0 unless every node is an excluded one
+  guard: ${aux.repo}/scripts/posttrain/traces/synthgen_run.py --wrap --
   nodes: 2
   time: "08:00:00"
   levels: "8,32,64"
@@ -29,7 +31,7 @@ aux:
   tag: bench_minimax_m31flash
 
 backend:
-  command: ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout} --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
+  command: ${aux.py} ${aux.guard} ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout} --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
 
 job:
   name: teacher_bench_minimax_m31flash
@@ -38,7 +40,7 @@ job:
   est_step_time_s: 5400
   metadata:
     pool_use_excluded_nodes: true
-    pool_priority: 500
+    pool_priority: 3          # low: below the eval runs (<= 5); a main run (150+) is always placed first
   state_events: []
 
 slurm:

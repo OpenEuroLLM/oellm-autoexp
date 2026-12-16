@@ -28,6 +28,8 @@ aux:
   synth: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces/config/posttrain/traces/synth_v0.yaml
   items: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0
   script: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_ptraces/scripts/posttrain/traces/pool_teacher.py
+  # placement guard + yield (synthgen_mn5.md §1): exits rc 0 unless every node is an excluded one
+  guard: ${aux.repo}/scripts/posttrain/traces/synthgen_run.py --wrap --
   nodes: 2
   time: "10:00:00"
   # first-batch sizes per generator (pool_teacher.py GENERATORS holds the same defaults)
@@ -55,7 +57,7 @@ backend:
     SPEC: ${aux.spec}
     EXTRA_ARGS: ${aux.extra}
     CONC: "192"             # in-flight requests per generator batch (server allows max-num-seqs 512)
-  command: ${aux.py} ${aux.script} generate --teacher ${aux.teacher} --engine ${aux.engine} --work ${aux.work} --port ${aux.port} --config ${aux.synth} --items ${aux.items} --n-nothink ${aux.n_nothink} --n-bridge ${aux.n_bridge} --n-mtif ${aux.n_mtif} --n-safety ${aux.n_safety} --n-identity ${aux.n_identity} --n-levels ${aux.n_levels} --n-chat ${aux.n_chat} --engram-across-dp
+  command: ${aux.py} ${aux.guard} ${aux.py} ${aux.script} generate --teacher ${aux.teacher} --engine ${aux.engine} --work ${aux.work} --port ${aux.port} --config ${aux.synth} --items ${aux.items} --n-nothink ${aux.n_nothink} --n-bridge ${aux.n_bridge} --n-mtif ${aux.n_mtif} --n-safety ${aux.n_safety} --n-identity ${aux.n_identity} --n-levels ${aux.n_levels} --n-chat ${aux.n_chat} --engram-across-dp
 
 job:
   name: synth_gen_${aux.teacher}
@@ -64,7 +66,7 @@ job:
   est_step_time_s: 7200
   metadata:
     pool_use_excluded_nodes: true
-    pool_priority: 500
+    pool_priority: 3          # low: below the eval runs (<= 5); a main run (150+) is always placed first
   # a failed generation is not resumed on its own: the generator outputs are resumable, so re-enqueue
   state_events: []
 
