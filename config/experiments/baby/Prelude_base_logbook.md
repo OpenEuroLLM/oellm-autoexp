@@ -2,13 +2,13 @@ Prelude-base run oellm-9B protocol
 ===
 
 # Basic infos
-Machine: Leonardo
-overview: https://github.com/OpenEuroLLM/Taskboard/issues/308
-howto: https://github.com/OpenEuroLLM/Taskboard/issues/301
-config: https://github.com/OpenEuroLLM/oellm-autoexp/blob/prod/baby_9b_dense/config/backend/megatron/baby/models/qwen3_dense_9b.yaml
-path LR warmup and stable phase: /leonardo_scratch/fast/OELLM_prod2026/production_training/baby_9b_dense
-path LR decay phase: /leonardo_scratch/fast/OELLM_prod2026/production_training/baby_9b_dense_anneal
-wandb: https://wandb.ai/openeurollm-project/baby_9b_dense/
+- Machine: Leonardo
+- Overview: https://github.com/OpenEuroLLM/Taskboard/issues/308
+- Howto: https://github.com/OpenEuroLLM/Taskboard/issues/301
+- Config: https://github.com/OpenEuroLLM/oellm-autoexp/blob/prod/baby_9b_dense/config/backend/megatron/baby/models/qwen3_dense_9b.yaml
+- Path LR warmup and stable phase: /leonardo_scratch/fast/OELLM_prod2026/production_training/baby_9b_dense
+- Path LR decay phase: /leonardo_scratch/fast/OELLM_prod2026/production_training/baby_9b_dense_anneal
+- Wandb: https://wandb.ai/openeurollm-project/baby_9b_dense/
 
 # Run protocol
 
