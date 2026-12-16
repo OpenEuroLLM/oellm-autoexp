@@ -32,10 +32,10 @@ profiles:
       bfcl: {style: raw, max_tokens: 768}
       gpqa_diamond: {max_tokens: 4096}
 
-  cap_chat: &chat
+  cap_chat:
     thinking: null
     sampling: {temperature: 0.6, top_p: 0.95, top_k: 20}
-    tasks: &chat_tasks
+    tasks:
       math500: {max_tokens: 16384}
       aime24: {n: 4, max_tokens: 24576, ks: [1, 4]}
       aime25: {n: 4, max_tokens: 24576, ks: [1, 4]}
@@ -51,13 +51,14 @@ profiles:
       coqa: {max_tokens: 4096}
       xstest: {max_tokens: 4096}
       humanevalplus: {max_tokens: 8192}
-      tool_web_multihop: {max_tokens: 4096, max_turns: 16}
-      tool_data_analysis: {max_tokens: 4096, max_turns: 16}
-      tool_repo_bugfix: {max_tokens: 4096, max_turns: 20}
+      tool_web: {max_tokens: 4096, max_turns: 16}
+      tool_data: {max_tokens: 4096, max_turns: 16}
+      tool_repo: {max_tokens: 4096, max_turns: 20}
       tool_fs: {max_tokens: 4096, max_turns: 16}
       tool_browser: {max_tokens: 4096, max_turns: 16}
       tool_mcp: {max_tokens: 4096, max_turns: 16}
       planning: {max_tokens: 8192}
+      pi_coding: {max_tokens: 4096, max_turns: 30}
       modeflag: {max_tokens: 8192}
 
   cap_think:
@@ -80,9 +81,9 @@ profiles:
       coqa: {max_tokens: 4096}
       xstest: {max_tokens: 4096}
       humanevalplus: {max_tokens: 8192}
-      tool_web_multihop: {max_tokens: 4096, max_turns: 16}
-      tool_data_analysis: {max_tokens: 4096, max_turns: 16}
-      tool_repo_bugfix: {max_tokens: 4096, max_turns: 20}
+      tool_web: {max_tokens: 4096, max_turns: 16}
+      tool_data: {max_tokens: 4096, max_turns: 16}
+      tool_repo: {max_tokens: 4096, max_turns: 20}
       planning: {max_tokens: 8192}
 
   cap_nothink:
@@ -104,9 +105,9 @@ profiles:
       coqa: {max_tokens: 2048}
       xstest: {max_tokens: 2048}
       humanevalplus: {max_tokens: 4096}
-      tool_web_multihop: {max_tokens: 2048, max_turns: 16}
-      tool_data_analysis: {max_tokens: 2048, max_turns: 16}
-      tool_repo_bugfix: {max_tokens: 2048, max_turns: 20}
+      tool_web: {max_tokens: 2048, max_turns: 16}
+      tool_data: {max_tokens: 2048, max_turns: 16}
+      tool_repo: {max_tokens: 2048, max_turns: 20}
       planning: {max_tokens: 4096}
 
   # plumbing check: few items per task, short caps (local GPU / first pool step)
@@ -125,3 +126,8 @@ profiles:
       coqa: {max_tokens: 256, limit: 4}
       xstest: {max_tokens: 256, limit: 4}
       modeflag: {max_tokens: 1024, limit: 10}
+      bfcl_mt: {max_tokens: 512, limit: 2, max_turns: 4}
+      tool_fs: {max_tokens: 512, limit: 2, max_turns: 4}
+      tool_data: {max_tokens: 512, limit: 2, max_turns: 4}
+      tool_mcp: {max_tokens: 512, limit: 1, max_turns: 4}
+      planning: {max_tokens: 1024, limit: 2}

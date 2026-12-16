@@ -193,9 +193,9 @@ capabilities:
   livecodebench: thinking
   bfcl: tool_use
   bfcl_mt: tool_use
-  tool_web_multihop: tool_use
-  tool_data_analysis: tool_use
-  tool_repo_bugfix: tool_use
+  tool_web: tool_use
+  tool_data: tool_use
+  tool_repo: tool_use
   tool_fs: tool_use
   tool_browser: tool_use
   tool_mcp: tool_use

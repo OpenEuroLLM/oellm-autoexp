@@ -41,7 +41,7 @@ REASONING_TASKS = {"math500", "aime24", "aime25", "gsm8k", "mgsm", "mgsm_fewshot
                    "humanevalplus", "mbppplus", "livecodebench"}
 IF_TASKS = {"ifeval", "ifbench", "multiif"}
 RC_TASKS = {"squad2", "coqa"}
-TOOL_TASKS = {"bfcl", "bfcl_mt", "tool_web_multihop", "tool_data_analysis", "tool_repo_bugfix", "tool_fs",
+TOOL_TASKS = {"bfcl", "bfcl_mt", "tool_web", "tool_data", "tool_repo", "tool_fs",
               "tool_browser", "tool_mcp", "pi_coding"}
 
 
