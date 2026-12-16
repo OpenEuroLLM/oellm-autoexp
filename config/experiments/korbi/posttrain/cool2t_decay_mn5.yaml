@@ -1,0 +1,84 @@
+# @package _global_
+# The main run's 2T cooldown with ~20 % masked chat / agentic data (user 2026-12-16; plan:
+# docs/nucleus_hybrid_posttraining/cooldown_2t_plan.md). RENDER / DRY-RUN ONLY: the decay start, the mixes and the
+# schedule are the user's decisions; nothing here is enqueued.
+#
+# = anneal_main_decay_mn5 (the main run's own config, job name, ckpt tree, priority 150, 1-sqrt WSD to 0 + online
+# 1-sqrt weight average) with a 2T decay counted FROM the start (not to a fixed 10T end) and up to three data phases:
+#   aux.schedule=genfirst  (schedule A, recommended): all data generated before the decay; 256 nodes throughout.
+#       phases: early (anneal_mix, t/T 0-0.70)  -> late (late_mix, 0.70-1)
+#   aux.schedule=ramp128   (schedule B): the decay starts on 128 nodes with a low-chat mix while the other 128 nodes
+#       generate; at switch_it the run moves to 256 nodes with the full early mix.
+#       phases: p1 (p1_mix, 128 nodes, 0-switch_frac) -> early (anneal_mix, 256) -> late (late_mix, 256)
+# Each phase is a new blend (= a new dataset, data position 0, sized (next start - start) x 1024 samples) and its own
+# enqueue: aux.phase=<k> trains to the next phase start, saves and exits (exit_interval), the next phase is enqueued
+# from the same snapshot with aux.phase=<k+1> (and, for schedule B's p1 -> early, the 256-node pool record).
+# The lr schedule is iteration-based: node-count changes and phase changes do not touch it.
+#
+# Node-count changes keep the data order: the main run already trains with the reference-layout sampler at the
+# 128-node layout (data_sampler_reference_dp_size 512, micro batch 1; anneal_final_mn5 sets both), gbs 1024 x 64k:
+#   256 nodes = dp 1024, 1 micro-batch / step (17.0 s/step on 2026-12-16)
+#   128 nodes = dp 512 = the reference layout, 2 micro-batches / step (31.1 s vs 15.9 s at 256 on 11-26: x1.95)
+# Do NOT change the reference flags (dp 1024 would reorder every phase's data).
+#
+#   cd $R/autoexp_<snapshot> && scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor --replace \
+#       --monitor-state-dir $R/pool_state --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/<main pool> \
+#       --config-name experiments/korbi/posttrain/cool2t_decay_mn5 --yes aux.schedule=genfirst aux.decay_start=<it> \
+#       aux.anneal_mix=<early> aux.late_mix=<late> aux.phase=1
+# Local render: run_autoexp.py --dry-run --dry-run-root <scratch>/dry --no-monitor --config-name ... (same overrides)
+defaults:
+  - anneal_main_decay_mn5
+  - _self_
+
+aux:
+  suite: cool2t
+  arm: main
+  schedule: genfirst                  # genfirst | ramp128
+  # [user] the persistent main-run save the decay starts from. Placeholders: genfirst = the constant phase runs on
+  # on 128 nodes for ~8 days of generation (~21k steps at 33 s from 125,000); ramp128 = the next save after 12-16.
+  decay_start: 146000
+  anneal_tokens: 2e12
+  end: "${oc.eval:'int(${aux.decay_start}) + int(float(${aux.anneal_tokens}) // ${aux.tokens_per_step})'}"
+  end_tokens: "${oc.eval:'${aux.end} * ${aux.tokens_per_step}'}"
+  late_frac: 0.3
+  # schedule B: fraction of the decay on 128 nodes (p1), before the switch to 256 nodes
+  switch_frac: 0.15
+  switch_it: "${oc.eval:'int(${aux.decay_start}) + int(${aux.switch_frac} * ${aux.steps})'}"
+  p1_mix: ${aux.mix_dir}/cool2t_p1_mn5.txt
+  anneal_mix: ${aux.mix_dir}/cool2t_early_mn5.txt
+  late_mix: ${aux.mix_dir}/cool2t_late_mn5.txt
+  phase: 1
+  ramp: "${oc.eval:'\"${aux.schedule}\" == \"ramp128\"'}"
+  # role of phase k: 1 = p1 (schedule B only), 2 = early, 3 = late
+  role: "${oc.eval:'int(${aux.phase}) + (0 if ${aux.ramp} else 1)'}"
+  stage_datamix: "${oc.eval:'\"${aux.p1_mix}\" if int(${aux.role}) == 1 else (\"${aux.anneal_mix}\" if int(${aux.role}) == 2 else \"${aux.late_mix}\")'}"
+  phase_start: "${oc.eval:'int(${aux.decay_start}) if int(${aux.role}) == 1 else ((int(${aux.switch_it}) if ${aux.ramp} else int(${aux.decay_start})) if int(${aux.role}) == 2 else int(${aux.late_start}))'}"
+  phase_end: "${oc.eval:'int(${aux.switch_it}) if int(${aux.role}) == 1 else (int(${aux.late_start}) if int(${aux.role}) == 2 else int(${aux.end}))'}"
+  nodes: "${oc.eval:'128 if int(${aux.role}) == 1 else 256'}"
+  phase_transitions: "${oc.eval:'\"23691,${aux.decay_start},${aux.switch_it},${aux.late_start}\" if ${aux.ramp} else \"23691,${aux.decay_start},${aux.late_start}\"'}"
+  chat_plan: ${aux.plan_root}/${aux.suite}/${aux.arm}_p${aux.phase}
+  # the start condition's mix check: THIS phase's blend at THIS phase's tokens (the caps summed over all phases are
+  # the token ledger's job: scenario cool2t_* in config/posttrain/anneal_ledger/v1.yaml)
+  mix_gate: ["${aux.mix_gate_python}", "${aux.mix_gate_script}", --verify, "${aux.stage_datamix}",
+             "--anneal-tokens=${oc.eval:'(int(${aux.phase_end}) - int(${aux.phase_start})) * ${aux.tokens_per_step}'}"]
+
+backend:
+  megatron:
+    phase_transition_iterations: ${aux.phase_transitions}
+    exit_interval: ${aux.phase_end}
+    # the main run's reference layout (do not change: see header)
+    data_sampler_reference_dp_size: 512
+    data_sampler_reference_micro_batch_size: 1
+
+job:
+  start_condition:
+    class_name: AndCondition
+    persistent_pass: true
+    conditions:
+      # the main run saved at (or past: a restart of this phase) this phase's start
+      - class_name: ShellCommandCondition
+        command: test "$(cat ${aux.main_ckpt}/latest_checkpointed_iteration.txt 2>/dev/null || echo 0)" -ge ${aux.phase_start}
+      - class_name: FileExistsCondition
+        path: "${oc.eval:'\"${aux.chat_plan}/complete.json\" if ${aux.chat_plan_on} else \"${aux.main_ckpt}/latest_checkpointed_iteration.txt\"'}"
+      - class_name: CommandCondition
+        command: ${aux.mix_gate}

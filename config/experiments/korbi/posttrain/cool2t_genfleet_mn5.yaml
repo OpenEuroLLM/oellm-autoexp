@@ -1,0 +1,59 @@
+# @package _global_
+# The generation fleet of the 2T cooldown (docs/nucleus_hybrid_posttraining/cooldown_2t_plan.md §3-§4): N two-node
+# DeepSeek-V4.1-Flash + DSpark servers (6.3k tok/s each, teacher_speed_mn5.md) on the 128 nodes the main run frees
+# while it trains on 128 (schedule A: cool2t_constant128_mn5; schedule B: the decay's p1 phase). RENDER / DRY-RUN
+# ONLY; not enqueued.
+#
+# = synthgen_mn5 (synthgen_run.py: one server + its clients per pool run, resumable append-only outputs, segment end
+# before the allocation ends, yield to a waiting priority >= 100 run) x a sweep over `aux.server` (0..N-1), one plan
+# part per server (S00..S63: item shards of the cooldown plan, so no two servers write the same outputs).
+# Staggered loading: servers start in waves of `wave_size`, `stagger_s` apart (a cold load reads ~510 GB from GPFS in
+# ~17 min + ~5 min init; 64 simultaneous loads = 33 TB at once). 64 servers = 8 waves x 25 min = all serving ~3.3 h
+# after the enqueue.
+#
+# Prerequisites before this runs (cooldown_2t_plan.md §6):
+#   1. the plan `aux.plan` with parts S00..S63 (synthgen PlanConfig: the cooldown categories / targets of §3, item
+#      sources sharded per part) -- the synthgen package's job;
+#   2. the placement guard: synthgen_run.py exits (rc 0) on any node that is not excluded, which is right on the main
+#      run's buffer nodes but would stop the whole fleet on the healthy nodes the 128-node main run leaves free. With
+#      the main run on 128 of 264 nodes and the fleet on <= 128 the main run keeps >= 136 nodes, so the guard needed
+#      here is "yield only" (keep the priority >= 100 yield, skip the excluded-node check): a synthgen_run.py flag
+#      that does not exist yet -> aux.guard_flags. Until then the fleet exits at once (safe).
+#
+#   cd $R/autoexp_<snapshot> && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C config \
+#       --config-name experiments/korbi/posttrain/cool2t_genfleet_mn5 --yes
+defaults:
+  - synthgen_mn5
+  - _self_
+
+aux:
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_cool2t
+  plan: ${aux.snapshot}/config/posttrain/synthgen/cool2t_fleet.yaml
+  work: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_runs_cool2t
+  servers: 64
+  server: 0
+  part: "${oc.eval:'\"S%02d\" % int(${aux.server})'}"
+  wave_size: 8
+  stagger_s: 1500
+  delay_s: "${oc.eval:'(int(${aux.server}) // int(${aux.wave_size})) * int(${aux.stagger_s})'}"
+  # one 24 h segment per enqueue (re-enqueue continues; the clients stop 10 min before the host allocation ends)
+  segment_s: 84600
+  time: "24:00:00"
+  guard_flags: ""
+
+backend:
+  command: sleep ${aux.delay_s} && ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --plan ${aux.plan} --part ${aux.part} --teacher ${aux.teacher} --spec ${aux.spec} --segment-s ${aux.segment_s} --state-dir ${aux.work} ${aux.guard_flags}
+
+job:
+  name: cool2t_gen_${aux.part}
+  base_output_dir: ${aux.work}/pool/${aux.part}
+  est_step_time_s: ${aux.segment_s}
+
+sweep:
+  type: product
+  groups:
+    - params:
+        aux.server: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+                     28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
+                     53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]

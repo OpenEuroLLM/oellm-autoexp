@@ -1,0 +1,37 @@
+# @package _global_
+# Schedule A of the 2T cooldown (docs/nucleus_hybrid_posttraining/cooldown_2t_plan.md §4): the main run's CONSTANT
+# phase continues on 128 nodes while the other 128 nodes of its host run the generation fleet (cool2t_genfleet_mn5),
+# until the decay start; then the 2T decay runs on 256 nodes with all data at hand (cool2t_decay_mn5
+# aux.schedule=genfirst). RENDER / DRY-RUN ONLY: the switch is the user's decision; nothing here is enqueued.
+#
+# = the live main run's config (recall_surgery/v4b_learned_fork_bg_learned_mn5 + the live enqueue's overrides:
+# rerun_skip_reproducible_max 100, account ehpc533) on 128 nodes. Same job name, tree, ckpt, priority 150, train_iters
+# (the data order depends on it), lr (constant). Only two things change:
+#   - nodes 256 -> 128: dp 1024 -> 512 = the reference layout of the sampler the run already uses (reference dp 512,
+#     micro batch 1; gbs 1024): exactly the same samples per step, 2 micro-batches per GPU instead of 1
+#     (31.1 s/step at 128 vs 15.9 s at 256 on 2026-11-26, x1.95; 17.0 s at 256 on 2026-12-16 -> ~33 s at 128).
+#   - exit_interval = aux.decay_start: the run saves and exits at the decay start, where the decay config takes over.
+# Enqueue with --replace in place of the 256-node record only at a save (the run resumes from its latest
+# checkpoint; the reference sampler makes the resume exact).
+defaults:
+  - ../recall_surgery/v4b_learned_fork_bg_learned_mn5
+  - _self_
+
+aux:
+  nodes: 128
+  # [user] where the constant phase ends = cool2t_decay_mn5 aux.decay_start (placeholder: ~8 days of generation at
+  # ~33 s/step from 125,000)
+  decay_start: 146000
+
+backend:
+  megatron:
+    exit_interval: ${aux.decay_start}
+    # the live main run's enqueue override (manifest plan_20261213-153521_0a49e9)
+    rerun_skip_reproducible_max: 100
+    # unchanged reference layout (stated, so a render shows it): never change these on a live run
+    data_sampler_reference_dp_size: 512
+    data_sampler_reference_micro_batch_size: 1
+
+slurm:
+  sbatch:
+    account: ehpc533
