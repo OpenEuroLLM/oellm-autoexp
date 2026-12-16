@@ -169,6 +169,8 @@ class Engine:
 
     def completions(self, body):
         prompt = body["prompt"]
+        if body.get("prompt_logprobs") is None and int(body.get("max_tokens") or 16) > 1:
+            return self._complete_generate(body)
         ids = prompt if isinstance(prompt, list) else self.tok(prompt, add_special_tokens=False)["input_ids"]
         x = torch.tensor([ids], device=self.device)
         with self.lock, torch.no_grad():
@@ -181,6 +183,41 @@ class Engine:
             out["choices"][0]["prompt_logprobs"] = [None] + [{str(t): {"logprob": v, "rank": None}}
                                                              for t, v in zip(ids[1:], lp)]
         return out
+
+
+def _complete_generate(self, body):  # noqa: E302 (bound to Engine below)
+    """Plain-text generation for /v1/completions (token-id or text prompt; capeval / chatevals smoke tests):
+    the ids are decoded and re-encoded by the batcher; text keeps special tokens (skip_special_tokens=false),
+    stops at EOS / <|im_end|> / the request's stop strings."""
+    prompt = body["prompt"]
+    text_prompt = self.tok.decode(prompt, skip_special_tokens=False) if isinstance(prompt, list) else prompt
+    n = int(body.get("n", 1))
+    req = {"body": body, "prompts": [text_prompt] * n, "done": threading.Event()}
+    self.q.put(req)
+    req["done"].wait()
+    if "error" in req:
+        raise req["error"]
+    eos = {self.tok.eos_token_id, self.tok.pad_token_id, self.tok.convert_tokens_to_ids("<|im_end|>")}
+    eos |= set(body.get("stop_token_ids") or [])
+    choices, ctoks = [], 0
+    for i, ids in enumerate(req["out"]):
+        finish = "length"
+        for j, t in enumerate(ids):
+            if t in eos:
+                ids, finish = ids[:j], "stop"
+                break
+        text = self.tok.decode(ids, skip_special_tokens=False)
+        for st in body.get("stop") or []:
+            k = text.find(st)
+            if k >= 0:
+                text, finish = text[:k], "stop"
+        ctoks += len(ids)
+        choices.append({"index": i, "text": text, "finish_reason": finish})
+    return {"id": f"cmpl-{uuid.uuid4().hex}", "object": "text_completion", "created": int(time.time()),
+            "choices": choices, "usage": {"prompt_tokens": req.get("prompt_tokens", 0), "completion_tokens": ctoks}}
+
+
+Engine._complete_generate = _complete_generate
 
 
 def main():
