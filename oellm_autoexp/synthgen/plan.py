@@ -42,7 +42,11 @@ def plan_from_dict(data: Mapping[str, Any]) -> PlanConfig:
     """Parse a plan dict strictly (unknown option, wrong type or unregistered ``class_name`` -> error)."""
     ensure_registrations()
     data = {k: v for k, v in dict(data).items() if not str(k).startswith("_")}   # _vars: interpolation only
-    return parse_config(PlanConfig, data)
+    plan = parse_config(PlanConfig, data)
+    if plan.exclude_tags:
+        drop = set(plan.exclude_tags)
+        plan.tasks = [t for t in plan.tasks if not drop & set(t.tags)]
+    return plan
 
 
 _REF = None

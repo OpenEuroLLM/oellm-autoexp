@@ -66,6 +66,7 @@ class TaskConfig(ConfigInterface):
     export: bool = True
     steps: list[StepInterface.cfgtype] = field(default_factory=list)
     budget: BudgetConfig = field(default_factory=BudgetConfig)
+    tags: list[str] = field(default_factory=list)          # e.g. seed_only: PlanConfig.exclude_tags drops the task
     shard_of: str = ""
     shard: int = -1
     shards: int = 0
@@ -97,6 +98,9 @@ class PlanConfig(ConfigInterface):
     shards partition the task. A task without a source (the generator makes its items) gets ``target / shards``
     per shard and a per-shard seed. Outputs: ``<out_root>/<task>/shards/<part>/<stem>.jsonl`` (+ provenance);
     ``plan.merge_shards`` / ``synthgen.py merge`` concatenate them into ``<out_root>/<task>/<stem>.jsonl``.
+
+    ``exclude_tags``: tasks carrying one of these ``tags`` are removed when the plan is parsed (a licence-scope
+    switch, e.g. ``exclude_tags=[seed_only]`` as a dotlist override).
     """
 
     seed: int = 0
@@ -111,3 +115,4 @@ class PlanConfig(ConfigInterface):
     export: ExportConfig = field(default_factory=ExportConfig)
     shards: int = 0
     shard_part: str = "S{:02d}"
+    exclude_tags: list[str] = field(default_factory=list)  # tasks with any of these tags are dropped at load

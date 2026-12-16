@@ -236,3 +236,16 @@ def test_spec_generator_fake_teacher(tmp_path, fake_server):
     assert all(r["rows"][0]["messages"][0]["content"].startswith("I am going away for a week") for r in recs)
     # resumable: a second run attempts nothing
     assert sp.run_task(plan, plan.tasks[0], n=3, concurrency=2) == []
+
+
+def test_exclude_tags_and_cool2t_v1_plan():
+    plan = sp.load_plan(ROOT / "config/posttrain/synthgen/cool2t_v1.yaml")
+    names = {t.name for t in plan.tasks}
+    assert {"regen_nothink", "regen_think", "regen_safety"} <= names
+    errors, _w = sp.validate_plan(plan)
+    assert not errors, errors
+    clean = sp.load_plan(ROOT / "config/posttrain/synthgen/cool2t_v1.yaml", ["exclude_tags=[seed_only]"])
+    assert not any("seed_only" in t.tags for t in clean.tasks)
+    assert len(clean.tasks) == len(plan.tasks) - 3
+    src = sp.source(plan, "nothink_spec")
+    assert src.config.shards == plan.shards == 64

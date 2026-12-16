@@ -1,3 +1,5 @@
+# SUPERSEDED by cool2t_v1.yaml (the cool2t item pools, docs/nucleus_hybrid_posttraining/cool2t_items.md); kept as the
+# mechanics reference on the tranche-1 pools.
 # The generation fleet of the 2T cooldown (docs/nucleus_hybrid_posttraining/cooldown_2t_plan.md §3-§4) as a SHARDED
 # typed plan (oellm_autoexp/synthgen, synthgen_unification.md §10.6): every task has `part: shards` and is split into
 # `shards` item shards, one per fleet server (parts S00..S63; one 2-node DS-V4.1-Flash + DSpark server each,

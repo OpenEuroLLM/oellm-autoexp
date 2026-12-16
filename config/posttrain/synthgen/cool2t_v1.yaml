@@ -1,0 +1,135 @@
+# The 2T-cooldown generation fleet on the cool2t item pools (replaces cool2t_fleet.yaml, which ran on the tranche-1
+# pools). Item pools: scripts/posttrain/traces/cool2t_items.py over config/posttrain/synthgen/items/cool2t_items_v1.yaml
+# -> ${_vars.items}/<pool>/S00..S63.jsonl, PRE-SHARDED: server k (part S<k>, cool2t_genfleet_mn5.yaml aux.server=k)
+# reads only <pool>/S<k>.jsonl (ShardedJsonlSource; the pools are 10^5-10^7 items, too large for every server to load).
+# Per-shard target = the task target apportioned over the shard counts (sum = target exactly; a target above the
+# pool size takes the whole pool). Counts, sha256, licences and expected kept tokens: ${_vars.items}/_manifest.json;
+# volumes vs the cooldown_2t_plan.md §3 targets: docs/nucleus_hybrid_posttraining/cool2t_items.md §4.
+#   python scripts/posttrain/traces/synthgen.py validate --plan config/posttrain/synthgen/cool2t_v1.yaml
+#   python scripts/posttrain/traces/synthgen.py plan --plan config/posttrain/synthgen/cool2t_v1.yaml --part S07
+#   ... -o exclude_tags='[seed_only]'  # the licence-scope switch: drops the seed-only regeneration tasks (the fleet
+#                                       driver reads the file itself: set `exclude_tags` below for a fleet run)
+#
+# Tags: `seed_only` = prompts from licence-blocked sets used as seeds only (registry seed_use: seed_only
+# (regenerated), datasets.md §2 / synthetic_data.md §3; legal confirmation open). `spec` = prompts written by the
+# teacher from spec items (persona x task x topic x style x language). Everything else is licence-clean human /
+# programmatic material.
+# [open] B5 tools: the programmatic env / pi / fc pools are diversity-capped (cool2t_items.md §4): ~4.7B kept of 35.9B.
+# [open] B7 long: FinePDFs-Edu docs are fetched on the workstation (~100 docs / min); B2 levels: math prompts run out.
+_vars:
+  items: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t
+
+seed: 2026
+derive_task_seeds: true
+out_root: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth_cool2t_v1
+concurrency: 384
+shards: 64
+shard_part: "S{:02d}"
+exclude_tags: []           # [seed_only] = licence-clean scope only (cooldown_2t_plan.md §6.1 decision)
+
+sources:
+  sessions_env: {class_name: ShardedJsonlSource, dir: "${_vars.items}/sessions_env"}
+  sessions_pi: {class_name: ShardedJsonlSource, dir: "${_vars.items}/sessions_pi"}
+  fc_mock: {class_name: ShardedJsonlSource, dir: "${_vars.items}/fc_mock"}
+  fc_design: {class_name: ShardedJsonlSource, dir: "${_vars.items}/fc_design"}
+  chat_spec: {class_name: ShardedJsonlSource, dir: "${_vars.items}/chat_spec"}
+  nothink_spec: {class_name: ShardedJsonlSource, dir: "${_vars.items}/nothink_spec"}
+  identity: {class_name: ShardedJsonlSource, dir: "${_vars.items}/identity"}
+  regen_nothink: {class_name: ShardedJsonlSource, dir: "${_vars.items}/regen_nothink"}
+  bridge_human: {class_name: ShardedJsonlSource, dir: "${_vars.items}/bridge_human"}
+  bridge_spec: {class_name: ShardedJsonlSource, dir: "${_vars.items}/bridge_spec"}
+  if_human: {class_name: ShardedJsonlSource, dir: "${_vars.items}/if_human"}
+  mtif_spec: {class_name: ShardedJsonlSource, dir: "${_vars.items}/mtif_spec"}
+  if_spec: {class_name: ShardedJsonlSource, dir: "${_vars.items}/if_spec"}
+  levels_math: {class_name: ShardedJsonlSource, dir: "${_vars.items}/levels_math"}
+  regen_think: {class_name: ShardedJsonlSource, dir: "${_vars.items}/regen_think"}
+  problems_math: {class_name: ShardedJsonlSource, dir: "${_vars.items}/problems_math"}
+  problems_code: {class_name: ShardedJsonlSource, dir: "${_vars.items}/problems_code"}
+  problems_if: {class_name: ShardedJsonlSource, dir: "${_vars.items}/problems_if"}
+  problems_tool: {class_name: ShardedJsonlSource, dir: "${_vars.items}/problems_tool"}
+  pushback_math: {class_name: ShardedJsonlSource, dir: "${_vars.items}/pushback_math"}
+  premise_topics: {class_name: ShardedJsonlSource, dir: "${_vars.items}/premise_topics"}
+  safety_edgy_spec: {class_name: ShardedJsonlSource, dir: "${_vars.items}/safety_edgy_spec"}
+  safety_unsafe_spec: {class_name: ShardedJsonlSource, dir: "${_vars.items}/safety_unsafe_spec"}
+  regen_safety: {class_name: ShardedJsonlSource, dir: "${_vars.items}/regen_safety"}
+  longctx_docs: {class_name: ShardedJsonlSource, dir: "${_vars.items}/longctx_docs"}
+
+# weight = share of a server's 384 concurrent requests, ~ the task's generated tokens (kept x generated / kept)
+tasks:
+  # ---- B5 agentic tool sessions
+  - {name: tool_env, category: tool, part: shards, source: sessions_env, target: 300000, weight: 2,
+     generator: {class_name: ToolEnvGenerator}}
+  - {name: tool_pi, category: tool, part: shards, source: sessions_pi, target: 300000, weight: 2,
+     generator: {class_name: ToolPiGenerator}}
+  - {name: tool_fc_mock, category: tool, part: shards, source: fc_mock, target: 250000, weight: 1,
+     generator: {class_name: ToolFcGenerator}}
+  - {name: tool_fc_design, category: tool, part: shards, source: fc_design, target: 400000, weight: 2,
+     generator: {class_name: ToolFcGenerator}}
+  # ---- B1 chat (spec scenarios: persona x goal x topic x language x mode), no-think, identity
+  - {name: chat, category: general, part: shards, source: chat_spec, target: 3000000, weight: 6, tags: [spec],
+     generator: {class_name: ChatGenerator}}
+  - {name: nothink_spec, category: nothink, part: shards, source: nothink_spec, target: 10000000, weight: 2,
+     tags: [spec], generator: {class_name: SpecGenerator, mode: nothink}}
+  - {name: identity, category: identity, part: shards, source: identity, target: 274, weight: 0.2, export: false,
+     generator: {class_name: IdentityGenerator, per_row: 8}}
+  - {name: regen_nothink, category: regen, part: shards, source: regen_nothink, target: 2000000, weight: 1,
+     tags: [seed_only], generator: {class_name: RegenGenerator}}
+  # ---- B6 bridge (human EU prompts + spec prompts in 24 EU languages)
+  - {name: bridge, category: multilingual, part: shards, source: bridge_human, target: 100000, weight: 0.5,
+     generator: {class_name: BridgeGenerator}}
+  - {name: bridge_spec, category: multilingual, part: shards, source: bridge_spec, target: 14200000, weight: 8,
+     tags: [spec], generator: {class_name: SpecGenerator, mode: bridge}}
+  # ---- B3 IF: human IF prompts (checked constraints), multi-turn IF and IF no-think on spec prompts
+  - {name: if_human, category: if, part: shards, source: if_human, target: 100000, weight: 0.5,
+     generator: {class_name: NothinkGenerator}}
+  - {name: mtif_spec, category: if_multi_turn, part: shards, source: mtif_spec, target: 6000000, weight: 4,
+     tags: [spec], generator: {class_name: SpecGenerator, mode: mtif}}
+  - {name: if_spec, category: if, part: shards, source: if_spec, target: 8000000, weight: 1.5, tags: [spec],
+     generator: {class_name: SpecGenerator, mode: if}}
+  # ---- B2 reasoning levels (medium + high; low pending), think regeneration of seed-only reasoning prompts
+  - {name: levels, category: levels, part: shards, source: levels_math, target: 400000, weight: 1.5,
+     generator: {class_name: LevelsGenerator, arms: [{name: medium, effort: null, steer: false, samples: 2},
+                                                     {name: high, effort: max, steer: true, samples: 2}]}}
+  - {name: regen_think, category: regen, block: B2_reasoning, part: shards, source: regen_think, target: 1000000,
+     weight: 1, tags: [seed_only], generator: {class_name: RegenGenerator}}
+  # ---- B8 safety: edgy-but-benign (comply) and harmful (refuse) spec prompts, seed-only safety prompts
+  - {name: safety_edgy, category: safety, part: shards, source: safety_edgy_spec, target: 3000000, weight: 1.5,
+     tags: [spec], generator: {class_name: SpecGenerator, mode: safety}}
+  - {name: safety_unsafe, category: safety, part: shards, source: safety_unsafe_spec, target: 3000000, weight: 1.5,
+     tags: [spec], generator: {class_name: SpecGenerator, mode: safety}}
+  - {name: regen_safety, category: regen, block: B8_safety, part: shards, source: regen_safety, target: 200000,
+     weight: 0.3, tags: [seed_only], generator: {class_name: RegenGenerator}}
+  # ---- B7 long context (FinePDFs-Edu documents <= 56k tokens)
+  - {name: longctx, category: long, part: shards, source: longctx_docs, target: 100000, weight: 1,
+     generator: {class_name: LongctxGenerator}}
+  # ---- B9 behaviour (proposed block: validates with a warning) and RL problem synthesis seeds
+  - name: pushback
+    category: sycophancy
+    part: shards
+    source: pushback_math
+    target: 30000
+    weight: 0.5
+    generator: {class_name: PushbackGenerator, invalid_ratio: 0.7, samples: 3, min_hold: 2, recheck: true}
+    steps:
+      - {class_name: FilterStep}
+      - {class_name: VerifyStep, verifiers: [{type: pushback_hold, from_meta: {answer: reference, wrong: wrong}}]}
+  - name: premise
+    category: sycophancy
+    part: shards
+    source: premise_topics
+    target: 100000
+    weight: 0.5
+    generator: {class_name: PremiseGenerator, true_ratio: 0.25}
+    steps:
+      - {class_name: FilterStep}
+  - {name: prob_math, category: math, part: shards, source: problems_math, target: 40000, weight: 0.3,
+     generator: {class_name: ProblemsGenerator, domain: math}}
+  - {name: prob_if, category: if, part: shards, source: problems_if, target: 100000, weight: 0.3,
+     generator: {class_name: ProblemsGenerator, domain: if}}
+  - {name: prob_code, category: code, part: shards, source: problems_code, target: 100000, weight: 0.3,
+     generator: {class_name: ProblemsGenerator, domain: code, runner: synth_container}}
+  - {name: prob_tool, category: tool, part: shards, source: problems_tool, target: 100000, weight: 0.3,
+     generator: {class_name: ProblemsGenerator, domain: tool, runner: synth_container}}
+
+export:
+  name: synth_ds41_cool2t_v1   # chat_sft_v1/<block>/synth_ds41_cool2t_v1; steps: [] = the default pipeline
