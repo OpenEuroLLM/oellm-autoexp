@@ -490,8 +490,15 @@ class NodeHourMetricStep(BaseStep):
     scope = "plan"
 
     def run(self, ctx: ExportContext) -> None:
+        from .plan import SHARDED, shard_parts
+
         for part in ctx.parts:
-            nh, nseg = node_hours(ctx.state, part)
+            # the sharded tasks of a fleet plan: their segments are logged per shard part (S00..)
+            subs = shard_parts(ctx.plan) if part == SHARDED else [part]
+            nh = nseg = 0
+            for sub in subs:
+                h, n = node_hours(ctx.state, sub)
+                nh, nseg = nh + h, nseg + n
             per = {t.name: ctx.report.get("tasks", {}).get(t.name, {}) for t in ctx.tasks if str(t.part) == part}
             tok = sum(v.get("tokens", 0) for v in per.values())
             loss = sum(v.get("loss_tokens", 0) for v in per.values())

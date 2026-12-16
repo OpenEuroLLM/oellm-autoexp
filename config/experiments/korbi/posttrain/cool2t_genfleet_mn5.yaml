@@ -6,20 +6,22 @@
 #
 # = synthgen_mn5 (synthgen_run.py: one server + its clients per pool run, resumable append-only outputs, segment end
 # before the allocation ends, yield to a waiting priority >= 100 run) x a sweep over `aux.server` (0..N-1), one plan
-# part per server (S00..S63: item shards of the cooldown plan, so no two servers write the same outputs).
+# part per server (S00..S63: item shards of the sharded plan, so no two servers attempt the same item).
 # Staggered loading: servers start in waves of `wave_size`, `stagger_s` apart (a cold load reads ~510 GB from GPFS in
 # ~17 min + ~5 min init; 64 simultaneous loads = 33 TB at once). 64 servers = 8 waves x 25 min = all serving ~3.3 h
 # after the enqueue.
 #
-# Prerequisites before this runs (cooldown_2t_plan.md §6):
-#   1. the plan `aux.plan` with parts S00..S63 (synthgen PlanConfig: the cooldown categories / targets of §3, item
-#      sources sharded per part) -- the synthgen package's job;
-#   2. the placement guard: synthgen_run.py exits (rc 0) on any node that is not excluded, which is right on the main
-#      run's buffer nodes but would stop the whole fleet on the healthy nodes the 128-node main run leaves free. With
-#      the main run on 128 of 264 nodes and the fleet on <= 128 the main run keeps >= 136 nodes, so the guard needed
-#      here is "yield only" (keep the priority >= 100 yield, skip the excluded-node check): a synthgen_run.py flag
-#      that does not exist yet -> aux.guard_flags. Until then the fleet exits at once (safe).
-#
+# Prerequisites (cooldown_2t_plan.md §6; done 12-16 unless marked):
+#   1. the plan `aux.plan` = config/posttrain/synthgen/cool2t_fleet.yaml: a sharded synthgen plan (shards: 64, every
+#      task `part: shards`): server k serves shard S<k> of every task (item shards by id hash, per-shard outputs +
+#      provenance under <out_root>/<task>/shards/S<k>/, resumable; `synthgen.py shards` = progress, `synthgen.py
+#      merge` / synthgen_export.py --parts shards = the merge). [open: its item pools are tranche-1 scale]
+#   2. the placement mode `aux.placement` (synthgen_run.py --placement): `excluded_only` (default: every node must
+#      be excluded -- on healthy nodes the fleet exits at once, rc 0) or `yield_only` = the fleet beside a 128-node
+#      main run (cool2t_constant128_mn5 / the decay's p1 on 128): healthy nodes allowed, no start while any priority
+#      >= 100 run is queued, yield (end the segment) when one waits > 120 s or on host exit / signal / freeze or our
+#      own stop / preempt markers. Enqueue with aux.placement=yield_only ONLY while the main run trains on 128 nodes.
+#   3. re-sync the snapshot (`aux.snapshot`) before enqueueing: the plan and the driver run from it.
 #   cd $R/autoexp_<snapshot> && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
 #       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C config \
 #       --config-name experiments/korbi/posttrain/cool2t_genfleet_mn5 --yes
@@ -40,10 +42,10 @@ aux:
   # one 24 h segment per enqueue (re-enqueue continues; the clients stop 10 min before the host allocation ends)
   segment_s: 84600
   time: "24:00:00"
-  guard_flags: ""
+  placement: excluded_only        # excluded_only | yield_only (see above)
 
 backend:
-  command: sleep ${aux.delay_s} && ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --plan ${aux.plan} --part ${aux.part} --teacher ${aux.teacher} --spec ${aux.spec} --segment-s ${aux.segment_s} --state-dir ${aux.work} ${aux.guard_flags}
+  command: sleep ${aux.delay_s} && ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --plan ${aux.plan} --part ${aux.part} --teacher ${aux.teacher} --spec ${aux.spec} --segment-s ${aux.segment_s} --state-dir ${aux.work} --placement ${aux.placement}
 
 job:
   name: cool2t_gen_${aux.part}

@@ -10,6 +10,8 @@
     $S replay --plan $P --task pushback --n 5      # re-derive the first n items + request seeds (fake teacher)
     $S summary --records out/pushback_probe/pushback.jsonl   # behaviour numbers (hold rate, ...)
     $S convert --legacy config/posttrain/traces/synthgen_tranche1.yaml   # print the typed plan of an old plan
+    $S shards --plan $P [--task nothink]           # sharded tasks: per shard target / attempted / kept / segments
+    $S merge --plan $P [--task nothink] [--dry-run] [--force]   # shard outputs -> <out_root>/<task>/<stem>.jsonl
 
 The pool driver (placement guard, yield, segments) is synthgen_run.py; it reads typed plans too. The export
 pipeline (stats -> export -> mask build -> spot -> shard check -> metric) is synthgen_export.py. Plans accept
@@ -47,6 +49,7 @@ def cmd_validate(a) -> int:
         print(f"[synthgen] error: {e}")
     seeds = {t.name: sp.task_seed(plan, t) for t in plan.tasks}
     print(json.dumps({"plan": a.plan, "tasks": len(plan.tasks), "parts": sorted({t.part for t in plan.tasks}),
+                      "shards": plan.shards, "sharded_tasks": [t.name for t in plan.tasks if sp.is_sharded(t)],
                       "errors": len(errors), "warnings": len(warnings), "task_seeds": seeds}))
     return 1 if errors else 0
 
@@ -139,6 +142,45 @@ def cmd_summary(a) -> int:
     return 0
 
 
+def _sharded(plan, names):
+    tasks = [t for t in plan.tasks if sp.is_sharded(t) and (not names or t.name in names)]
+    unknown = set(names or []) - {t.name for t in tasks}
+    if unknown:
+        raise SystemExit(f"not sharded tasks of the plan: {sorted(unknown)}")
+    return tasks
+
+
+def cmd_shards(a) -> int:
+    plan = _load(a)
+    out = {}
+    for t in _sharded(plan, a.task):
+        st = sp.shard_status(plan, t)
+        tot = {k: sum(v[k] for v in st.values()) for k in ("target", "attempted", "records", "kept")}
+        out[t.name] = {"target": t.target, **{f"sum_{k}": v for k, v in tot.items()},
+                       "complete_shards": sum(v["complete"] for v in st.values()), "shards": len(st),
+                       **({"per_shard": st} if a.per_shard else {})}
+        print(f"# {t.name}: {tot['attempted']}/{tot['target']} attempted, {tot['kept']} kept, "
+              f"{out[t.name]['complete_shards']}/{len(st)} shards complete")
+    print(json.dumps(out, indent=1))
+    return 0
+
+
+def cmd_merge(a) -> int:
+    plan = _load(a)
+    res = {}
+    for t in _sharded(plan, a.task):
+        r = sp.merge_shards(plan, t, write=not a.dry_run, force=a.force)
+        r.pop("per_shard", None)
+        res[t.name] = r
+        print(f"# {t.name}: {r['records']} records ({r['attempted']}/{r['target']} items) from {r['shards']} shards"
+              f"{'' if a.dry_run else ' -> ' + r['out']}; missing {len(r['missing'])}, incomplete "
+              f"{len(r['incomplete'])}, cross-shard duplicate ids {r['cross_shard_dup_ids']}")
+    if a.summary_out:
+        Path(a.summary_out).write_text(json.dumps(res, indent=1))
+    print(json.dumps(res, indent=1))
+    return 0
+
+
 def cmd_convert(a) -> int:
     import yaml
 
@@ -203,6 +245,20 @@ def main(argv=None) -> int:
     p.add_argument("--items", nargs="*", default=[], help="item files (reference answers of older records)")
     p.add_argument("--out", default=None)
     p.set_defaults(fn=cmd_summary)
+
+    p = sub.add_parser("shards", help="status of the sharded tasks (per shard target / attempted / kept)")
+    common(p)
+    p.add_argument("--task", action="append", default=None)
+    p.add_argument("--per-shard", action="store_true")
+    p.set_defaults(fn=cmd_shards)
+
+    p = sub.add_parser("merge", help="merge the shard outputs of sharded tasks (before the export)")
+    common(p)
+    p.add_argument("--task", action="append", default=None)
+    p.add_argument("--dry-run", action="store_true", help="summary only, write nothing")
+    p.add_argument("--force", action="store_true", help="replace a merged file not written by merge")
+    p.add_argument("--summary-out", default=None)
+    p.set_defaults(fn=cmd_merge)
 
     p = sub.add_parser("convert")
     p.add_argument("--legacy", required=True)

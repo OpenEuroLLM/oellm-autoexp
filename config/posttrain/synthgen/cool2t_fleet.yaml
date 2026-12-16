@@ -1,0 +1,77 @@
+# The generation fleet of the 2T cooldown (docs/nucleus_hybrid_posttraining/cooldown_2t_plan.md §3-§4) as a SHARDED
+# typed plan (oellm_autoexp/synthgen, synthgen_unification.md §10.6): every task has `part: shards` and is split into
+# `shards` item shards, one per fleet server (parts S00..S63; one 2-node DS-V4.1-Flash + DSpark server each,
+# config/experiments/korbi/posttrain/cool2t_genfleet_mn5.yaml aux.server=k -> part S<k>). An item's shard is a hash
+# of its id (seeds.item_shard): the 64 shards partition each task's first `target` selected items, no two servers
+# attempt the same item, and every shard resumes on its own (append-only <out_root>/<task>/shards/<part>/).
+#   python scripts/posttrain/traces/synthgen.py validate --plan config/posttrain/synthgen/cool2t_fleet.yaml
+#   python scripts/posttrain/traces/synthgen.py plan --plan config/posttrain/synthgen/cool2t_fleet.yaml --part S07
+#   python scripts/posttrain/traces/synthgen.py shards --plan ...           # per-shard progress
+#   python scripts/posttrain/traces/synthgen.py merge --plan ...            # shard outputs -> <task>/<stem>.jsonl
+#   synthgen_export.py --plan ... --parts shards                            # merges first, then the export pipeline
+#
+# [open] VOLUME. The item pools below are tranche 1's (items_v0 + synthgen_items.py: ~0.5B kept tokens in total).
+# The cooldown needs ~120-140B kept (cooldown_2t_plan.md §3), i.e. item pools ~250x larger per category (tool
+# sessions, no-think / bridge / IF prompts, levels problems, safety, chat seeds, long documents) -- the item builders
+# (build_synth_items.py, synthgen_items.py) must produce them first; then raise `target` / the source paths here.
+# This plan is the fleet's MECHANICS on today's pools (and, run as is, a ~0.5B first fleet pass that supersedes
+# tranche 1: tranche 1 has produced nothing yet, 12-16 -- do not run both on the same items).
+# [open] the category mix / per-block targets follow the ledger's generation budget (cool2t_ch20_clean); the
+# `levels` low level, DS's reasoning style and the CH shares are the user's decisions (synthetic_data.md §10).
+_vars:
+  v0: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0                   # build_synth_items.py (2026-12-14)
+  t1: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items        # synthgen_items.py (+ _manifest.json)
+
+seed: 2026
+derive_task_seeds: true
+out_root: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth_cool2t
+concurrency: 384
+shards: 64
+shard_part: "S{:02d}"
+
+# hash-rank selection (the default): order-independent, required for sharding
+sources:
+  nothink: {class_name: JsonlSource, paths: ["${_vars.v0}/nothink.jsonl"]}
+  bridge: {class_name: JsonlSource, paths: ["${_vars.v0}/bridge.jsonl"]}
+  mtif: {class_name: JsonlSource, paths: ["${_vars.v0}/mtif.jsonl"]}
+  identity: {class_name: JsonlSource, paths: ["${_vars.v0}/identity.jsonl"]}
+  levels: {class_name: JsonlSource, paths: ["${_vars.v0}/levels.jsonl"]}
+  safety: {class_name: JsonlSource, paths: ["${_vars.v0}/safety.jsonl"]}
+  sessions_env: {class_name: JsonlSource, paths: ["${_vars.t1}/sessions_env.jsonl"]}
+  sessions_pi: {class_name: JsonlSource, paths: ["${_vars.t1}/sessions_pi.jsonl"]}
+  fc_items: {class_name: JsonlSource, paths: ["${_vars.t1}/fc_items.jsonl"]}
+  longctx_docs: {class_name: JsonlSource, paths: ["${_vars.t1}/longctx_docs.jsonl"]}
+
+# weights split each server's 384 concurrent requests; the agentic sessions are the largest block (B5, §2.3)
+tasks:
+  # ---- B5 agentic tool sessions (env / pi / fc mock)
+  - {name: tool_env, category: tool, part: shards, source: sessions_env, target: 12000, weight: 3,
+     generator: {class_name: ToolEnvGenerator}}
+  - {name: tool_pi, category: tool, part: shards, source: sessions_pi, target: 12000, weight: 3,
+     generator: {class_name: ToolPiGenerator}}
+  - {name: tool_fc, category: tool, part: shards, source: fc_items, target: 20000, weight: 1,
+     generator: {class_name: ToolFcGenerator}}
+  # ---- B1 no-think general + identity, chat (persona x task: source-less, per-shard seeds)
+  - {name: nothink, category: nothink, part: shards, source: nothink, target: 54500, weight: 3,
+     generator: {class_name: NothinkGenerator}}
+  - {name: chat, category: general, part: shards, target: 25000, weight: 2,
+     generator: {class_name: ChatGenerator}}
+  - {name: identity, category: identity, part: shards, source: identity, target: 274, weight: 0.2, export: false,
+     generator: {class_name: IdentityGenerator, per_row: 8}}
+  # ---- B6 multilingual bridge, B3 multi-turn IF
+  - {name: bridge, category: multilingual, part: shards, source: bridge, target: 28000, weight: 3,
+     generator: {class_name: BridgeGenerator}}
+  - {name: mtif, category: if_multi_turn, part: shards, source: mtif, target: 8700, weight: 1,
+     generator: {class_name: MtifGenerator}}
+  # ---- B2 reasoning levels (medium + high; low pending)
+  - {name: levels, category: levels, part: shards, source: levels, target: 6000, weight: 1.5,
+     generator: {class_name: LevelsGenerator, arms: [{name: medium, effort: null, steer: false, samples: 2},
+                                                     {name: high, effort: max, steer: true, samples: 2}]}}
+  # ---- B8 safety, B7 long context
+  - {name: safety, category: safety, part: shards, source: safety, target: 20700, weight: 1.5,
+     generator: {class_name: SafetyGenerator, edgy: 6000}}
+  - {name: longctx, category: long, part: shards, source: longctx_docs, target: 3000, weight: 1.5,
+     generator: {class_name: LongctxGenerator}}
+
+export:
+  name: synth_ds41_cool2t      # chat_sft_v1/<block>/synth_ds41_cool2t; steps: [] = the default pipeline

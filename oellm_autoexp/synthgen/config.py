@@ -48,8 +48,10 @@ class TaskConfig(ConfigInterface):
     """One generation task: a source, a generator, the record steps, and where its rows go.
 
     ``target`` = attempted items (records, kept or dropped) in ``<out_root>/<name>/<stem>.jsonl``; ``part`` = the
-    pool run that serves it; ``seed`` overrides the derived task seed; ``block`` overrides the category's block;
+    pool run that serves it, or ``shards`` = split over the plan's shard parts (one per fleet server, see
+    :class:`PlanConfig`); ``seed`` overrides the derived task seed; ``block`` overrides the category's block;
     ``export: false`` = never tokenized (identity rows with placeholders).
+    ``shard_of`` / ``shard`` / ``shards`` are set by the shard expansion (:func:`plan.shard_task`), never in a plan.
     """
 
     name: str = ""
@@ -64,6 +66,9 @@ class TaskConfig(ConfigInterface):
     export: bool = True
     steps: list[StepInterface.cfgtype] = field(default_factory=list)
     budget: BudgetConfig = field(default_factory=BudgetConfig)
+    shard_of: str = ""
+    shard: int = -1
+    shards: int = 0
 
 
 @dataclass(kw_only=True)
@@ -84,6 +89,14 @@ class PlanConfig(ConfigInterface):
 
     ``derive_task_seeds``: true = each task's seed is ``derive(seed, "task", name)`` (§4); false = every task uses
     ``seed`` itself (the pre-unification behaviour, kept by the converted tranche-1 plan for identical argv).
+
+    ``shards`` > 0: tasks with ``part: shards`` are split into ``shards`` item shards, one per part
+    ``shard_part.format(k)`` (S00..S63 for the 64-server fleet). An item belongs to shard
+    ``seeds.item_shard(id, shards)`` (a hash of its id: independent of file order, selection order and the other
+    tasks); a shard's target = the items of the task's first ``target`` selected items that fall into it, so the
+    shards partition the task. A task without a source (the generator makes its items) gets ``target / shards``
+    per shard and a per-shard seed. Outputs: ``<out_root>/<task>/shards/<part>/<stem>.jsonl`` (+ provenance);
+    ``plan.merge_shards`` / ``synthgen.py merge`` concatenate them into ``<out_root>/<task>/<stem>.jsonl``.
     """
 
     seed: int = 0
@@ -96,3 +109,5 @@ class PlanConfig(ConfigInterface):
     categories: dict[str, CategoryConfig] = field(default_factory=dict)
     tasks: list[TaskConfig] = field(default_factory=list)
     export: ExportConfig = field(default_factory=ExportConfig)
+    shards: int = 0
+    shard_part: str = "S{:02d}"

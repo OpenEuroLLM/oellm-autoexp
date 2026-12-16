@@ -76,6 +76,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-image", action="store_true", help="run the steps with this python (tests)")
     ap.add_argument("--skip-build", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--no-merge", action="store_true", help="do not merge the shard outputs of sharded tasks")
     a = ap.parse_args(argv)
     image = not a.no_image
     from oellm_autoexp.synthgen import plan as sp
@@ -101,6 +102,15 @@ def main(argv: list[str] | None = None) -> int:
                 c.skip = a.skip_build
             if isinstance(c, st.SpotStepConfig):
                 c.k, c.chars = a.spot, a.spot_chars
+    # sharded tasks (fleet plans, part "shards"): merge the shard outputs into the task's file first
+    merged = {}
+    for t in ctx.tasks:
+        if sp.is_sharded(t) and not a.no_merge:
+            r = sp.merge_shards(plan, t, write=not a.dry_run)
+            merged[t.name] = {k: r[k] for k in ("records", "attempted", "target", "missing", "incomplete")}
+            print(f"[export] merged {t.name}: {r['records']} records from {r['shards']} shards", flush=True)
+    if merged:
+        ctx.report["merged_shards"] = merged
     report = st.run_pipeline(ctx, steps)
     dst = state / f"export_{name}_{''.join(a.parts)}.json"
     if not a.dry_run:

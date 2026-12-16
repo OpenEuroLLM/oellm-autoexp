@@ -35,6 +35,12 @@ def item_rank(seed: int, source: str, item_id: str) -> int:
     return stable_hash(int(seed), "item", source, str(item_id))
 
 
+def item_shard(item_id: str, shards: int) -> int:
+    """The shard of an item (fleet sharding): a hash of its id only, so the assignment does not depend on file
+    order, selection order, the seed or the other tasks."""
+    return stable_hash("shard", str(item_id)) % int(shards)
+
+
 def unit(seed: int, source: str, item_id: str) -> float:
     """A deterministic uniform draw in ``[0, 1)`` for one item (weighted sampling)."""
     return item_rank(seed, source, item_id) / _U64

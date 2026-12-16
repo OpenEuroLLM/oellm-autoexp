@@ -197,28 +197,195 @@ def source(plan: PlanConfig, name: str) -> ItemSourceInterface:
 
 
 def task_by_name(plan: PlanConfig, name: str) -> TaskConfig:
+    """A task of the plan, or one shard of a sharded task (``<task>.<part>``, e.g. ``nothink.S07``)."""
     for t in plan.tasks:
         if t.name == name:
             return t
+    base, _, part = name.rpartition(".")
+    k = shard_index(plan, part) if base else None
+    if k is not None:
+        for t in plan.tasks:
+            if t.name == base and is_sharded(t):
+                return shard_task(plan, t, k)
     raise KeyError(f"no task {name!r}; tasks: {', '.join(t.name for t in plan.tasks)}")
 
 
 def part_tasks(plan: PlanConfig, part: str) -> list[TaskConfig]:
-    return [t for t in plan.tasks if str(t.part) == str(part)]
+    """The tasks a pool run of ``part`` serves: the tasks of that part, plus (a shard part) shard k of every
+    sharded task."""
+    out = [t for t in plan.tasks if str(t.part) == str(part)]
+    k = shard_index(plan, part)
+    if k is not None:
+        out += [shard_task(plan, t, k) for t in plan.tasks if is_sharded(t)]
+    return out
+
+
+def _base_seed(plan: PlanConfig, task: TaskConfig) -> int:
+    if task.seed is not None:
+        return int(task.seed)
+    name = task.shard_of or task.name
+    return seeds.task_seed(plan.seed, name) if plan.derive_task_seeds else int(plan.seed)
 
 
 def task_seed(plan: PlanConfig, task: TaskConfig) -> int:
-    if task.seed is not None:
-        return int(task.seed)
-    return seeds.task_seed(plan.seed, task.name) if plan.derive_task_seeds else int(plan.seed)
+    """The task seed. A shard of a task WITH a source keeps the task's seed (selection and request seeds are a
+    function of the item, whichever server attempts it); a shard of a source-less task (the generator makes its
+    items from the seed) gets ``derive(seed, "shard", k)`` so the shards differ."""
+    base = _base_seed(plan, task)
+    if task.shard_of and not task.source:
+        return seeds.derive(base, "shard", int(task.shard))
+    return base
 
 
 def out_path(plan: PlanConfig, task: TaskConfig) -> Path:
+    if task.shard_of:
+        return (Path(plan.out_root) / task.shard_of / "shards" / str(task.part) /
+                f"{generator_of(task).stem}.jsonl")
     return Path(plan.out_root) / task.name / f"{generator_of(task).stem}.jsonl"
 
 
 def items_path(plan: PlanConfig, task: TaskConfig) -> Path:
+    if task.shard_of:
+        return Path(plan.out_root) / "_items" / f"{task.shard_of}.{task.part}.s{task_seed(plan, task)}.jsonl"
     return Path(plan.out_root) / "_items" / f"{task.name}.s{task_seed(plan, task)}.jsonl"
+
+
+# --------------------------------------------------------------------------- shards (the generation fleet)
+
+SHARDED = "shards"          # TaskConfig.part of a task split over the plan's shard parts
+
+
+def is_sharded(task: TaskConfig) -> bool:
+    return str(task.part) == SHARDED and not task.shard_of
+
+
+def shard_parts(plan: PlanConfig) -> list[str]:
+    return [plan.shard_part.format(k) for k in range(int(plan.shards))]
+
+
+def shard_index(plan: PlanConfig, part: str) -> int | None:
+    if int(plan.shards) <= 0:
+        return None
+    try:
+        return shard_parts(plan).index(str(part))
+    except ValueError:
+        return None
+
+
+_SELECTION: dict[tuple, tuple] = {}
+
+
+def _selection(plan: PlanConfig, task: TaskConfig) -> list[dict]:
+    """The sharded task's full selection (base seed), cached per plan object and task (64 shards read it once)."""
+    key = (id(plan), task.shard_of or task.name)
+    hit = _SELECTION.get(key)
+    if hit is not None and hit[0] is plan:
+        return hit[1]
+    items = source(plan, task.source).items(seed=_base_seed(plan, task), name=task.source)
+    _SELECTION[key] = (plan, items)
+    return items
+
+
+def shard_target(plan: PlanConfig, task: TaskConfig, k: int) -> int:
+    """Attempted items of shard k: of the task's first ``target`` selected items, those in shard k (an exact
+    partition); a source-less task: ``target`` split evenly."""
+    n = int(plan.shards)
+    if not task.source:
+        return int(task.target) // n + (1 if k < int(task.target) % n else 0)
+    head = _selection(plan, task)[: int(task.target)]
+    return sum(1 for it in head if seeds.item_shard(str(it["id"]), n) == k)
+
+
+def shard_task(plan: PlanConfig, task: TaskConfig, k: int) -> TaskConfig:
+    """Shard k of a sharded task: name ``<task>.<part>``, part = the shard part, its own target / outputs."""
+    import dataclasses
+
+    if not is_sharded(task):
+        raise ValueError(f"task {task.name} is not sharded (part: {task.part})")
+    part = shard_parts(plan)[k]
+    return dataclasses.replace(task, name=f"{task.name}.{part}", part=part, shard_of=task.name, shard=int(k),
+                               shards=int(plan.shards), target=shard_target(plan, task, k))
+
+
+def shard_status(plan: PlanConfig, task: TaskConfig) -> dict:
+    """Per shard of a sharded task: target, attempted items, records, kept, segments (provenance lines)."""
+    from .record import iter_records
+
+    out = {}
+    for k, part in enumerate(shard_parts(plan)):
+        st = shard_task(plan, task, k)
+        p = out_path(plan, st)
+        ids, recs, kept = set(), 0, 0
+        for r in iter_records(p):
+            ids.add(r.item_id or r.id)
+            recs += 1
+            kept += bool(r.keep)
+        prov = p.parent / "_provenance.jsonl"
+        segs = sum(1 for _ in prov.open()) if prov.exists() else 0
+        out[part] = {"target": st.target, "attempted": len(ids), "records": recs, "kept": kept, "segments": segs,
+                     "complete": len(ids) >= st.target}
+    return out
+
+
+def merge_shards(plan: PlanConfig, task: TaskConfig, *, write: bool = True, force: bool = False) -> dict:
+    """Concatenate the shard outputs of a sharded task into ``out_path(plan, task)`` (the file the export reads),
+    record lines unchanged (v0 or v1; a truncated last line skipped), shard order. Re-runnable: the merged file is
+    rebuilt from the shards (atomic rename) and ``_merged.json`` records the summary; a merged file that exists
+    without that summary (written by something else) is refused unless ``force``."""
+    import hashlib
+    import os
+    import time
+
+    from .record import Record
+
+    if not is_sharded(task):
+        raise ValueError(f"task {task.name} is not sharded")
+    dst = out_path(plan, task)
+    summary_path = dst.parent / "_merged.json"
+    if write and dst.exists() and not summary_path.exists() and not force:
+        raise FileExistsError(f"{dst} exists and was not written by merge_shards (force=True to replace it)")
+    status = shard_status(plan, task)
+    owner: dict[str, str] = {}
+    cross = 0
+    lines: list[str] = []
+    for k, part in enumerate(shard_parts(plan)):
+        p = out_path(plan, shard_task(plan, task, k))
+        if not p.exists():
+            continue
+        seen_here: set[str] = set()
+        with p.open() as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    r = Record.from_dict(json.loads(line))
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    continue
+                i = r.item_id or r.id
+                if i not in seen_here:
+                    seen_here.add(i)
+                    if i in owner:
+                        cross += 1
+                    owner.setdefault(i, part)
+                lines.append(line)
+    tot = {k: sum(v[k] for v in status.values()) for k in ("target", "attempted", "records", "kept", "segments")}
+    summary = {"task": task.name, "out": str(dst), "shards": len(status), "target": int(task.target), **tot,
+               "missing": [p for p, v in status.items() if v["target"] > 0 and v["records"] == 0],
+               "incomplete": [p for p, v in status.items() if not v["complete"]],
+               "cross_shard_dup_ids": cross, "per_shard": status,
+               "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+    if write:
+        text = "".join(x + "\n" for x in lines)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        tmp = dst.with_name(dst.name + f".tmp{os.getpid()}")
+        tmp.write_text(text)
+        os.replace(tmp, dst)
+        summary["sha256"] = hashlib.sha256(text.encode()).hexdigest()
+        tmp = summary_path.with_name(summary_path.name + f".tmp{os.getpid()}")
+        tmp.write_text(json.dumps(summary, indent=1))
+        os.replace(tmp, summary_path)
+    return summary
 
 
 def split_concurrency(tasks: list[TaskConfig], total: int) -> dict[str, int]:
@@ -285,6 +452,18 @@ def validate_plan(plan: PlanConfig, mix_groups: str | Path | None = blocks.MIX_G
             errors.append(f"{where}: weight must be > 0")
         if not t.part:
             errors.append(f"{where}: part is empty")
+        if t.shard_of or t.shard != -1 or t.shards:
+            errors.append(f"{where}: shard_of / shard / shards are set by the shard expansion, not in a plan")
+        if str(t.part) == SHARDED:
+            if int(plan.shards) <= 0:
+                errors.append(f"{where}: part 'shards' needs plan.shards > 0")
+            if t.source and t.source in plan.sources:
+                try:
+                    if getattr(source(plan, t.source), "passthrough", None) is not None:
+                        errors.append(f"{where}: a sharded task needs hash_rank selection (source {t.source} "
+                                      "is selection: client)")
+                except Exception:  # noqa: BLE001 - reported with the source below
+                    pass
         try:
             gen = generator_of(t)
             gen.validate()
@@ -301,6 +480,21 @@ def validate_plan(plan: PlanConfig, mix_groups: str | Path | None = blocks.MIX_G
                 s.validate()
             except Exception as e:  # noqa: BLE001
                 errors.append(f"{where}: step {k}: {e}")
+    if int(plan.shards) < 0:
+        errors.append(f"shards must be >= 0, got {plan.shards}")
+    elif int(plan.shards) > 0:
+        try:
+            sp_ = shard_parts(plan)
+        except (IndexError, KeyError, ValueError) as e:
+            sp_ = []
+            errors.append(f"shard_part {plan.shard_part!r} does not format an index: {e}")
+        if len(set(sp_)) != len(sp_):
+            errors.append(f"shard_part {plan.shard_part!r} gives duplicate part names")
+        clash = sorted(set(sp_) & {str(t.part) for t in plan.tasks})
+        if clash:
+            errors.append(f"shard parts {clash} are also explicit task parts")
+        if not any(str(t.part) == SHARDED for t in plan.tasks):
+            warnings.append(f"shards = {plan.shards} but no task has part: {SHARDED}")
     for k, step in enumerate(plan.export.steps):
         try:
             s = step.instantiate(StepInterface)
@@ -332,9 +526,13 @@ def validate_plan(plan: PlanConfig, mix_groups: str | Path | None = blocks.MIX_G
 
 
 def select_task_items(plan: PlanConfig, task: TaskConfig) -> list[dict]:
-    """The task's items in selection order (empty for a source-less task)."""
+    """The task's items in selection order (empty for a source-less task); a shard: the task's selection
+    restricted to the items of that shard (same order)."""
     if not task.source:
         return []
+    if task.shard_of:
+        return [it for it in _selection(plan, task)
+                if seeds.item_shard(str(it["id"]), int(task.shards)) == int(task.shard)]
     return source(plan, task.source).items(seed=task_seed(plan, task), name=task.source)
 
 
@@ -346,6 +544,8 @@ def task_items(plan: PlanConfig, task: TaskConfig, write: bool = True) -> tuple[
     src = source(plan, task.source)
     through = getattr(src, "passthrough", None)
     if through is not None:
+        if task.shard_of:
+            raise ValueError(f"task {task.name}: a sharded task needs hash_rank selection (not selection: client)")
         if len(through) != 1:
             raise ValueError(f"task {task.name}: a pass-through source must name exactly one file")
         return through[0], True
