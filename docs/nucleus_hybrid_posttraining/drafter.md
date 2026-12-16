@@ -399,3 +399,41 @@ per-position acceptance sum min(p, q) on the training batches (mean over 800-ste
 
 (This run held out nothing: its validation hash coincided with drafter_gen's held-out prompt set, fixed in
 `d7f443a1`. The serving measurement below uses the held-out prompts, which no generation ever saw.)
+
+**Serving measurement (pool run e264.0523, `drafter_eval_mn5`):** enqueued 2026-12-16 16:00 at priority 1; still
+PENDING at 17:00 (all 13 excluded nodes busy with higher-priority runs). Arms: k = 7 and k = 4 probabilistic, k = 7
+with adaptive verification, and no speculation; acceptance on 320 held-out prompts at T = 0.6 / 1.0, speed at
+C = 1 / 32 / 128. Results land in `/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/drafter/eval/dspark_v1/`
+(`summary.json`, `*_accept.json`, `*_bench_T*.json`).
+
+## II.6 Plan before RL, cost, and MTP
+
+- **GPU-h so far (pool runs on excluded nodes, 4 GPUs each):** tiny 0.4 node-h (3 runs), 84B generation 2.1
+  node-h, 84B training 2.0 node-h, failed starts ~0.1 node-h: **~4.6 node-h = ~18 GPU-h.**
+- **Retrain on the annealed model before RL** (the drafter must match the policy that RL starts from; the base
+  model's answers are not chat answers): regenerate with the anneal checkpoint (same prompt mix, ~25-50 M tokens:
+  1 node x 2-4 h per 25 M tokens at the measured 3.1k tok/s; more nodes = more shards), then train from the v1
+  drafter (warm start: same architecture / features; 12-24k steps, 2-4 node-h). **~10-20 node-h (40-80 GPU-h)**,
+  i.e. under 1 % of the anneal. The generation cost dominates and scales with nodes.
+- **Longer training helps:** acceptance was still rising at step 12,000 (last batch 0.74 / 0.60 / 0.51 ...), the
+  trainer is the bottleneck (not the target prefill) and every sequence was seen ~3 times. Next: 2 nodes (one
+  trainer each, an all-reduce over both), 30k steps, and fresh generations rather than more epochs.
+- **During RL:** keep the drafter frozen and track acceptance (the server's spec-decode counters per step); re-train
+  it on recent rollouts every N policy steps and hot-swap it (`push_drafter.py`, verified on the tiny model) when
+  acceptance has dropped by more than ~15 %. The rollouts themselves are the training data (token ids), so a
+  re-train costs only the trainer's prefill and steps.
+- **MTP in the anneal:** no longer needed for speculative decoding. The post-hoc DSpark drafter drafts 7 tokens per
+  pass, is cheap to (re)train, and can be swapped live; an MTP head would add ~8-17 % to every anneal step. Keep
+  MTP only if it is wanted as a training signal for the trunk (DeepSeek-V3 style), which is a separate decision.
+
+## II.7 Open items
+
+1. **The 84B serving measurement** (II.5): acceptance at T = 0.6 / 1 and the speedup at C = 1 / 32 / 128 are not
+   measured yet (the eval run waits for an excluded node). Decide k (7 vs 4) and adaptive verification from it.
+2. The drafter's sliding window (2048) is exercised in vLLM only on the tiny model (window 64). The tiny run matched
+   the trainer's teacher-forced estimate (AL 4.26 served vs 4.59 estimated), but window semantics at 2048 on the
+   84B are covered only by the same code path.
+3. Not tested: the dspark drafter with DP > 1 on the tiny model (the 84B eval runs DP4 x EP4), the drafter refit
+   through `oellm_nccl` (only `oellm_disk`), and `RL_VLLM_SPEC_DSPARK` inside a real RL run (only rendered).
+4. The generation throughput (3.1k tok/s per node) is half of the decode baseline; more in flight or two servers
+   per node would help the next tranche.
