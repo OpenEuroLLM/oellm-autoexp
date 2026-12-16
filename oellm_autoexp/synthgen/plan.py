@@ -286,12 +286,29 @@ def _selection(plan: PlanConfig, task: TaskConfig) -> list[dict]:
     return items
 
 
+def presharded(plan: PlanConfig, task: TaskConfig):
+    """The task's source when it is pre-sharded with the plan's shard count (``ShardedJsonlSource``), else None."""
+    if not task.source:
+        return None
+    src = source(plan, task.source)
+    if not hasattr(src, "shard_items"):
+        return None
+    if int(src.config.shards) != int(plan.shards):
+        raise ValueError(f"task {task.shard_of or task.name}: source {task.source} has {src.config.shards} shards, "
+                         f"the plan {plan.shards}")
+    return src
+
+
 def shard_target(plan: PlanConfig, task: TaskConfig, k: int) -> int:
     """Attempted items of shard k: of the task's first ``target`` selected items, those in shard k (an exact
-    partition); a source-less task: ``target`` split evenly."""
+    partition); a pre-sharded source: the target apportioned over the shard counts; a source-less task:
+    ``target`` split evenly."""
     n = int(plan.shards)
     if not task.source:
         return int(task.target) // n + (1 if k < int(task.target) % n else 0)
+    pre = presharded(plan, task)
+    if pre is not None:
+        return pre.shard_targets(int(task.target))[k]
     head = _selection(plan, task)[: int(task.target)]
     return sum(1 for it in head if seeds.item_shard(str(it["id"]), n) == k)
 
@@ -462,6 +479,10 @@ def validate_plan(plan: PlanConfig, mix_groups: str | Path | None = blocks.MIX_G
                     if getattr(source(plan, t.source), "passthrough", None) is not None:
                         errors.append(f"{where}: a sharded task needs hash_rank selection (source {t.source} "
                                       "is selection: client)")
+                    presharded(plan, t)
+                except ValueError as e:
+                    if "shards" in str(e):
+                        errors.append(f"{where}: {e}")
                 except Exception:  # noqa: BLE001 - reported with the source below
                     pass
         try:
@@ -531,6 +552,9 @@ def select_task_items(plan: PlanConfig, task: TaskConfig) -> list[dict]:
     if not task.source:
         return []
     if task.shard_of:
+        pre = presharded(plan, task)
+        if pre is not None:
+            return pre.shard_items(int(task.shard), seed=_base_seed(plan, task), name=task.source)
         return [it for it in _selection(plan, task)
                 if seeds.item_shard(str(it["id"]), int(task.shards)) == int(task.shard)]
     return source(plan, task.source).items(seed=task_seed(plan, task), name=task.source)

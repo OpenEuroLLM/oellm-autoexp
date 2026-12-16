@@ -38,6 +38,21 @@ class JsonlSourceConfig(ConfigInterface):
 
 
 @dataclass(kw_only=True)
+class ShardedJsonlSourceConfig(ConfigInterface):
+    """A PRE-SHARDED item pool (``cool2t_items.py finalize``): ``<dir>/<part>.jsonl`` holds exactly the items with
+    ``seeds.item_shard(id, shards) == k`` (part = ``part_format.format(k)``), ``<dir>/_counts.json`` their counts.
+    A fleet server reads only its own shard file (the pools are too large for every server to load them whole)."""
+
+    class_name: str = "ShardedJsonlSource"
+    dir: str = ""
+    shards: int = 64
+    part_format: str = "S{:02d}"
+    n: int | None = None                                       # None = all
+    weights: dict[str, float] = field(default_factory=dict)
+    require: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(kw_only=True)
 class CompositeSourceConfig(ConfigInterface):
     """A weighted mix of other sources of the plan (by name)."""
 
@@ -103,6 +118,80 @@ class JsonlSource(BaseSource):
         return [dict(r) for r in seeds.select_items(rows, seed=seed, source=name or "JsonlSource", n=self.config.n,
                                                     weights=self.config.weights or None,
                                                     id_of=lambda it: str(it["id"]))]
+
+
+@register
+class ShardedJsonlSource(BaseSource):
+    """Items of a pre-sharded pool. Per shard k: the items of ``<dir>/<part k>.jsonl``, hash-ranked with the task
+    seed (order-independent), the head of the shard's target. The shard targets apportion the task target over the
+    shard counts (largest remainder), so they sum to the target exactly; ``items()`` (all shards, e.g. for
+    ``synthgen.py plan`` of an unsharded task) is the union, ranked the same way."""
+
+    config: ShardedJsonlSourceConfig
+
+    def validate(self) -> None:
+        c = self.config
+        if not c.dir:
+            raise ValueError("ShardedJsonlSource needs `dir`")
+        if c.shards <= 0:
+            raise ValueError("ShardedJsonlSource needs shards > 0")
+        if any(w < 0 for w in c.weights.values()):
+            raise ValueError("weights must be >= 0")
+
+    def part(self, k: int) -> Path:
+        return Path(self.config.dir) / f"{self.config.part_format.format(int(k))}.jsonl"
+
+    def counts(self) -> list[int]:
+        """Items per shard (``_counts.json`` written by the builder, else line counts)."""
+        import json
+
+        p = Path(self.config.dir) / "_counts.json"
+        if p.exists():
+            d = json.loads(p.read_text())
+            per = d.get("per_shard", d)
+            return [int(per.get(self.config.part_format.format(k), 0)) for k in range(self.config.shards)]
+        out = []
+        for k in range(self.config.shards):
+            f = self.part(k)
+            out.append(sum(1 for _ in open(f, "rb")) if f.exists() else 0)
+        return out
+
+    def _select(self, rows: list[dict], seed: int, name: str) -> list[dict]:
+        missing = sum(1 for r in rows if not r.get("id"))
+        if missing:
+            raise ValueError(f"source {name}: {missing} item(s) without an id")
+        req: Mapping[str, Any] = self.config.require or {}
+        if req:
+            rows = [r for r in rows if all(r.get(k) == v for k, v in req.items())]
+        return [dict(r) for r in seeds.select_items(rows, seed=seed, source=name or "ShardedJsonlSource",
+                                                    weights=self.config.weights or None,
+                                                    id_of=lambda it: str(it["id"]))]
+
+    def shard_items(self, k: int, *, seed: int = 0, name: str = "", check: bool = True) -> list[dict]:
+        f = self.part(k)
+        rows = list(read_jsonl(f)) if f.exists() else []
+        if check:
+            bad = [r.get("id") for r in rows if seeds.item_shard(str(r.get("id")), self.config.shards) != int(k)]
+            if bad:
+                raise ValueError(f"source {name}: {len(bad)} item(s) of {f} belong to another shard (e.g. {bad[0]})")
+        return self._select(rows, seed, name)
+
+    def shard_targets(self, target: int) -> list[int]:
+        from .itempool import apportion
+
+        counts = self.counts()
+        if self.config.n:
+            counts = apportion(int(self.config.n), counts)
+        return apportion(int(target), counts)
+
+    def items(self, *, seed: int = 0, name: str = "") -> list[dict]:
+        rows: list[dict] = []
+        for k in range(self.config.shards):
+            f = self.part(k)
+            if f.exists():
+                rows.extend(read_jsonl(f))
+        out = self._select(rows, seed, name)
+        return out[: int(self.config.n)] if self.config.n else out
 
 
 @register
