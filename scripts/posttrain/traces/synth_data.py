@@ -124,16 +124,24 @@ def _gen_kwargs(cfg, gen):
 
 
 def cmd_run(a):
+    """Thin wrapper over the typed adapters (oellm_autoexp/synthgen/generators/synth.py): the merged kwargs are
+    validated against the generator's typed config (an unknown option or a wrong type fails here instead of being
+    swallowed by ``**_``), the noise block goes only to a generator whose run() takes it (chat; levels.run would
+    forward it to generate() and crash), and ``--seed`` salts the per-request teacher seeds (before, the seed salt
+    was never set and runs with different seeds sent identical requests; seed 0 is unchanged)."""
+    from oellm_autoexp.synthgen.generators.synth import adapter_for, validate_kwargs
     from oellm_autoexp.traces.synth import GENERATORS
 
     cfg = _cfg(a.config)
     t = _teacher(cfg, a.teacher, a.url)
     aux = _teacher(cfg, a.aux_teacher, a.url) if a.aux_teacher else t
+    t.seed_salt = aux.seed_salt = int(a.seed)
     kw = _gen_kwargs(cfg, a.gen)
     kw.update(json.loads(a.kwargs) if a.kwargs else {})
+    validate_kwargs(a.gen, kw)
     noise = _noise_cfg(cfg)
     items = _items(a.items, None, a.seed, shuffle=a.shuffle, noise=noise) if a.items else []
-    if noise:
+    if noise and adapter_for(a.gen).accepts_noise:
         kw.setdefault("noise", noise)
     fn = GENERATORS[a.gen]
     done = _done_ids(a.out)

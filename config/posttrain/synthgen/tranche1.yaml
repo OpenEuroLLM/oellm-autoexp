@@ -1,0 +1,83 @@
+# Tranche 1 of the mass synthetic-data generation (DeepSeek-V4.1-Flash on the main run's buffer nodes) as a TYPED
+# plan (oellm_autoexp/synthgen, synthgen_unification.md §3.6). Converted from config/posttrain/traces/
+# synthgen_tranche1.yaml (the pre-unification plan, kept for runs queued from older snapshots); both produce the
+# same client argv (tests/unit/synthgen/test_synthgen_plan.py). Validate / dry run:
+#   python scripts/posttrain/traces/synthgen.py validate --plan config/posttrain/synthgen/tranche1.yaml
+#   python scripts/posttrain/traces/synthgen.py plan --plan config/posttrain/synthgen/tranche1.yaml --part A
+# Pool run: synthgen_run.py --plan <this> --part <X> (config/experiments/korbi/posttrain/synthgen_mn5.yaml).
+#
+# Kept from the old plan ON PURPOSE (the tranche is running; a change would alter which items it attempts):
+#   * items pass through to the client (`selection: client`, the client shuffles with --seed) instead of the
+#     hash-rank selection new plans get by default;
+#   * every task runs on seed 0 (`derive_task_seeds: false`).
+# Every task belongs to one PART (one pool run = 2 nodes: one DP8 x EP teacher server + the clients on the head
+# node); `target` = ATTEMPTED items in <out_root>/<task>/<stem>.jsonl; `weight` splits `concurrency`.
+_vars:
+  v0: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/items_v0                   # build_synth_items.py (2026-12-14)
+  t1: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items        # synthgen_items.py (+ _manifest.json)
+
+seed: 0
+derive_task_seeds: false
+out_root: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth
+concurrency: 384
+
+sources:
+  nothink: {class_name: JsonlSource, paths: ["${_vars.v0}/nothink.jsonl"], selection: client}
+  bridge: {class_name: JsonlSource, paths: ["${_vars.v0}/bridge.jsonl"], selection: client}
+  mtif: {class_name: JsonlSource, paths: ["${_vars.v0}/mtif.jsonl"], selection: client}
+  identity: {class_name: JsonlSource, paths: ["${_vars.v0}/identity.jsonl"], selection: client}
+  levels: {class_name: JsonlSource, paths: ["${_vars.v0}/levels.jsonl"], selection: client}
+  safety: {class_name: JsonlSource, paths: ["${_vars.v0}/safety.jsonl"], selection: client}
+  sessions_env: {class_name: JsonlSource, paths: ["${_vars.t1}/sessions_env.jsonl"], selection: client}
+  sessions_pi: {class_name: JsonlSource, paths: ["${_vars.t1}/sessions_pi.jsonl"], selection: client}
+  fc_items: {class_name: JsonlSource, paths: ["${_vars.t1}/fc_items.jsonl"], selection: client}
+  longctx_docs: {class_name: JsonlSource, paths: ["${_vars.t1}/longctx_docs.jsonl"], selection: client}
+
+# categories: synthgen.blocks.CATEGORIES (block, share_of_ch, target tokens, evals); a plan entry would override
+
+tasks:
+  # ---------------------------------------------------------------- part A: no-think, multilingual, IF, levels
+  - {name: nothink, category: nothink, part: A, source: nothink, target: 54500, weight: 3,             # ~30M
+     generator: {class_name: NothinkGenerator}}
+  - {name: bridge, category: multilingual, part: A, source: bridge, target: 28000, weight: 3,          # ~55M
+     generator: {class_name: BridgeGenerator}}
+  - {name: mtif, category: if_multi_turn, part: A, source: mtif, target: 8700, weight: 1,              # ~20M
+     generator: {class_name: MtifGenerator}}
+  # identity rows carry placeholders until the model name is decided: never tokenized
+  - {name: identity, category: identity, part: A, source: identity, target: 274, weight: 0.2, export: false,  # ~1M
+     generator: {class_name: IdentityGenerator, per_row: 8}}
+  # levels: medium + high arms only (low pending); the verified /no_think row of each prompt = the answer-only
+  # no-think version of a reasoning prompt
+  - {name: levels, category: levels, part: A, source: levels, target: 6000, weight: 1.5,               # ~30M
+     generator: {class_name: LevelsGenerator, arms: [{name: medium, effort: null, steer: false, samples: 2},
+                                                     {name: high, effort: max, steer: true, samples: 2}]}}
+
+  # ---------------------------------------------------------------- part B: tool traces (no designed scenarios)
+  - {name: tool_env, category: tool, part: B, source: sessions_env, target: 12000, weight: 2,          # ~80M
+     generator: {class_name: ToolEnvGenerator}}
+  - {name: tool_pi, category: tool, part: B, source: sessions_pi, target: 12000, weight: 2,            # ~47M
+     generator: {class_name: ToolPiGenerator}}
+  - {name: tool_fc, category: tool, part: B, source: fc_items, target: 20000, weight: 1,               # ~26M
+     generator: {class_name: ToolFcGenerator}}
+
+  # ---------------------------------------------------------------- part C: safety, chat, long context, problems
+  # safety: Aegis (refuse / comply) + teacher-written edgy-but-benign prompts (over-refusal counter-examples)
+  - {name: safety, category: safety, part: C, source: safety, target: 20700, weight: 1.5,              # ~25M
+     generator: {class_name: SafetyGenerator, edgy: 6000}}
+  - {name: chat, category: general, part: C, target: 25000, weight: 2,                                 # ~75M
+     generator: {class_name: ChatGenerator}}
+  # real FinePDFs documents 8-56k tokens (<= 60k context), fetched on the workstation (no internet on MN5)
+  - {name: longctx, category: long, part: C, source: longctx_docs, target: 3000, weight: 1.5,          # ~100M (6M loss)
+     generator: {class_name: LongctxGenerator}}
+  # problem synthesis (RL task pool + chat rows); code / tool execute in the bwrap sandbox -> container runner
+  - {name: prob_math, category: math, part: C, source: levels, target: 3000, weight: 0.5,
+     generator: {class_name: ProblemsGenerator, domain: math}}
+  - {name: prob_if, category: if, part: C, target: 2000, weight: 0.5,
+     generator: {class_name: ProblemsGenerator, domain: if}}
+  - {name: prob_code, category: code, part: C, target: 2000, weight: 0.5,
+     generator: {class_name: ProblemsGenerator, domain: code, runner: synth_container}}
+  - {name: prob_tool, category: tool, part: C, target: 1000, weight: 0.3,                              # ~20M together
+     generator: {class_name: ProblemsGenerator, domain: tool, runner: synth_container}}
+
+export:
+  name: synth_ds41_t1        # chat_sft_v1/<block>/synth_ds41_t1; steps: [] = the default pipeline

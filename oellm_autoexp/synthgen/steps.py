@@ -1,0 +1,558 @@
+"""Post-generation steps (synthgen_unification.md §3.5, migration M3).
+
+The plan's ``export.steps`` list is the pipeline, run in the declared order (``run_pipeline``); an empty list is
+:func:`default_export_steps`, the order ``synthgen_export.py`` hardcoded before:
+
+    records (task.steps) -> stats -> export -> mask build (per block) -> spot rows (per block)
+    -> shard check -> node-hour metric
+
+Scopes: ``records`` steps transform records in memory (filters, verifiers; declared per task in ``task.steps`` and
+applied by :class:`RecordStepsStep`, which writes ``<stem>.steps.jsonl`` next to the raw output -- never in place);
+``task`` / ``block`` / ``plan`` steps run commands through ``ctx.cmd`` (the script decides image / dry run).
+``VerifyStep`` scores with ``rl.rewards.compute_reward``, so the data filter and the RL reward are one code path.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import random
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable
+
+from compoconf import ConfigInterface, register
+
+from .interface import StepInterface
+from .record import DropReason, Record
+
+TOKENIZER = "/gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent"
+
+
+@dataclasses.dataclass
+class ExportContext:
+    """State shared by the steps of one pipeline run (paths, the report, the command runner)."""
+
+    plan: Any
+    parts: list[str]
+    name: str
+    state: Path
+    chat_root: str
+    tokenizer: str = TOKENIZER
+    workers: int = 64
+    dry_run: bool = False
+    cmd: Callable[..., int] = None            # cmd(argv, check=True) -> rc; argv[0] = a repo script
+    report: dict = dataclasses.field(default_factory=dict)
+    records: dict = dataclasses.field(default_factory=dict)      # task name -> current record file
+
+    @property
+    def tasks(self) -> list:
+        return [t for t in self.plan.tasks if str(t.part) in self.parts]
+
+    @property
+    def export_dir(self) -> Path:
+        return Path(self.plan.out_root) / "_export" / self.name
+
+    def export_of(self, task) -> Path:
+        return self.export_dir / f"{task.name}.jsonl"
+
+
+class BaseStep(StepInterface):
+    config: Any
+    scope = "records"
+
+    def __init__(self, config, **kw) -> None:
+        self.config = config
+
+    def validate(self) -> None:
+        pass
+
+    def apply(self, records: list, *, task, plan) -> list:  # pragma: no cover - records steps override
+        raise NotImplementedError
+
+    def run(self, ctx: ExportContext, **unit) -> None:  # pragma: no cover - other scopes override
+        raise NotImplementedError
+
+    @staticmethod
+    def drop(rec: Record, reason: DropReason) -> Record:
+        rec.keep = False
+        if reason not in rec.drop:
+            rec.drop.append(reason)
+        return rec
+
+
+def _assistant_visible(row: dict) -> str:
+    out = ""
+    for m in row.get("messages") or []:
+        if m.get("role") == "assistant":
+            out = m.get("content") or ""
+    return out
+
+
+# --------------------------------------------------------------------------- records scope
+
+
+@dataclass(kw_only=True)
+class FilterStepConfig(ConfigInterface):
+    """Re-apply the shared answer filters to kept rows (``synth.common.loop_problems`` on every assistant turn's
+    visible answer); ``drop_needs_turn_mask``: drop rows that must not be trained on every assistant turn
+    (``meta.needs_turn_mask``: the flawed turn 1 of a valid pushback) until the mask builder supports it."""
+
+    class_name: str = "FilterStep"
+    max_unit_repeats: int = 3
+    drop_needs_turn_mask: bool = True
+
+
+@register
+class FilterStep(BaseStep):
+    config: FilterStepConfig
+
+    def apply(self, records: list, *, task, plan) -> list:
+        from oellm_autoexp.traces.synth.common import loop_problems
+
+        for rec in records:
+            if not rec.keep:
+                continue
+            for row in rec.rows:
+                if self.config.drop_needs_turn_mask and (row.get("meta") or {}).get("needs_turn_mask"):
+                    self.drop(rec, DropReason.format)
+                    rec.meta["filter"] = "needs_turn_mask"
+                    break
+                probs = [p for m in row.get("messages") or [] if m.get("role") == "assistant"
+                         for p in loop_problems(m.get("content") or "", max_unit_repeats=self.config.max_unit_repeats)]
+                if probs:
+                    self.drop(rec, DropReason.of(probs[0]))
+                    rec.meta["filter"] = probs
+                    break
+        return records
+
+
+@dataclass(kw_only=True)
+class VerifyStepConfig(ConfigInterface):
+    """Score each kept row's last assistant answer with RL verifier specs (``compute_reward``); drop below
+    ``min_reward``. ``from_meta`` per spec fills spec keys from the row's meta (``{"answer": "reference"}``)."""
+
+    class_name: str = "VerifyStep"
+    verifiers: list[dict[str, Any]] = field(default_factory=list)
+    min_reward: float = 1.0
+
+
+@register
+class VerifyStep(BaseStep):
+    config: VerifyStepConfig
+
+    def validate(self) -> None:
+        from oellm_autoexp.rl.rewards import VERIFIERS
+
+        from .generators import behaviour  # noqa: F401  (registers the behaviour verifiers)
+
+        if not self.config.verifiers:
+            raise ValueError("VerifyStep needs at least one verifier spec")
+        builtin = {"composite", "math", "ifeval", "qa", "answer", "code", "fs_state", "command", "calls", "hash_coin"}
+        for spec in self.config.verifiers:
+            kind = spec.get("type")
+            if kind not in builtin and kind not in VERIFIERS:
+                raise ValueError(f"VerifyStep: unknown verifier type {kind!r}")
+
+    @staticmethod
+    def spec_for(spec: dict, row: dict) -> dict:
+        meta = row.get("meta") or {}
+        out = {k: v for k, v in spec.items() if k != "from_meta"}
+        for key, mkey in (spec.get("from_meta") or {}).items():
+            out[key] = meta.get(mkey)
+        return out
+
+    def apply(self, records: list, *, task, plan) -> list:
+        from oellm_autoexp.rl.rewards import compute_reward
+
+        async def score(rec: Record) -> None:
+            if not rec.keep:
+                return
+            for row in rec.rows:
+                visible = _assistant_visible(row)
+                for spec in self.config.verifiers:
+                    s = self.spec_for(spec, row)
+                    reward, _info = await compute_reward(s, visible=visible)
+                    key = f"verify:{s.get('type')}"
+                    rec.checks[key] = min(float(reward), rec.checks.get(key, 1.0))
+                    if reward < self.config.min_reward:
+                        self.drop(rec, DropReason.verifier)
+
+        async def main():
+            await asyncio.gather(*(score(r) for r in records))
+
+        asyncio.run(main())
+        return records
+
+
+# --------------------------------------------------------------------------- task scope
+
+
+@dataclass(kw_only=True)
+class RecordStepsStepConfig(ConfigInterface):
+    """Apply each task's ``steps`` (records scope) -> ``<out_root>/<task>/<stem>.steps.jsonl`` (v1 records);
+    later steps read that file. Tasks without steps keep their raw output."""
+
+    class_name: str = "RecordStepsStep"
+
+
+@register
+class RecordStepsStep(BaseStep):
+    config: RecordStepsStepConfig
+    scope = "task"
+
+    def run(self, ctx: ExportContext, *, task) -> None:
+        from .plan import out_path, run_record_steps
+        from .record import write_records
+
+        if not task.steps:
+            return
+        recs = run_record_steps(ctx.plan, task)
+        dst = out_path(ctx.plan, task).with_suffix(".steps.jsonl")
+        if not ctx.dry_run:
+            write_records(dst, recs)
+        ctx.records[task.name] = dst
+        ctx.report.setdefault("tasks", {}).setdefault(task.name, {})["record_steps"] = {
+            "steps": [type(s).__name__ for s in task.steps], "kept": sum(r.keep for r in recs), "records": len(recs)}
+
+
+def _cli(task) -> str:
+    from .plan import generator_of
+
+    gen = generator_of(task)
+    return ("scripts/posttrain/traces/tool_traces.py" if gen.runner == "tool"
+            else "scripts/posttrain/traces/synth_data.py")
+
+
+@dataclass(kw_only=True)
+class StatsStepConfig(ConfigInterface):
+    """``synth_data.py stats`` / ``tool_traces.py stats`` -> ``<out_root>/<task>/stats_<name>.json``."""
+
+    class_name: str = "StatsStep"
+
+
+@register
+class StatsStep(BaseStep):
+    config: StatsStepConfig
+    scope = "task"
+
+    def run(self, ctx: ExportContext, *, task) -> None:
+        rec = Path(ctx.records[task.name])
+        st = rec.parent / f"stats_{ctx.name}.json"
+        ctx.cmd([_cli(task), "stats", "--records", str(rec), "--tokenizer", ctx.tokenizer, "--out", str(st)])
+        ctx.report.setdefault("tasks", {}).setdefault(task.name, {})["stats"] = str(st)
+
+
+@dataclass(kw_only=True)
+class ExportStepConfig(ConfigInterface):
+    """Kept rows -> ``<out_root>/_export/<name>/<task>.jsonl`` (rewritten: the exporters append)."""
+
+    class_name: str = "ExportStep"
+
+
+@register
+class ExportStep(BaseStep):
+    config: ExportStepConfig
+    scope = "task"
+
+    def run(self, ctx: ExportContext, *, task) -> None:
+        from .plan import count_items
+
+        rec = Path(ctx.records[task.name])
+        ex = ctx.export_of(task)
+        ex.parent.mkdir(parents=True, exist_ok=True)
+        if ex.exists() and not ctx.dry_run:
+            ex.unlink()
+        ctx.cmd([_cli(task), "export", "--records", str(rec), "--out", str(ex)])
+        rows = sum(1 for _ in ex.open()) if ex.exists() else 0
+        ctx.report.setdefault("tasks", {}).setdefault(task.name, {}).update(
+            {"records": count_items(rec), "kept_rows": rows, "block": block_name(ctx.plan, task)})
+
+
+@dataclass(kw_only=True)
+class SubprocessStepConfig(ConfigInterface):
+    """Any repo script per task, placeholders ``{records}`` ``{export}`` ``{task}`` ``{block}`` ``{out_root}``
+    (decon / dedup: ``synth_data.py decon --records {records} --out {records}.decon``)."""
+
+    class_name: str = "SubprocessStep"
+    argv: list[str] = field(default_factory=list)
+    check: bool = True
+
+
+@register
+class SubprocessStep(BaseStep):
+    config: SubprocessStepConfig
+    scope = "task"
+
+    def validate(self) -> None:
+        if not self.config.argv:
+            raise ValueError("SubprocessStep needs argv")
+
+    def run(self, ctx: ExportContext, *, task) -> None:
+        fmt = dict(records=str(ctx.records[task.name]), export=str(ctx.export_of(task)), task=task.name,
+                   block=block_name(ctx.plan, task) or "", out_root=ctx.plan.out_root)
+        ctx.cmd([str(a).format(**fmt) for a in self.config.argv], check=self.config.check)
+
+
+# --------------------------------------------------------------------------- block scope
+
+
+def block_name(plan, task) -> str | None:
+    """The chat block a task exports to (None = not exported)."""
+    if not task.export:
+        return None
+    if task.block:
+        return task.block
+    from .plan import category_of
+
+    cat = category_of(plan, task.category)
+    return cat.block if cat else None
+
+
+def block_files(ctx: ExportContext) -> dict[str, list[Path]]:
+    """Every task of the PLAN with a non-empty export, per block (a block spans parts: B1 = nothink + chat)."""
+    out: dict[str, list[Path]] = {}
+    for t in ctx.plan.tasks:
+        ex, b = ctx.export_of(t), block_name(ctx.plan, t)
+        if b and ex.exists() and ex.stat().st_size > 0:
+            out.setdefault(b, []).append(ex)
+    return out
+
+
+@dataclass(kw_only=True)
+class BuildMaskStepConfig(ConfigInterface):
+    """``build_chat_mask_data.py`` over a block's exports -> ``<chat_root>/<block>/<name>`` (rebuilt from scratch:
+    the records grow between segments)."""
+
+    class_name: str = "BuildMaskStep"
+    valid_fraction: float = 0.002
+    valid_max: int = 500
+    skip: bool = False
+
+
+@register
+class BuildMaskStep(BaseStep):
+    config: BuildMaskStepConfig
+    scope = "block"
+
+    def run(self, ctx: ExportContext, *, block, files) -> None:
+        out = Path(ctx.chat_root) / block / ctx.name
+        if not self.config.skip:
+            if out.exists() and not ctx.dry_run:
+                assert out.name.startswith("synth"), out   # never remove a non-synthetic dataset
+                shutil.rmtree(out)
+            argv = ["scripts/posttrain/anneal/build_chat_mask_data.py", "--out-dir", str(out), "--tokenizer",
+                    ctx.tokenizer, "--workers", str(ctx.workers), "--valid-fraction", str(self.config.valid_fraction),
+                    "--valid-max", str(self.config.valid_max)]
+            for f in files:
+                argv += ["--input", str(f)]
+            ctx.cmd(argv)
+        man = out / "manifest.json"
+        m = json.loads(man.read_text()) if man.exists() else {}
+        for task, v in task_tokens(out).items():
+            ctx.report.setdefault("tasks", {}).setdefault(task, {}).update(v)
+        ctx.report.setdefault("blocks", {})[block] = {
+            "dir": str(out), "inputs": [f.stem for f in files], "train": m.get("train"), "valid": m.get("valid"),
+            "dropped": next((v for k, v in m.items() if k.startswith("dropped")), None),
+            "modes": next((v for k, v in m.items() if k.startswith("mode flags")), None)}
+        link = ctx.state / f"check_root_{ctx.name}" / block / ctx.name
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if not link.exists():
+            link.symlink_to(out)
+
+
+def task_tokens(out: Path) -> dict[str, dict]:
+    """{task: {tokens, loss_tokens}} of a built block dir (datamix.txt + each shard's .lossmask.json)."""
+    res: dict[str, dict] = {}
+    dm = out / "datamix.txt"
+    if not dm.exists():
+        return res
+    for line in dm.read_text().splitlines():
+        try:
+            n, prefix = line.split(None, 1)
+        except ValueError:
+            continue
+        task = Path(prefix).name.removesuffix("_text_document").rsplit("_", 1)[0]
+        r = res.setdefault(task, {"tokens": 0, "loss_tokens": 0})
+        r["tokens"] += int(n)
+        try:
+            side = json.loads(Path(prefix + ".lossmask.json").read_text())
+            r["loss_tokens"] += int(side.get("loss_tokens") or side.get("stats", {}).get("loss_tokens") or 0)
+        except (OSError, ValueError):
+            pass
+    return res
+
+
+@dataclass(kw_only=True)
+class SpotStepConfig(ConfigInterface):
+    """``k`` random kept rows per block -> ``<state>/spot_<name>/<block>.jsonl`` (long texts cut) for reading."""
+
+    class_name: str = "SpotStep"
+    k: int = 20
+    chars: int = 3000
+
+
+@register
+class SpotStep(BaseStep):
+    config: SpotStepConfig
+    scope = "block"
+
+    def run(self, ctx: ExportContext, *, block, files) -> None:
+        import zlib
+
+        sp = ctx.state / f"spot_{ctx.name}" / f"{block}.jsonl"
+        sp.parent.mkdir(parents=True, exist_ok=True)
+        if ctx.dry_run:
+            return
+        with sp.open("w") as f:
+            for r in spot_rows(files, self.config.k, seed=zlib.crc32(block.encode()), cut=self.config.chars):
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+
+def _cut(x, n: int):
+    if isinstance(x, str):
+        return x if len(x) <= n else x[: n // 2] + f" [... {len(x) - n} chars ...] " + x[-n // 2:]
+    if isinstance(x, list):
+        return [_cut(v, n) for v in x]
+    if isinstance(x, dict):
+        return {k: _cut(v, n) for k, v in x.items()}
+    return x
+
+
+def spot_rows(paths: list[Path], k: int, seed: int, cut: int) -> list[dict]:
+    """k random rows over the files (reservoir sampling: one pass, bounded memory)."""
+    rng = random.Random(seed)
+    res: list[tuple[str, str]] = []
+    seen = 0
+    for p in paths:
+        with p.open() as f:
+            for line in f:
+                seen += 1
+                if len(res) < k:
+                    res.append((p.stem, line))
+                else:
+                    j = rng.randrange(seen)
+                    if j < k:
+                        res[j] = (p.stem, line)
+    out = []
+    for task, line in res:
+        try:
+            out.append({"task": task, **_cut(json.loads(line), cut)})
+        except json.JSONDecodeError:
+            pass
+    return out
+
+
+# --------------------------------------------------------------------------- plan scope
+
+
+@dataclass(kw_only=True)
+class ShardCheckStepConfig(ConfigInterface):
+    """``chat_shard_check.py`` scan + report over the blocks built in this run (symlinked check root)."""
+
+    class_name: str = "ShardCheckStep"
+
+
+@register
+class ShardCheckStep(BaseStep):
+    config: ShardCheckStepConfig
+    scope = "plan"
+
+    def run(self, ctx: ExportContext) -> None:
+        if not ctx.report.get("blocks"):
+            return
+        root = ctx.state / f"check_root_{ctx.name}"
+        cs = ctx.state / f"check_{ctx.name}"
+        if not ctx.dry_run:
+            shutil.rmtree(cs, ignore_errors=True)        # the shards were rebuilt
+        while True:                                       # scan exits 3 while work is left
+            rc = ctx.cmd(["scripts/posttrain/anneal/chat_shard_check.py", "scan", "--root", str(root), "--state",
+                          str(cs)], check=False)
+            if rc != 3:
+                break
+        ctx.cmd(["scripts/posttrain/anneal/chat_shard_check.py", "report", "--state", str(cs), "--json",
+                 str(ctx.state / f"check_{ctx.name}.json")], check=False)
+
+
+@dataclass(kw_only=True)
+class NodeHourMetricStepConfig(ConfigInterface):
+    """Kept (loss) tokens per part and node-hour of its segments (``_runs/segments/part<X>.jsonl``)."""
+
+    class_name: str = "NodeHourMetricStep"
+    gpus_per_node: int = 4
+
+
+@register
+class NodeHourMetricStep(BaseStep):
+    config: NodeHourMetricStepConfig
+    scope = "plan"
+
+    def run(self, ctx: ExportContext) -> None:
+        for part in ctx.parts:
+            nh, nseg = node_hours(ctx.state, part)
+            per = {t.name: ctx.report.get("tasks", {}).get(t.name, {}) for t in ctx.tasks if str(t.part) == part}
+            tok = sum(v.get("tokens", 0) for v in per.values())
+            loss = sum(v.get("loss_tokens", 0) for v in per.values())
+            ctx.report.setdefault("parts_metric", {})[part] = {
+                "segments": nseg, "node_hours": round(nh, 2), "gpu_hours": round(self.config.gpus_per_node * nh, 1),
+                "kept_tokens": tok, "kept_loss_tokens": loss,
+                "kept_tokens_per_node_hour": round(tok / nh) if nh else None,
+                "kept_loss_tokens_per_node_hour": round(loss / nh) if nh else None}
+
+
+def node_hours(state: Path, part: str) -> tuple[float, int]:
+    f = state / "segments" / f"part{part}.jsonl"
+    total, n = 0.0, 0
+    if f.exists():
+        for line in f.read_text().splitlines():
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            total += (float(r["end"]) - float(r["start"])) / 3600 * len(r.get("provenance", {}).get("nodes") or [1])
+            n += 1
+    return total, n
+
+
+# --------------------------------------------------------------------------- the pipeline
+
+
+def default_export_steps() -> list:
+    return [RecordStepsStepConfig(), StatsStepConfig(), ExportStepConfig(), BuildMaskStepConfig(), SpotStepConfig(),
+            ShardCheckStepConfig(), NodeHourMetricStepConfig()]
+
+
+def run_pipeline(ctx: ExportContext, step_cfgs: list) -> dict:
+    """Run the steps in order; ``task`` steps over the parts' tasks that have records, ``block`` steps over the
+    blocks those tasks touch (with every plan task's export of that block as input), ``plan`` steps once."""
+    from .plan import out_path
+
+    steps = [c.instantiate(StepInterface) for c in step_cfgs]
+    ctx.report.update({"name": ctx.name, "parts": ctx.parts})
+    ctx.report.setdefault("tasks", {})
+    ctx.report.setdefault("blocks", {})
+    ctx.report.setdefault("parts_metric", {})
+    with_records = []
+    for t in ctx.tasks:
+        p = out_path(ctx.plan, t)
+        if p.exists():
+            ctx.records.setdefault(t.name, p)
+            with_records.append(t)
+        else:
+            print(f"[export] {t.name}: no records yet", flush=True)
+    touched = {block_name(ctx.plan, t) for t in with_records} - {None}
+    for step in steps:
+        if step.scope == "records":
+            raise ValueError(f"{type(step).__name__} is a records step: declare it in task.steps")
+        if step.scope == "task":
+            for t in with_records:
+                step.run(ctx, task=t)
+        elif step.scope == "block":
+            for block, files in sorted(block_files(ctx).items()):
+                if block in touched:
+                    step.run(ctx, block=block, files=files)
+        else:
+            step.run(ctx)
+    return ctx.report
