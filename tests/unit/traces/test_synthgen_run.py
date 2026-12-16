@@ -88,3 +88,25 @@ def test_plan_commands(tmp_path):
     out.parent.mkdir(parents=True)
     out.write_text('{"id": "a"}\n{"id": "b"}\n{"id": "a"}\n{"id": "c", "trunc')
     assert m.count_records(out) == 2
+
+
+def test_wrap_guard(tmp_path, monkeypatch):
+    m = _mod()
+    p = _pool(tmp_path)
+    _run(p, "e.0001", 5, 10)
+    monkeypatch.setenv("AUTOEXP_POOL_DIR", str(p))
+    monkeypatch.setenv("AUTOEXP_POOL_HOST", "host003")
+    monkeypatch.setenv("AUTOEXP_RUN_ID", "e.0001")
+    flag = tmp_path / "ran"
+    touch = [sys.executable, "-c", f"open({str(flag)!r}, 'w').close(); raise SystemExit(7)"]
+    monkeypatch.setattr(m.pt, "pool_nodes", lambda: (["as07r5b03", "as01r2b07"], 0))
+    assert m.main(["--wrap", "--", *touch]) == 0 and not flag.exists()     # spill-over: never started
+    monkeypatch.setattr(m.pt, "pool_nodes", lambda: (["as07r5b03", "as07r5b09"], 0))
+    assert m.main(["--wrap", "--", *touch]) == 7 and flag.exists()          # excluded nodes: runs, rc passed on
+    import threading                                                         # yield while running
+    m.STOP.clear()
+    m.STOP_WHY.clear()
+    t0 = time.time()
+    threading.Timer(0.5, lambda: (p / "runs/e.0001/stop").write_text("")).start()
+    assert m.guard_wrap([sys.executable, "-c", "import time; time.sleep(60)"], poll_s=0.2) == 0
+    assert time.time() - t0 < 30 and m.STOP_WHY and "stop" in m.STOP_WHY[0]

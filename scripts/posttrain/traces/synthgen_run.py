@@ -6,6 +6,8 @@ buffer nodes of the main training run (docs/nucleus_hybrid_posttraining/synthgen
     python scripts/posttrain/traces/synthgen_run.py --plan config/posttrain/traces/synthgen_tranche1.yaml --part A
     # plan only (no server, no pool): the per-task commands and remaining counts
     python scripts/posttrain/traces/synthgen_run.py --plan ... --part A --dry-run
+    # guard + yield around any other pool command (teacher benches): exits 0 without running it when misplaced
+    python scripts/posttrain/traces/synthgen_run.py --wrap -- python pool_teacher.py bench ...
 
 Serving reuses pool_teacher.py (teachers.yaml ``serve:`` block, DP x EP, optional DSpark). This script adds what a
 long-running job on the main run's spare nodes needs:
@@ -306,7 +308,48 @@ def provenance(plan_path: str, a, nodes: list[str], serve: dict) -> dict:
             "snapshot": str(ROOT), "sync_stamp": stamp[0] if stamp else None}
 
 
+def guard_wrap(cmd: list[str], yield_priority: int = 100, yield_wait_s: float = 120, poll_s: float = 60) -> int:
+    """``--wrap -- CMD...``: the placement guard and the yield around any command (teacher benches, the older
+    generation config). Placed on a node the main run could use, or a reason to yield at start: exit 0 without
+    running CMD. While CMD runs, a yield reason or a signal terminates its process group (rc 0)."""
+    if not cmd:
+        print("[guard] --wrap needs a command", flush=True)
+        return 2
+    nodes, rank = pt.pool_nodes()
+    pool_dir = Path(os.environ.get("AUTOEXP_POOL_DIR", ""))
+    host = os.environ.get("AUTOEXP_POOL_HOST", "")
+    rid = os.environ.get("AUTOEXP_RUN_ID", "")
+    if not (pool_dir.is_dir() and host and rid):
+        print("[guard] not inside a pool run (AUTOEXP_POOL_DIR/HOST/RUN_ID unset): refusing", flush=True)
+        return 0
+    bad = placement_ok(nodes, excluded_nodes(pool_dir, host))
+    if bad:
+        print(f"[guard] placed on nodes the main run may need: {bad}; exiting without starting", flush=True)
+        return 0
+    why = yield_reasons(pool_dir, host, rid, yield_priority, yield_wait_s)
+    if why:
+        print(f"[guard] not starting: {why}", flush=True)
+        return 0
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
+        signal.signal(s, lambda sig, _f: stop(f"signal {sig}"))
+    t0 = time.time()
+    print(f"[guard] rank {rank} nodes {nodes} on excluded nodes: running {shlex.join(cmd)}", flush=True)
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    a = argparse.Namespace(yield_priority=yield_priority, yield_wait_s=yield_wait_s, poll_s=poll_s)
+    threading.Thread(target=watcher, args=(pool_dir, host, rid, a), daemon=True).start()
+    while proc.poll() is None and not STOP.is_set():
+        STOP.wait(5)
+    if proc.poll() is None:
+        terminate([proc], grace=60)
+    print(f"[guard] rank {rank}: rc {proc.returncode}, stop {STOP_WHY}, shm cleaned {len(clean_shm(t0))} file(s)",
+          flush=True)
+    return 0 if STOP_WHY else int(proc.returncode or 0)
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["--wrap"]:
+        return guard_wrap(argv[2:] if argv[1:2] == ["--"] else argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--plan", required=True)
     ap.add_argument("--part", required=True)
