@@ -1,0 +1,51 @@
+# @package _global_
+# G4 chat audit (scripts/posttrain/anneal/g4_chat_audit.py, config/posttrain/anneal_ledger/g4_chat_audit.yaml;
+# cooldown_2t_plan.md §2): per G4 source of the base mix, a 2,000-document sample -> ChatML share, masked loss
+# fraction, hygiene (unclosed think, stray control tokens, empty answers, truncated documents, runaway traces, language
+# drift) and the usable masked tokens, joined with the registry decision of the source's generator. Read-only; CPU
+# only, inside the training image (numpy + transformers). Resumable: `scan` exits 3 until every source is done.
+#   scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor --monitor-state-dir $R/pool_state \
+#       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/<pool> --config-name experiments/korbi/posttrain/anneal_g4_chat_audit_mn5 --yes
+# (2026-12-16 it ran in chunks on the login node inside the image, as the token ledger's scan; same command.)
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  audit_config: config/posttrain/anneal_ledger/g4_chat_audit.yaml
+  out_dir: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/ledger
+  sif: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif
+  repo: ${oc.env:AUTOEXP_SNAPSHOT,/gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp}
+  # the image resets PYTHONPATH: pass it with --env
+  py: module load singularity/4.1.5 && singularity exec -B /gpfs --env PYTHONPATH=${aux.repo}:${aux.repo}/submodules/Megatron-LM,OMP_NUM_THREADS=4 ${aux.sif} python3
+  time: "01:00:00"
+
+backend:
+  command: >-
+    cd ${aux.repo} && for i in $(seq 1 40); do
+    ${aux.py} scripts/posttrain/anneal/g4_chat_audit.py scan --config ${aux.audit_config} && break;
+    [ $? -eq 3 ] || exit 1; done &&
+    ${aux.py} scripts/posttrain/anneal/g4_chat_audit.py report --config ${aux.audit_config}
+    --out-md ${aux.out_dir}/g4_chat_audit_v1.md --out-json ${aux.out_dir}/g4_chat_audit_v1_report.json
+
+job:
+  name: anneal_g4_chat_audit
+  base_output_dir: ${aux.out_dir}/job_g4_audit
+  est_steps: 1
+  est_step_time_s: 1800
+  metadata:
+    pool_priority: 5
+    pool_use_excluded_nodes: true
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: ${aux.time}
+
+stage: g4_chat_audit

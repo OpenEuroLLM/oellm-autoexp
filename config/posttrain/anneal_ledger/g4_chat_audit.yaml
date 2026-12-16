@@ -1,0 +1,81 @@
+# G4 chat audit (scripts/posttrain/anneal/g4_chat_audit.py; cooldown_2t_plan.md §2). Typed:
+# g4_chat_audit.AuditConfig / RegistryEntry (unknown keys are refused).
+#
+# Which of G4's SFT-shaped sources can move into the masked chat group CH for the 2T cooldown: ChatML share, masked
+# loss fraction, hygiene (truncated / unclosed think, stray control tokens, empty answers, language drift) and the
+# usable masked tokens, per source, on a random document sample of the stage-3 views the main run trains on.
+#
+# registry: the generator of each source's RESPONSES and the decision under datasets.md §1 (generator rule).
+#   Entries marked [card] come from the dataset cards / docs/datamix_v8 as far as known on 2026-12-16 and are
+#   PROPOSED decisions, not checked against the cards row by row: the user / legal confirms them before a set is
+#   up-weighted as a behaviour target. `needs_legal` = generator unnamed or not in the §1 allow-list (gpt-oss-120b is
+#   Apache-2.0 open weights but not in the list). `text` = not chat (no masking; stays in G4 unmasked).
+#   Note: every one of these sets is already in the pretraining mix unmasked (~2 epochs); moving it to CH changes
+#   its loss mask and weight, not whether it is trained on.
+
+inventory: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/ledger/inventory_v1.json
+state: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/ledger/g4_chat_audit_v1.json
+group: G4
+docs_per_source: 2000
+decode_docs: 200
+decode_max_tokens: 4096
+runaway_reason_tokens: 12000
+seed: 1234
+tokenizer: /gpfs/projects/ehpc533/users/korbip/data/tokenizers/tokenizer-256k-agent
+max_cpu_s: 240.0
+
+registry:
+  # ---- synthetic pretraining text (not chat)
+  nemotron-pretraining-specialized-1.0: {kind: text, generator: "Nemotron synthetic rephrasing [card]", decision: text}
+  nemotron-pretraining-specialized-1.1: {kind: text, generator: "Nemotron synthetic rephrasing [card]", decision: text}
+  Nemotron-Pretraining-Specialized-v1.2: {kind: text, generator: "Nemotron synthetic rephrasing [card]", decision: text}
+  websight: {kind: text, generator: "Mistral-7B + DeepSeek-Coder HTML [card]", decision: text}
+  P3: {kind: text, generator: "none (promptsource templates over NLP datasets)", decision: exclude,
+       note: "benchmark-derived train splits, 1-10 token targets: not a chat behaviour target; stays G4 text"}
+  # ---- reasoning / chat SFT
+  Nemotron-Cascade-2-SFT-Data: {kind: chat, generator: "several open models per domain [card: verify per subset]",
+                                decision: needs_legal, note: "all 8 domains incl. tool / agentic; the largest pool"}
+  Nemotron-Cascade-SFT-Stage-1: {kind: reasoning, generator: "DeepSeek-R1-0528 / Qwen3-235B [card]", decision: ok_attribution}
+  Nemotron-Cascade-SFT-Stage-2: {kind: reasoning, generator: "DeepSeek-R1-0528 / Qwen3-235B [card]", decision: ok_attribution}
+  Nemotron-Math-v2: {kind: reasoning, generator: "gpt-oss-120b (high / medium / low) [card]", decision: needs_legal}
+  Nemotron-SFT-Math-v3: {kind: reasoning, generator: "[card: verify]", decision: needs_legal}
+  Nemotron-SFT-Math-v4: {kind: reasoning, generator: "[card: verify]", decision: needs_legal}
+  Nemotron-SFT-Science-v2: {kind: reasoning, generator: "[card: verify]", decision: needs_legal}
+  Nemotron-Competitive-Programming-v1: {kind: reasoning, generator: "DeepSeek-R1-0528 [card]", decision: ok_attribution,
+                                        note: P-contest}
+  Nemotron-SFT-Competitive-Programming-v2: {kind: reasoning, generator: "[card: verify]", decision: needs_legal}
+  AceReason-1.1-SFT: {kind: reasoning, generator: "DeepSeek-R1 [card]", decision: ok_attribution, note: P-contest}
+  nvidia_openscience: {kind: reasoning, generator: "Qwen3-235B / DeepSeek-R1 [card]", decision: ok_attribution}
+  open_thoughts3: {kind: reasoning, generator: QwQ-32B, decision: ok_attribution, note: "datasets.md §2 entry"}
+  openthoughts3-1.2m-glm4.7-20k: {kind: reasoning, generator: "GLM-4.7 (MIT) [card]", decision: ok_attribution,
+                                  note: "GLM not in the §1 list yet (MIT weights)"}
+  openthoughts-4-code-qwen3-32b-32k-annotated: {kind: reasoning, generator: Qwen3-32B, decision: ok_attribution}
+  marin-open-thoughts-4-code-qwen3-32b-annotated: {kind: reasoning, generator: Qwen3-32B, decision: ok_attribution,
+                                                   note: "some cut at the generation limit (datamix_v8 README)"}
+  marin-open-thoughts-4-math-qwen3-32b-annotated: {kind: reasoning, generator: Qwen3-32B, decision: ok_attribution,
+                                                   note: "some cut at the generation limit"}
+  marin-open-thoughts-4-science-qwen3-32b-annotated: {kind: reasoning, generator: Qwen3-32B, decision: ok_attribution}
+  OmniThought: {kind: reasoning, generator: "DeepSeek-R1 / QwQ-32B [card]", decision: ok_attribution}
+  OmniThought-0528: {kind: reasoning, generator: "DeepSeek-R1-0528 [card]", decision: ok_attribution}
+  Superior-Reasoning-SFT-gpt-oss-120b: {kind: reasoning, generator: gpt-oss-120b, decision: needs_legal}
+  glaiveai-reasoning: {kind: reasoning, generator: "DeepSeek-R1-Distill-Llama-70B [card]", decision: exclude,
+                       note: "Llama 3.x outputs (§1)"}
+  nemo_science_math: {kind: reasoning, generator: "Llama-Nemotron-Post-Training", decision: exclude, note: "§2 entry"}
+  pyedu_reasoning: {kind: reasoning, generator: "DeepSeek-V2.5 (CodeIO) [card]", decision: exclude,
+                    note: "DeepSeek License (§1)"}
+  dart-math: {kind: reasoning, generator: "DeepSeekMath-7B-RL [card]", decision: exclude, note: "DeepSeek License"}
+  prism_math: {kind: reasoning, generator: "[card: verify]", decision: needs_legal}
+  ring-lite-sft: {kind: reasoning, generator: "[card: verify]", decision: needs_legal}
+  ling-coder-sft: {kind: chat, generator: "[card: verify]", decision: needs_legal}
+  ling-coder-syntheticqa: {kind: chat, generator: "[card: verify]", decision: needs_legal}
+  ling-coder-dpo: {kind: chat, generator: "[card: verify]", decision: needs_legal}
+  misc_instruct: {kind: chat, generator: "several", decision: needs_legal}
+  math: {kind: reasoning, generator: "[card: verify]", decision: needs_legal}
+  math_word_problems: {kind: reasoning, generator: "MixtureVitae synthetic [card: verify]", decision: needs_legal}
+  Themis-CodePreference: {kind: chat, generator: "chosen responses of several models", decision: needs_legal}
+  # ---- agentic
+  SWE-ZERO-12M-trajectories: {kind: agentic, generator: "[card: verify]", decision: needs_legal,
+                              note: "the largest agentic pool (SWE trajectories)"}
+  agenttrove-0.0: {kind: agentic, generator: "[card: verify]", decision: needs_legal}
+  Nemotron-Terminal-Corpus: {kind: agentic, generator: "[card: verify]", decision: needs_legal}
+  hermes-agent-reasoning-traces: {kind: agentic, generator: "Kimi / GLM-5.1 [card]", decision: ok_attribution}
