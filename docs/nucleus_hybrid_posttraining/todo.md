@@ -14,7 +14,7 @@ checks. It replaces the scattered "open items" sections as the single list to re
 - Everything that uses GPUs on MN5 runs through the pool job interface. On the main run's host that means
   priority ≤ 5, excluded nodes, and synthgen's placement guard + yield.
 - No ad-hoc login-node GPU runs.
-- Existing ad-hoc pieces (e.g. the login-node eval loops, `synthgen_items_mn5.sh`) get converted when they
+- Existing ad-hoc pieces (e.g. the login-node eval loops; `synthgen_items_mn5.sh` is done) get converted when they
   are next used.
 
 **Plan change (user, 2026-12-16):**
@@ -140,7 +140,8 @@ measured budgets; (c) as above.
 
 - [ ] **Go for tranche 1 on the buffer nodes.** [you] ~0.5B kept tokens, ~160 GPU-h, low priority. It never sits
   on nodes the main run could use, and yields within 1-3 min to a waiting main run ([synthgen_mn5.md](synthgen_mn5.md) §1).
-  - Before it: build the tool and long-context item files (`synthgen_items_mn5.sh tool|longctx`) [me].
+  - [x] Before it: build the tool and long-context item files: done 12-16 (`synthgen_items.py` + typed configs;
+    20k / 12k / 12k / 3,000 records, [synthgen_mn5.md](synthgen_mn5.md) §5).
 - [ ] **Fix the priority-500 risk** [me + you].
   - `teacher_bench_*` / `synth_gen_*` runs are enqueued at `pool_priority: 500` with excluded-node use. They can
     be placed before a main-run restart (150) and spill onto healthy nodes.

@@ -66,7 +66,7 @@ plus as07r5b03, b09, b11 and b20 (pool list). That is room for 3 two-node server
 | `scripts/posttrain/traces/synthgen_run.py` | the driver. Serves via `pool_teacher.py` (DP8 × EP, DSpark 5, memory budget `--gpu-memory-utilization 0.96 --max-num-batched-tokens 2048 --max-num-seqs 128`, Engram across DP), runs the clients of one plan part on the head node, and writes the segment summary plus `_provenance.jsonl` per block. `--dry-run` prints the client commands. |
 | `config/posttrain/traces/synthgen_tranche1.yaml` | the tranche-1 plan: 3 parts, 15 tasks, a total target per task (attempted items), concurrency weights (384 in flight per server) |
 | `config/experiments/korbi/posttrain/synthgen_mn5.yaml` | the pool run: 2 nodes, 5:30 h, priority 5, excluded nodes, snapshot `autoexp_synthgen` |
-| `scripts/posttrain/traces/synthgen_items_mn5.sh` | the items not in `items_v0`: `tool` (fc mock 20k, env 12k and pi 12k sessions; MN5 login) and `longctx` (3,000 FinePDFs docs of 8-56k tokens, fetched on the workstation and streamed to MN5) |
+| `scripts/posttrain/traces/synthgen_items.py` + `config/experiments/korbi/posttrain/synthgen_items_mn5.yaml` / `synthgen_items_longctx_local.yaml` | the items not in `items_v0` (replaces `synthgen_items_mn5.sh`, deleted): `tool` (fc mock 20k, env 12k and pi 12k sessions; `job.local` on the MN5 login, every `tool_traces.py` chunk its own process under the 300 s CPU limit) and `longctx` (3,000 FinePDFs-Edu docs of 8-56k tokens at a pinned revision, fetched on the workstation and streamed through ssh to MN5). Resumable; `_items/_manifest.json` holds counts, sha256, seeds, source, licence. Tests: `tests/unit/traces/test_synthgen_items.py` (5, CPU) |
 | `tests/unit/traces/test_synthgen_run.py` | guard, yield, plan → argv, `--wrap`, allocation end (6 tests, CPU) |
 | `scripts/posttrain/traces/synthgen_export.py` | after a part: `synth_data.py` / `tool_traces.py` stats + export per task, `build_chat_mask_data.py` per chat block (the plan's task `block`) into `chat_sft_v1/<block>/synth_ds41_t1` (rebuilt from all parts' exports), `chat_shard_check.py` scan + report on just those dirs, 20 spot rows per block, kept tokens per node-hour per part (`_runs/export_synth_ds41_t1_<parts>.json`). Heavy steps run in the training image. |
 | `config/experiments/korbi/posttrain/synthgen_export_mn5.yaml` | the export as a 1-node pool run (priority 2, excluded nodes, `--wrap` guard, 2 h, snapshot `autoexp_synthexp`) |
@@ -100,8 +100,11 @@ about 160 GPU-h plus about 20 min of load per segment.
 
 ```bash
 R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_synthgen
-cd $S && bash scripts/posttrain/traces/synthgen_items_mn5.sh tool                      # once (MN5 login)
-TMP_DIR=... bash scripts/posttrain/traces/synthgen_items_mn5.sh longctx                # once (workstation)
+# item files (done 12-16; a rerun only re-checks them): tool on the MN5 login, longctx on the workstation
+cd $R/autoexp_rlmt && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+  -C $R/autoexp_rlmt/config --config-name experiments/korbi/posttrain/synthgen_items_mn5 --yes
+PYTHONPATH=. python scripts/run_autoexp.py --no-monitor \
+  --config-name experiments/korbi/posttrain/synthgen_items_longctx_local --yes     # workstation, repo root
 cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
   --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
   -C $S/config --config-name experiments/korbi/posttrain/synthgen_mn5 aux.part=A --yes  # B, C likewise
@@ -132,14 +135,23 @@ cd $R/autoexp_synthexp && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_aut
   driver from `autoexp_synthgen`.
 - **Not tested:** the driver against a live server and a real pool step (no GPUs used; the weights-dependent
   smoke is the first enqueue).
-- Item files in `synth/_items/` (12-16):
-  - `fc_items.jsonl`: 20,000 items. The fc-pool needed the bank owner fix 96f04615.
-  - `sessions_env.jsonl`: 12,000 sessions.
-  - `sessions_pi.jsonl`: **missing**. 12k sessions take more than 280 s of CPU and the login node kills them;
-    build it in a job or with a smaller `--n`.
-  - `longctx_docs.jsonl`: only **93 docs** from 80 FinePDFs files (about 1.2 per file pass the 8-56k token /
-    edu >= 2 filter), so 3,000 docs need about 2,500 files.
-  - These item files are now built by another track (snapshot `rlmt`), as a typed config.
+- Item files in `synth/_items/` (12-16, `synthgen_items.py`, manifest `_items/_manifest.json`):
+
+  | file | records | MB | how |
+  |---|---:|---:|---|
+  | `fc_items.jsonl` | 20,000 | 2.5 | built earlier the same day (after the bank-owner fix 96f04615), recorded; the sha256 equals a fresh local build (fc-pool is deterministic) |
+  | `sessions_env.jsonl` | 12,000 | 213.8 | built earlier the same day, recorded (sessions carry random nonces, so a rebuild differs) |
+  | `sessions_pi.jsonl` | 12,000 | 214.2 | 12 chunks of 1,000 (seeds 1000-1011), 72-81 s each on the login (one 12k process would need ~15 min there by these timings and was killed at 300 s CPU) |
+  | `longctx_docs.jsonl` | 3,000 | 196.4 | FinePDFs-Edu eng_Latn @9cfabe21, 335 row groups of all 100 files, 15 min on the workstation (one retry after an HF client error, resumed by id). 43.1M tokens, median 11.6k, mean edu 2.85, 3,000 unique ids |
+
+  - The old 93-doc `longctx_docs.jsonl` (FinePDFs, unpinned, ~1 doc per row group passes the edu >= 2 filter) is
+    in `_items/_old/`. FinePDFs-Edu is the top 10 % of FinePDFs by the same classifier: ~10 docs per row group pass
+    the unchanged filter. Licence: ODC-By 1.0 + CommonCrawl terms of use (`registry_v0.yaml`
+    `finepdfs_edu_longctx`, ok_attribution).
+  - 14 of the 3,000 docs are longer than the longctx generator's `max_doc_chars` (240,000) and are skipped by it.
+  - `synthgen_run.py --dry-run` (snapshot `autoexp_rlmt`) for parts B and C: the clients get `--items
+    .../_items/{sessions_env,sessions_pi,fc_items}.jsonl` with `--limit 12000 / 12000 / 20000`, and longctx
+    `--items .../_items/longctx_docs.jsonl --n 3000`; all four files present with these counts.
 
 ## 6. Open points
 
