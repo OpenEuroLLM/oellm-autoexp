@@ -1,0 +1,43 @@
+# @package _global_
+# Anneal source collection (docs/nucleus_hybrid_posttraining/anneal_data_collection.md): download the pinned HF
+# revisions of one collection spec (config/posttrain/anneal_collect/<aux.spec>.yaml), render, decontaminate
+# (item level), tokenize (tokenizer-256k-agent) and rsync the shards to MN5 (size-verified). CPU only. MN5 has no
+# internet, so this runs on the WORKSTATION with the local launcher:
+#   python scripts/run_autoexp.py --local --config-name experiments/korbi/posttrain/anneal_collect_sources aux.spec=g2e --yes
+#   (other specs: aux.spec=g5_public / g4_if (+ aux.extra="--only nemo_if_chat --valid-only"); large sources:
+#    aux.extra="--only omr_cot_solutions")
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: base
+  - /sweep: none
+  - _self_
+
+aux:
+  spec: g2e
+  work: ${oc.env:ANNEAL_COLLECT_WORK,${aux.repo}/downloads/anneal_collect}   # big disk; cache deleted after
+  remote: marenostrum_new:/gpfs/projects/ehpc533/users/korbip/data
+  workers: 8
+  extra: ""
+  repo: ${oc.env:PWD}                 # the checkout run_autoexp is launched from
+
+backend:
+  command: cd ${aux.repo} && python scripts/posttrain/anneal/collect/collect_sources.py --spec config/posttrain/anneal_collect/${aux.spec}.yaml --out-root ${aux.work}/out --cache ${aux.work}/hf --workers ${aux.workers} --rsync-to ${aux.remote} --delete-cache ${aux.extra}
+
+job:
+  name: anneal_collect_${aux.spec}
+  base_output_dir: ${aux.work}/runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+slurm:
+  template_path: templates/local_bash.sbatch   # no srun: workstation step (run_autoexp --local)
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    gres: null
+    time: "06:00:00"
+
+stage: data

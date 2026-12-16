@@ -1,0 +1,52 @@
+# G2e English worked solutions (MGSM-en gap) for anneal_groups_v1.yaml G2 extra `anneal_sources/G2e/*/megatron-lm`.
+# scripts/posttrain/anneal/collect/collect_sources.py --spec this file; launcher config:
+# config/experiments/korbi/posttrain/anneal_collect_g2e.yaml. Licences: registry_v0.yaml (names under `registry`);
+# docs/nucleus_hybrid_posttraining/anneal_data_collection.md. Plain-text documents, full loss in training; the
+# held-out split (valid_fraction, sha1 of the doc id) feeds the P0.5 set math_en_solutions.
+# Excluded candidates (registry): AI-MO/NuminaMath-CoT (GPT-4o solutions), meta-math/MetaMathQA (GPT-3.5),
+# nvidia/OpenMathInstruct-2 (Llama-3.1-405B: naming clause).
+group: G2e
+group_dir: anneal_sources/G2e
+decon_ngram: 13
+decon_refs:            # MGSM = translated GSM8K TEST; MATH-500 is drawn from the MATH test split
+  - {repo: openai/gsm8k, revision: 740312add88f781978c0658806c59bc2815b9866, files: ["main/test-*.parquet"], fields: [question]}
+  - {repo: juletxara/mgsm, revision: b2f13d426afe3be8d69a7e739b36724db8b66bbc, files: ["en/test-*.parquet"], fields: [question]}
+  - {repo: EleutherAI/hendrycks_math, revision: 21a5633873b6a120296cce3e2df9d5550074f4a3, files: ["*/test-*.parquet"], fields: [problem]}
+  - {repo: HuggingFaceH4/MATH-500, revision: 6e4ed1a2a79af7d8630a6b768ec859cb5af4d3be, files: ["test.jsonl"], fields: [problem]}
+  - {repo: deepmind/aqua_rat, revision: 33301c6a050c96af81f63cad5562cb5363e88971, files: ["raw/test-*.parquet", "raw/validation-*.parquet"], fields: [question]}
+sources:
+  - name: gsm8k_train
+    registry: gsm8k_train
+    adapter: gsm8k
+    repo: openai/gsm8k
+    revision: 740312add88f781978c0658806c59bc2815b9866
+    files: ["main/train-*.parquet"]
+    valid_fraction: 0.05
+  - name: math_train
+    registry: math_train
+    adapter: hendrycks_math
+    repo: EleutherAI/hendrycks_math
+    revision: 21a5633873b6a120296cce3e2df9d5550074f4a3
+    files: ["*/train-*.parquet"]
+    valid_fraction: 0.05
+  - name: aqua_rat_train
+    registry: aqua_rat
+    adapter: aqua_rat
+    repo: deepmind/aqua_rat
+    revision: 33301c6a050c96af81f63cad5562cb5363e88971
+    files: ["raw/train-*.parquet"]
+    valid_fraction: 0.02
+    valid_max_tokens: 600000
+  # LARGE (~3.2M solutions in 144 x ~340 MB files; ~300k problems kept): spec ready, not built by default.
+  # Build: collect_sources.py --spec g2e.yaml --only omr_cot_solutions --workers 32 --delete-cache (stream: set
+  # max_files to build a slice; the HF cache needs ~50 GB for all files).
+  - name: omr_cot_solutions
+    registry: openmathreasoning
+    adapter: omr_cot
+    repo: nvidia/OpenMathReasoning
+    revision: d3d08664755704f422af97d43a7ff0ded4bd95df
+    files: ["data/cot-*.parquet"]
+    build: false
+    valid_fraction: 0.002
+    valid_max_tokens: 1000000
+    options: {generators: [DeepSeek-R1, QwQ-32B], problem_types: [has_answer_extracted], max_solution_chars: 6000}

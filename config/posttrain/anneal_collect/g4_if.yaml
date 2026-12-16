@@ -1,0 +1,32 @@
+# G4 instruction following (verifiable constraints), UNMASKED ChatML documents, for anneal_groups_v1.yaml G4 extra
+# `anneal_sources/G4/if/*/megatron-lm`. Rendered with the SFT ChatML renderer (token-identical to the masked CH
+# blocks of build_chat_mask_data.py), full loss in training.
+# No licence-clean IF set WITH responses was found (registry): if_multi / nemo_if = prompts only (RL),
+# rlvr_ifeval / dolci_rlzero_if = needs_legal, tulu-3 personas IF = GPT-4o, smoltalk2 IF = excluded.
+# nemo_if_chat (Nemotron-Instruction-Following-Chat-v1, responses GPT-OSS-120B / Qwen3-235B, IF prompts by an unnamed
+# "user language model") is needs_legal -> build: false; its held-out 2 % (valid_fraction: keep 0.02 so a later
+# training build holds out the same rows) is the P0.5 `if` set (evaluation only, built with --valid-only).
+# if_synth: verified responses to the clean if_multi / nemo_if prompts (synthgen tranche, IF verifier passed) once
+# they exist: set `files` to their jsonl and build: true.
+group: G4
+group_dir: anneal_sources/G4/if
+decon_ngram: 13
+decon_refs:
+  - {repo: google/IFEval, revision: 966cd89545d6b6acfd7638bc708b98261ca58e84, files: ["ifeval_input_data.jsonl"], fields: [prompt]}
+sources:
+  - name: nemo_if_chat
+    registry: nemo_if_chat
+    adapter: chat_messages
+    repo: nvidia/Nemotron-Instruction-Following-Chat-v1
+    revision: 83dcd3aded0d289b0bbc018d3f9af4c5dd4005df
+    files: ["data/chat_if.jsonl"]
+    build: false
+    valid_fraction: 0.02
+    max_doc_tokens: 16383
+    options: {where: {capability_target: [instruction_following]}}
+  - name: if_synth
+    registry: if_multi
+    adapter: chat_messages
+    files: ["/path/to/verified_if_responses/*.jsonl"]     # placeholder: the synthgen IF outputs
+    build: false
+    valid_fraction: 0.02
