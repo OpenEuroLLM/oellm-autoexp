@@ -226,8 +226,12 @@ measured budgets; (c) as above.
 
 ## 6. Inference and deployment (P1/P2)
 
-- [ ] **Decode baseline gap** [you]: we measure 91 tok/s at C=1 and 6.4k at C=1024 against your 138.8 / 14.3k.
-  Please send the command line and hardware.
+- [x] **Decode baseline gap:** your 138.8 / 14.3k tok/s were measured on B100, so they are not reachable on H100.
+  Ours on MN5: 91 / 6.4k.
+- [ ] **FP4 / NVFP4 serving with up-cast matmuls + matching QAT** (2026-12-16, running): lower memory → more
+  concurrency; quantization-aware training in the same format. See `fp4_serving.md`.
+- [ ] **Speculative drafter (DSpark / DFlash-like) trained BEFORE RL** (2026-12-16, running): design, data, training
+  as pool runs, vLLM + RL refit integration. See `drafter.md`.
 - [ ] **Drafter** [me after the anneal]:
   - MTP head (if trained in the anneal), refit-capable in RL;
   - DFlash trained post hoc for serving at T ≤ 0.6.
