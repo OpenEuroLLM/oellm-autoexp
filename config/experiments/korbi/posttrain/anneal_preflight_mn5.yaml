@@ -1,0 +1,49 @@
+# @package _global_
+# Read-only launch preflight of the anneal (scripts/posttrain/anneal/anneal_preflight.py,
+# config/posttrain/anneal_preflight/v1.yaml): renders every target (the main run's decay to 10T, the micro arms) from
+# THIS snapshot and resolves the checkpoint tracker, mixes + manifests, sidecars, packing plans, index bundle, fixed
+# + P0.5 valid sets, export views, the snapshot's Megatron rev and the start conditions; a pass/fail table (markdown
+# + JSON). CPU only, a few minutes, nothing is written outside aux.out_dir. As a pool job (bash backend):
+#   cd $R/autoexp_<snapshot> && scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor \
+#       --monitor-state-dir $R/pool_state --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/<pool> \
+#       --config-name experiments/korbi/posttrain/anneal_preflight_mn5 --yes ['aux.targets=--target micro_M0']
+# or directly on the login node (it stays well under the 300 s CPU limit):
+#   $R/autoexp_env/bin/python scripts/posttrain/anneal/anneal_preflight.py --config config/posttrain/anneal_preflight/v1.yaml
+# Locally: run_autoexp.py --dry-run --dry-run-root <dir> renders this job; the script itself takes --dry-run-root.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  preflight_config: config/posttrain/anneal_preflight/v1.yaml
+  targets: ""
+  out_dir: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/preflight
+  python: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  time: "00:20:00"
+
+backend:
+  command: >-
+    PYTHONPATH=. ${aux.python} scripts/posttrain/anneal/anneal_preflight.py --config ${aux.preflight_config}
+    ${aux.targets} --json ${aux.out_dir}/preflight.json | tee ${aux.out_dir}/preflight.md
+
+job:
+  name: anneal_preflight
+  base_output_dir: ${aux.out_dir}
+  est_steps: 1
+  est_step_time_s: 300
+  metadata:
+    pool_priority: 5
+    pool_use_excluded_nodes: true
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: ${aux.time}
+
+stage: preflight
