@@ -157,8 +157,8 @@ def split_heldout(seqs: list[dict], frac: float, seed: int) -> tuple[list[dict],
     """Deterministic by id (so a resumed / re-run job holds out the same sequences)."""
     import hashlib
 
-    def h(r):
-        return int(hashlib.sha1(str(r["id"]).encode()).hexdigest()[:8], 16) / 2 ** 32
+    def h(r):  # a key of its own: drafter_gen.py already keeps the prompts with hash(id) < heldout_frac out
+        return int(hashlib.sha1(f"{r['id']}:drafter_valid".encode()).hexdigest()[:8], 16) / 2 ** 32
 
     held = [r for r in seqs if h(r) < frac]
     return [r for r in seqs if h(r) >= frac], held
