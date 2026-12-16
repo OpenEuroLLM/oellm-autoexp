@@ -1,0 +1,54 @@
+# @package _global_
+# After a tranche-1 part: stats / export per task, masked anneal shards per chat block
+# (anneal_sources/chat_sft_v1/<block>/synth_ds41_t1), chat_shard_check, spot samples and kept tokens per
+# node-hour (scripts/posttrain/traces/synthgen_export.py; docs/nucleus_hybrid_posttraining/synthgen_mn5.md §4).
+# CPU work (tokenization > the login node's 300 s CPU limit) as a 1-node LOW-PRIORITY pool run on an excluded
+# buffer node, under the same placement guard + yield as the generation (synthgen_run.py --wrap).
+#
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+#     -C $S/config --config-name experiments/korbi/posttrain/synthgen_export_mn5 aux.parts=A --yes
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  parts: A                  # one or more parts, space separated ("A C")
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_synthexp
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  plan: ${aux.snapshot}/config/posttrain/traces/synthgen_tranche1.yaml
+  work: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_runs
+  name: synth_ds41_t1
+  workers: 64
+  nodes: 1
+  time: "02:00:00"
+  priority: 2
+
+backend:
+  env:
+    REPO: ${aux.snapshot}
+  command: ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --wrap -- ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_export.py --plan ${aux.plan} --parts ${aux.parts} --name ${aux.name} --workers ${aux.workers} --state-dir ${aux.work}
+
+job:
+  name: synthgen_export_${aux.name}
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 3600
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: ${aux.priority}
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
+
+stage: posttrain

@@ -15,37 +15,39 @@ items:
   t1: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items   # synthgen_items_mn5.sh
 # in-flight requests per part, split over its tasks by `weight` (the server holds 8 x 128 sequences with DSpark)
 concurrency: 384
+# block = the anneal chat block (anneal_groups_v1.yaml CH_<block>) the export goes to: chat_sft_v1/<block>/synth_ds41_t1
+# (synthgen_export.py); null = not tokenized yet (identity: placeholders rendered once the name is decided)
 
 tasks:
   # ---------------------------------------------------------------- part A: no-think, multilingual, IF, levels
-  - {name: nothink, part: A, runner: synth, gen: nothink, items: "{v0}/nothink.jsonl", target: 54500, weight: 3}  # ~30M
-  - {name: bridge, part: A, runner: synth, gen: bridge, items: "{v0}/bridge.jsonl", target: 28000, weight: 3}     # ~55M
-  - {name: mtif, part: A, runner: synth, gen: mtif, items: "{v0}/mtif.jsonl", target: 8700, weight: 1}           # ~20M
-  - {name: identity, part: A, runner: synth, gen: identity, items: "{v0}/identity.jsonl", target: 274, weight: 0.2,
+  - {name: nothink, block: B1_general, part: A, runner: synth, gen: nothink, items: "{v0}/nothink.jsonl", target: 54500, weight: 3}  # ~30M
+  - {name: bridge, block: B6_multilingual, part: A, runner: synth, gen: bridge, items: "{v0}/bridge.jsonl", target: 28000, weight: 3}     # ~55M
+  - {name: mtif, block: B3_if, part: A, runner: synth, gen: mtif, items: "{v0}/mtif.jsonl", target: 8700, weight: 1}           # ~20M
+  - {name: identity, block: null, part: A, runner: synth, gen: identity, items: "{v0}/identity.jsonl", target: 274, weight: 0.2,
      kwargs: {per_row: 8}}                                                                                        # ~1M
   # levels: medium + high arms only (low pending); the verified /no_think row of each prompt = the answer-only
   # no-think version of a reasoning prompt
-  - {name: levels, part: A, runner: synth, gen: levels, items: "{v0}/levels.jsonl", target: 6000, weight: 1.5,
+  - {name: levels, block: B2_reasoning, part: A, runner: synth, gen: levels, items: "{v0}/levels.jsonl", target: 6000, weight: 1.5,
      kwargs: {arms: [{name: medium, effort: null, steer: false, samples: 2},
                      {name: high, effort: max, steer: true, samples: 2}]}}                                        # ~30M
 
   # ---------------------------------------------------------------- part B: tool traces (no designed scenarios)
-  - {name: tool_env, part: B, runner: tool, gen: env, items: "{t1}/sessions_env.jsonl", target: 12000, weight: 2}  # ~80M
-  - {name: tool_pi, part: B, runner: tool, gen: pi, items: "{t1}/sessions_pi.jsonl", target: 12000, weight: 2}     # ~47M
-  - {name: tool_fc, part: B, runner: tool, gen: fc, items: "{t1}/fc_items.jsonl", target: 20000, weight: 1}         # ~26M
+  - {name: tool_env, block: B5_tools, part: B, runner: tool, gen: env, items: "{t1}/sessions_env.jsonl", target: 12000, weight: 2}  # ~80M
+  - {name: tool_pi, block: B5_tools, part: B, runner: tool, gen: pi, items: "{t1}/sessions_pi.jsonl", target: 12000, weight: 2}     # ~47M
+  - {name: tool_fc, block: B5_tools, part: B, runner: tool, gen: fc, items: "{t1}/fc_items.jsonl", target: 20000, weight: 1}         # ~26M
 
   # ---------------------------------------------------------------- part C: safety, chat, long context, problems
   # safety: Aegis (refuse / comply) + teacher-written edgy-but-benign prompts (over-refusal counter-examples)
-  - {name: safety, part: C, runner: synth, gen: safety, items: "{v0}/safety.jsonl", target: 20700, weight: 1.5,
+  - {name: safety, block: B8_safety, part: C, runner: synth, gen: safety, items: "{v0}/safety.jsonl", target: 20700, weight: 1.5,
      kwargs: {edgy: 6000}}                                                                                        # ~25M
-  - {name: chat, part: C, runner: synth, gen: chat, items: null, target: 25000, weight: 2}                          # ~75M
+  - {name: chat, block: B1_general, part: C, runner: synth, gen: chat, items: null, target: 25000, weight: 2}                          # ~75M
   # real FinePDFs documents 8-56k tokens (<= 60k context), fetched on the workstation (no internet on MN5)
-  - {name: longctx, part: C, runner: synth, gen: longctx, items: "{t1}/longctx_docs.jsonl", target: 3000, weight: 1.5}  # ~100M (6M loss)
+  - {name: longctx, block: B7_long, part: C, runner: synth, gen: longctx, items: "{t1}/longctx_docs.jsonl", target: 3000, weight: 1.5}  # ~100M (6M loss)
   # problem synthesis (RL task pool + chat rows); code / tool execute in the bwrap sandbox -> container runner
-  - {name: prob_math, part: C, runner: synth, gen: problems, items: "{v0}/levels.jsonl", target: 3000, weight: 0.5,
+  - {name: prob_math, block: B2_reasoning, part: C, runner: synth, gen: problems, items: "{v0}/levels.jsonl", target: 3000, weight: 0.5,
      kwargs: {domain: math}}
-  - {name: prob_if, part: C, runner: synth, gen: problems, items: null, target: 2000, weight: 0.5, kwargs: {domain: if}}
-  - {name: prob_code, part: C, runner: synth_container, gen: problems, items: null, target: 2000, weight: 0.5,
+  - {name: prob_if, block: B3_if, part: C, runner: synth, gen: problems, items: null, target: 2000, weight: 0.5, kwargs: {domain: if}}
+  - {name: prob_code, block: B2_reasoning, part: C, runner: synth_container, gen: problems, items: null, target: 2000, weight: 0.5,
      kwargs: {domain: code}}
-  - {name: prob_tool, part: C, runner: synth_container, gen: problems, items: null, target: 1000, weight: 0.3,
+  - {name: prob_tool, block: B5_tools, part: C, runner: synth_container, gen: problems, items: null, target: 1000, weight: 0.3,
      kwargs: {domain: tool}}                                                                                      # ~20M together
