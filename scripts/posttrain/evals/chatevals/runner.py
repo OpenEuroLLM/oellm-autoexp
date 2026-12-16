@@ -140,6 +140,18 @@ def _extra(tr: TaskRun) -> dict | None:
     return {"presence_penalty": tr.presence_penalty} if tr.presence_penalty else None
 
 
+# Few-shot / raw-text prompts: no end-of-sequence in the first tokens. amb_115000 ended 797 / 1319 GSM8K 8-shot
+# completions with an immediate EOS (empty text; 83 % correct on the rest), 2026-12-16; stop strings still apply.
+TEXT_MIN_TOKENS = 4
+
+
+def _text_extra(tr: TaskRun, req) -> dict | None:
+    extra = dict(_extra(tr) or {})
+    if getattr(req, "text", None) is not None:
+        extra["min_tokens"] = TEXT_MIN_TOKENS
+    return extra or None
+
+
 def generate(task: Task, recs: list[dict], tr: TaskRun, client, renderer, out_dir: Path,
              concurrency: int = 64, seed: int = 0) -> list[dict]:
     """Samples for every record not yet in ``samples.jsonl`` (resumable)."""
@@ -171,7 +183,7 @@ def generate(task: Task, recs: list[dict], tr: TaskRun, client, renderer, out_di
         out = client.complete(ids, n=tr.n, max_tokens=budget, temperature=tr.temperature,
                               top_p=tr.top_p, top_k=tr.top_k, min_p=tr.min_p,
                               seed=_seed(tr.task, str(rec["id"]), seed), stop=req.stop,
-                              extra=_extra(tr))
+                              extra=_text_extra(tr, req))
         for s in out["samples"]:
             s.pop("token_ids", None)
             s["completion_tokens"] = renderer.count(s["text"])
