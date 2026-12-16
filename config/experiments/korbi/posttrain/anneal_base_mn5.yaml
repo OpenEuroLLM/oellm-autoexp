@@ -44,12 +44,16 @@ aux:
   suite: anneal_base
   arm: base
   only: []
-  branch_it: 111899
+  # [PENDING the user's decay start] user 2026-12-16: no branch anneal from 111,899 any more -- the main run itself is
+  # annealed to 10T (anneal_main_decay_mn5); micro arms branch from a persistent main-run save NEAR the decay start.
+  # 124,000 (8.32T) = the newest persistent save on 2026-12-16; set aux.branch_it=<save> once the start is fixed.
+  branch_it: 124000
   # the main run's own checkpoint dir: read ONLY by protect_branch_ckpt.sh (never load / save of an anneal run)
   main_ckpt: ${aux.kv_root}/runs/v4b_learned/fork_bg_learned_62900/ckpt
   posttrain_root: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain
-  # the protected hard-link copy of iter_0111899 (P0.1); every arm is seeded from here
-  branch_ckpt: ${aux.posttrain_root}/branch_111899/ckpt
+  # the protected hard-link copy of the branch save (P0.1, protect_branch_ckpt.sh IT=<branch_it>); arms are seeded
+  # from here
+  branch_ckpt: ${aux.posttrain_root}/branch_${aux.branch_it}/ckpt
   # anneal mix files (build_anneal_mix.py) and fresh-document views (fresh_doc_views.py)
   hybrid_env: /gpfs/projects/ehpc533/users/korbip/hybrid_v019
   mix_dir: ${aux.hybrid_env}/data/anneal

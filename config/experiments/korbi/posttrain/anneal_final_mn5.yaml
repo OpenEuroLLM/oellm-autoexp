@@ -1,4 +1,6 @@
 # @package _global_
+# SUPERSEDED 2026-12-16 (user): the anneal is the main run's own decay to 10T, anneal_main_decay_mn5.yaml (which
+# builds on this file). A separate branch anneal of this template is no longer planned.
 # The anneal (docs/nucleus_hybrid_posttraining/README.md §3, stage A) -- TEMPLATE, the length and the mix come from
 # the A0 probes / D1-D2 micro-anneals:
 #   aux.anneal_tokens   default 500e9 -> 500e9 // 2^26 = 7,450 steps (111,899 -> 119,349); 250e9 = 3,725, 1e12 = 14,901

@@ -1,0 +1,87 @@
+# @package _global_
+# The main run's decay to 10T (user 2026-12-16: NO separate branch anneal from 111,899; the main run keeps its
+# constant phase past 8T and is annealed until 10T total tokens with the 1-sqrt + merging schedule of
+# docs/nucleus_hybrid_posttraining/cooldown_schedule.md). NOT launched: the decay start is the user's decision.
+#
+# What this is: the main run's OWN config (recall_surgery/v4b_learned_fork_bg_learned_mn5, via anneal_final_mn5 ->
+# anneal_base_mn5) with one more data phase. Same job name, output root, ckpt dirs, pool priority 150 as the main
+# run (it IS the main run from the decay start on; enqueue it with --replace in place of the constant-lr record).
+#   tokens per step 2^26 (gbs 1024 x 65536, also in phase 1: 8192 x 8192), so step = tokens / 2^26:
+#     8T = 119,209   9T = 134,110   10T = 149,011 (aux.end)
+#   aux.anneal_tokens = the decay's tokens: 2e12 (main case, start 119,209: ALREADY PASSED -- the run was at
+#   124,900 on 2026-12-16, so a 10T end means <= 1.62T of decay from here) or 1e12 (variant, start 134,110).
+#   aux.decay_start=<it> sets the start directly (a persistent save of the main run, the run exits there first).
+# Data: the anneal mix enters as a NEW PHASE at the decay start (phase_transition_iterations "23691,<start>"; its
+# dataset is sized (end - start) x 1024 samples, data position from 0), the 2-phase chat ramp as anneal_final_mn5:
+#   aux.anneal_mix=<early mix> aux.late_mix=<late mix> aux.late_frac=0.3 aux.phase=1|2
+#   (both mixes from ONE build_anneal_mix.py --ramp build at --anneal-tokens = the decay's tokens; the start
+#   condition checks their manifests). Masked chat (loss-mask sidecars, --loss-token-floor 1, per-group losses),
+#   chat-aware packing plans per phase (prepare_anneal_chat_plan.py, anneal_packing.md), no index bundle (new blend),
+#   the main run's semantic text plans (q3e128p2, blend 09a2a1c4) do NOT apply to the new blend.
+# Schedule (cooldown_schedule.md §4): WSD 1-sqrt from the constant 8.5e-4 to aux.min_lr_frac x lr (0 = the
+# reference; Dm = 0.2) at 10T; persistent saves every 500 (merge inputs), the online 1-sqrt weight average over the
+# last (1 - wavg_from) of the decay (Megatron a6313753b+). Every group's lr bounds are reset on load (2c8a1a0f4).
+#
+# Preflight (read-only, before the switch): scripts/posttrain/anneal/anneal_preflight.py with
+#   config/posttrain/anneal_preflight/main_decay.yaml (tracker == decay start, mixes + manifests, sidecars, plans,
+#   valid sets, snapshot Megatron >= a6313753b, ...).
+#   cd $R/autoexp_<snapshot> && scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor --replace \
+#       --monitor-state-dir $R/pool_state --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/<the main run's pool> \
+#       --config-name experiments/korbi/posttrain/anneal_main_decay_mn5 --yes aux.decay_start=<it> \
+#       aux.anneal_mix=<early> aux.late_mix=<late> aux.phase=1
+defaults:
+  - anneal_final_mn5
+  - _self_
+
+aux:
+  suite: main_decay
+  arm: main
+  end_tokens: 10e12
+  anneal_tokens: 2e12
+  end: "${oc.eval:'int(float(${aux.end_tokens}) // ${aux.tokens_per_step})'}"
+  decay_start: "${oc.eval:'${aux.end} - int(float(${aux.anneal_tokens}) // ${aux.tokens_per_step})'}"
+  branch_it: ${aux.decay_start}
+  steps: "${oc.eval:'${aux.end} - ${aux.branch_it}'}"
+  decay_tokens: "${oc.eval:'${aux.steps} * ${aux.tokens_per_step}'}"
+  # the main run's own tree (main-run root pinned: one base dir across segments)
+  main_root: ${aux.kv_root}/runs/v4b_learned/fork_bg_learned_62900
+  main_ckpt: ${aux.main_root}/ckpt
+  anneal_mix: ${aux.mix_dir}/anneal_v1_MAIN_early_mn5.txt
+  late_frac: 0.3
+  # online 1-sqrt average over the last 25 % of the decay, snapshots every 25 steps (cooldown_schedule.md §4.2)
+  wavg_shape: 1-sqrt
+  wavg_from: 0.75
+  save_every: 500
+  eval_every: 500
+  mix_gate: [python, "${aux.mix_gate_script}", --verify, "${aux.anneal_mix}", "--anneal-tokens=${aux.decay_tokens}",
+             "--late-mix=${oc.eval:'\"${aux.late_mix}\" if ${aux.two_phase} else \"\"'}", "--late-frac=${aux.late_frac}"]
+
+backend:
+  megatron:
+    load: ${aux.main_ckpt}
+    save: ${aux.main_ckpt}
+    non_persistent_global_ckpt_dir: ${aux.main_root}/ckpt_rolling
+
+job:
+  name: ambitious_v4b_learned_fork_bg_learned
+  base_output_dir: ${aux.main_root}
+  start_condition:
+    class_name: AndCondition
+    persistent_pass: true
+    conditions:
+      # the main run saved at (or past: a restart of this phase) the decay start
+      - class_name: ShellCommandCondition
+        command: test "$(cat ${aux.main_ckpt}/latest_checkpointed_iteration.txt 2>/dev/null || echo 0)" -ge ${aux.branch_it}
+      - class_name: FileExistsCondition
+        path: "${oc.eval:'\"${aux.chat_plan}/complete.json\" if ${aux.chat_plan_on} else \"${aux.main_ckpt}/latest_checkpointed_iteration.txt\"'}"
+      - class_name: CommandCondition
+        command: ${aux.mix_gate}
+  metadata:
+    pool_singleton: null
+    pool_priority: 150
+    pool_use_excluded_nodes: false
+
+slurm:
+  sbatch:
+    # the main run's 24 h segments
+    time: "24:00:00"
