@@ -4,6 +4,13 @@
 #   cd $R/autoexp_<snapshot>    # synced: the job runs this snapshot's code (aux.snapshot below must match)
 #   $R/autoexp_env/bin/python scripts/evals/chat_launch.py config/evals/capeval_mn5.yaml --set 'only=[amb_115000]'
 # Capacity rule (coordinator 12-16): <= 2 nodes at a time -> launch at most two models at once.
+#
+# Any export / merged checkpoint of the decay (blind-spot loop), without editing this file:
+#   ... chat_launch.py config/evals/capeval_mn5.yaml \
+#       --set 'models=[{label: decay_m1, kind: oellm, path: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/<merge>}]'
+# Cheap readout of a decay checkpoint (~1/3 of the full cost): --set 'conditions=chat,nothink' \
+#       --set 'skip_tasks=aime24,aime25,gpqa_diamond,humanevalplus,pi_coding,tool_browser'
+# The export needs .downstream_ready; capeval_run.py records its chat view (template, both EOS ids) per segment.
 runner: capeval
 pool: /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264
 snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_capeval
