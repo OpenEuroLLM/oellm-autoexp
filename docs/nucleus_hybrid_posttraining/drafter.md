@@ -3,6 +3,10 @@
 Written 2026-12-11. The user wants a drafter ("Yes, we should definitely get a drafter (DFlash / MTP / ...)").
 Before RL there is one training phase: the anneal, with the masked SFT data mixed in.
 
+**Part II (2026-12-16, current): a DSpark drafter for the 84B, trained before RL** -- design, pipeline, results:
+[§II](#part-ii-a-dspark-drafter-for-the-84b-trained-before-rl). Part I (2026-12-11) below is the MTP / DFlash
+groundwork on the tiny model.
+
 This doc covers both candidates end to end on a tiny model of the 84B's architecture:
 - **MTP:** an MTP head trained jointly with the model, through Megatron, the HF export and the vLLM drafter;
 - **DFlash:** a block-diffusion drafter trained post hoc on the model's own outputs.
@@ -246,3 +250,89 @@ export, the DFlash drafter and data).
 4. **A reduced draft vocabulary** (d2t, 32k) for both drafters. It cuts the head cost per draft by about 8x
    (inference_speed.md §C.2) and makes k = 3 MTP worthwhile. Not implemented in `oellm_ambitious_mtp.py`.
    DFlash supports `d2t` natively.
+
+---
+
+# Part II: a DSpark drafter for the 84B, trained before RL
+
+Written 2026-12-16. User: "We probably want to train also a DSpark/DFlash like speculative decoding sampler before
+we do RL/RL-like training."
+
+## II.1 What the candidates are (read from the code)
+
+| | DeepSeek DSpark (V4.1-Flash, `mtp.*` of the checkpoint) | DFlash (z-lab; vLLM `qwen3_dflash`) | EAGLE-3 |
+|---|---|---|---|
+| drafts per pass | block 5: [last token, noise x 4], all 5 positions predict | block 1 + k: [bonus, mask x k], k predict | 1 (chained k passes) |
+| target input | `main_proj(cat(inputs of layers 37, 38, 39))` (the last 3 of 40), mHC stream mean | fc(cat(aux of ~5 spread layers)) | fc(3 aux layers) |
+| context | sliding window of 128 projected target states, own K / V per stage | every verified token, own K / V per layer | causal over its own states |
+| body | 3 full V4.1 blocks (MoE 128 experts top-3, mHC 4), 7.2 GB | ~5 dense Qwen3 layers | 1 layer |
+| intra-block dependency | **Markov head**: rank-256 bigram bias `w2(w1[previous draft token])`, sampled left to right | none (positions sampled independently) | autoregressive |
+| verification aid | **confidence head** (fp32 linear on [hidden; Markov embedding]) -> adaptive verification | -- | -- |
+| measured | AL 3.1-3.8 on V4.1-Flash; +29 % aggregate, +87 % per request at C = 192 on 2 MN5 nodes (teacher_speed_mn5.md) | tiny: AL 4.19 greedy, 1.28 at T = 1 (Part I) | -- |
+
+- vLLM (0.35 and **our fork**, `vllm/model_executor/models/qwen3_dspark.py`, V2 model runner
+  `v1/worker/gpu/spec_decode/dspark/`) has a **generic DSpark drafter for any target**: `Qwen3DSparkModel` = the DFlash
+  Qwen3 backbone + Markov head + confidence head, anchor-first layout (N queries = N drafts), optional reduced draft
+  vocabulary (`d2t`), optional sliding window (`dflash_config.use_swa`). Our 84B already runs on the V2 runner
+  ("Using V2 Model Runner" in every 84B server log) and exposes the aux hidden states (`SupportsEagle3`), and its
+  CKDA / Engram state rollback for 1 + k verify tokens exists (inference_speed.md §D). So a drafter in this format
+  needs **no new vLLM model code**.
+
+## II.2 Decision: a DSpark-format drafter (DFlash backbone + Markov + confidence head), ~0.48 B
+
+| choice | value | why |
+|---|---|---|
+| format | `Qwen3DSparkModel` checkpoint, `method: dspark` | one parallel pass for all drafts (our 262k head is the expensive part of a pass); the Markov head restores the intra-block dependency whose absence makes DFlash's acceptance collapse along the block at T > 0; the confidence head drives adaptive verification at high batch; served by the fork as is |
+| target features | aux (residual stream after layer j, mHC: stream mean) of blocks **[1, 27, 52, 78, 104]** of 105 | DFlash-style spread over depth; 104 is the last block, its output is the final pre-norm hidden state, which also gives the target's own distribution for the soft labels |
+| drafter state | **attention-only** (no CKDA / Engram) | vLLM's proposer gives drafters KV caches only (no mamba state); the target's hidden states already carry the long-range state; Engram n-grams sit in the target features |
+| attention | 16 heads x 128, 4 KV heads, **sliding window 2048** over the projected context, non-causal within the block | drafter KV 5 layers x 4 x 128 x 2 x bf16 = 10 KB / token, capped at 2048 tokens (20 MB / sequence) instead of growing with the 16-64k rollouts (the target's attention KV is 12 KB / token) |
+| depth / width | 5 layers, h 2048 (= target, shared embedding), MLP 6144 | DFlash's 5-layer recipe; 241 M in the body |
+| draft length | block **7** (7 drafts per pass), trained with random block lengths 3..7 | serve k = 7 at T <= 0.6, k = 3-4 at T = 1 (RL) with the same weights |
+| vocabulary | **64k draft vocabulary** (most frequent ids of the target's generations + ids 0..112), `d2t` | head 0.27 instead of 1.07 GFLOP per draft position; own 64k x 2048 head (134 M, initialised from the target's rows) |
+| Markov head | rank 256 (as DeepSeek): w1 262k x 256 (input = any target token), w2 64k x 256, w2 zero-init | |
+| total | **~0.48 B parameters**, ~1 GB bf16 replicated per GPU | |
+| loss | cross-entropy against the target's **own distribution at T = 1** (soft labels from the final hidden state, restricted to the draft vocabulary), position weight exp(-i / 4); confidence head: BCE against the per-position acceptance sum_v min(p_v, q_v) | soft labels make q -> p, which maximises sum min(p, q) at every temperature (both are sharpened the same way); no sampling noise in the labels |
+| sampling at T > 0 | `draft_sample_method: probabilistic` | the rejection test then uses q; greedy drafts are accepted with p(draft) only |
+
+## II.3 Pipeline (pool runs, typed configs)
+
+All GPU work is pool runs on the main host's **excluded** nodes at `pool_priority 1` (below evals and synthgen), with
+synthgen_run.py's placement guard and yield (the driver imports them). Code: `scripts/posttrain/drafter/`;
+config: `config/posttrain/drafter/dspark_v1.yaml` (sections arch / loss / train / data / target / gen / serve /
+eval); pool configs `config/experiments/korbi/posttrain/drafter_{gen,train,eval,tiny}_mn5.yaml`; snapshot
+`autoexp_drafter2`.
+
+1. **gen** (`drafter_run.py --stage gen`, N nodes): per node one target server (`vllm_server.sh` defaults: w8a16
+   experts, FULL_DECODE_ONLY graphs, DP4 x EP4) and `drafter_gen.py` on its shard of the prompt mix: chat / IF /
+   multilingual (items_v0 nothink / bridge / mtif, nemo_if), math (deepscaler, numina), code (taco), tool use (the RL
+   tool_envs prompts), rendered with the export's chat template, half at T = 0.6 / top-p 0.95, half at T = 1. **Token
+   ids only** (~8 bytes / token): `<work>/gen/<tag>_r<rank>.jsonl`. 1 % of the prompts (id hash) are held out for
+   the acceptance measurement.
+2. **train** (`--stage train`, 1 node): the target as an `extract_hidden_states` server (DP4 x EP4 at 55 % of each
+   GPU, no chunked prefill, no prefix cache) writes the aux states of each training sequence (one prefill, ~10x
+   cheaper per token than generating it) to `/dev/shm`; `torchrun dspark_train.py` (4 ranks on the same GPUs, 8
+   requests in flight per rank) reads and deletes each file. **No feature dump** (the 1.2 TB / 100 M tokens of Part I
+   never exist). Resumable (`train_state.pt` + data cursor), checkpoints `dspark_latest/` (servable).
+3. **eval** (`--stage eval`, 1 node): arm `dspark7_prob` (the target + drafter, k = 7, probabilistic drafts) and
+   arm `none`: acceptance on the held-out prompts at T = 0.6 and 1.0 (`drafter_gen.py --measure`, the server's
+   spec-decode counters) and speed at C = 1 / 32 / 128 (`bench_client.py`).
+4. **tiny** (1 node): the same train + serve path on the tiny export of Part I, plus the hot-swap check below.
+
+```bash
+R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_drafter2
+cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+  --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+  -C $S/config --config-name experiments/korbi/posttrain/drafter_gen_mn5 --yes        # then _train_, _eval_
+```
+
+## II.4 Serving and RL integration
+
+- **Serving:** `--speculative-config '{"method":"dspark","model":"<.../dspark_latest>","num_speculative_tokens":7,
+  "draft_sample_method":"probabilistic"}'` (the path must contain "dspark").
+- **RL rollout servers:** `vllm_server.sh` takes `RL_VLLM_SPEC_DSPARK=<drafter dir>` (+ `RL_VLLM_SPEC_K`, default 4,
+  `RL_VLLM_SPEC_DRAFT_SAMPLE`, default probabilistic); `rl_ambitious_mn5.yaml` `aux.spec_dspark` / `aux.spec_dspark_k`.
+- **Refit:** the policy push never carries drafter tensors (the drafter is not part of the Megatron model). The fork's
+  oellm weight-transfer router now routes `dspark.<name>` tensors to the drafter (in-place `load_weights`, then the
+  fused context-KV buffers rebuilt in their storage, pointer check), so a **re-trained drafter is hot-swapped** into
+  live servers in one drafter-only session: `push_drafter.py push --url ... --drafter <dir> --sync-dir <shared>`
+  (oellm_disk). Verification stays exact either way; a stale drafter only lowers acceptance.
