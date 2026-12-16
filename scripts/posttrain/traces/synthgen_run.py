@@ -12,9 +12,14 @@ buffer nodes of the main training run (docs/nucleus_hybrid_posttraining/synthgen
 Serving reuses pool_teacher.py (teachers.yaml ``serve:`` block, DP x EP, optional DSpark). This script adds what a
 long-running job on the main run's spare nodes needs:
 
-* **Placement guard.** Every node of the step must be on the pool's / host's exclusion lists (the nodes the main
-  run never takes). The pool places a ``USE_EXCLUDED_NODES`` run on excluded nodes first but spills onto healthy
-  ones when too few are free; such a placement exits at once (rc 0), before anything starts.
+* **Placement guard** (``--placement``, default ``excluded_only``). ``excluded_only``: every node of the step must
+  be on the pool's / host's exclusion lists (the nodes the main run never takes). The pool places a
+  ``USE_EXCLUDED_NODES`` run on excluded nodes first but spills onto healthy ones when too few are free; such a
+  placement exits at once (rc 0), before anything starts. ``yield_only`` (the 2T cooldown fleet while the main run
+  trains on 128 nodes of a 264-node host, cooldown_2t_plan.md §4): healthy non-excluded nodes are allowed, so the
+  run relies on the yield alone -- it does not start while ANY run of priority >= ``--yield-priority`` is queued
+  unassigned (no wait threshold at start) or a host control / own stop marker exists, and while running it yields
+  exactly as below. Set it only when the main run cannot need these nodes (shrunk host / 128-node segment).
 * **Yield.** Every ``--poll-s`` rank 0 checks the pool: a run with ``priority >= --yield-priority`` (the main run
   is enqueued at 150+) that has been queued without an assignment for ``--yield-wait-s``, a stop / preempt marker
   of this run, or a host control marker (exit / signal / freeze) ends the segment gracefully.
@@ -133,6 +138,24 @@ def own_markers(pool_dir: Path, rid: str) -> list[str]:
 def yield_reasons(pool_dir: Path, host: str, rid: str, floor: int, wait_s: float) -> list[str]:
     return (own_markers(pool_dir, rid) + [f"host control {m}" for m in host_control(pool_dir, host)] +
             [f"waiting run {w}" for w in waiting_priority_runs(pool_dir, rid, floor, wait_s)])
+
+
+PLACEMENTS = ("excluded_only", "yield_only")
+
+
+def start_check(mode: str, nodes: list[str], pool_dir: Path, host: str, rid: str, floor: int,
+                wait_s: float) -> list[str]:
+    """Reasons NOT to start (empty = start). ``excluded_only``: a node the main run could use, or a yield reason.
+    ``yield_only``: no node check, but a stricter start: any queued run of priority >= floor (wait 0), a host
+    control marker or our own stop / preempt marker."""
+    if mode not in PLACEMENTS:
+        return [f"unknown placement mode {mode!r} (one of {PLACEMENTS})"]
+    if mode == "excluded_only":
+        bad = placement_ok(nodes, excluded_nodes(pool_dir, host))
+        if bad:
+            return [f"placed on nodes the main run may need: {bad}"]
+        return yield_reasons(pool_dir, host, rid, floor, wait_s)
+    return yield_reasons(pool_dir, host, rid, floor, 0.0)
 
 
 # ------------------------------------------------------------------------------------------------ plan
@@ -346,16 +369,18 @@ def provenance(plan_path: str, a, nodes: list[str], serve: dict) -> dict:
         sha = hashlib.sha256(Path(plan_path).read_bytes()).hexdigest()
     except OSError:
         sha = None
-    return {"plan": plan_path, "plan_sha256": sha, "part": a.part, "teacher": a.teacher, "weights": serve.get("weights"),
+    return {"plan": plan_path, "plan_sha256": sha, "part": a.part, "placement": getattr(a, "placement", None),
+            "teacher": a.teacher, "weights": serve.get("weights"),
             "engine": a.engine, "spec": a.spec, "nodes": nodes, "rid": os.environ.get("AUTOEXP_RUN_ID"),
             "host": os.environ.get("AUTOEXP_POOL_HOST"), "slurm_job": os.environ.get("SLURM_JOB_ID"),
             "snapshot": str(ROOT), "sync_stamp": stamp[0] if stamp else None}
 
 
-def guard_wrap(cmd: list[str], yield_priority: int = 100, yield_wait_s: float = 120, poll_s: float = 60) -> int:
-    """``--wrap -- CMD...``: the placement guard and the yield around any command (teacher benches, the older
-    generation config). Placed on a node the main run could use, or a reason to yield at start: exit 0 without
-    running CMD. While CMD runs, a yield reason or a signal terminates its process group (rc 0)."""
+def guard_wrap(cmd: list[str], yield_priority: int = 100, yield_wait_s: float = 120, poll_s: float = 60,
+               placement: str = "excluded_only") -> int:
+    """``--wrap [--placement MODE] -- CMD...``: the placement guard and the yield around any command (teacher
+    benches, the older generation config, CPU jobs). A reason not to start (start_check): exit 0 without running
+    CMD. While CMD runs, a yield reason or a signal terminates its process group (rc 0)."""
     if not cmd:
         print("[guard] --wrap needs a command", flush=True)
         return 2
@@ -366,18 +391,14 @@ def guard_wrap(cmd: list[str], yield_priority: int = 100, yield_wait_s: float = 
     if not (pool_dir.is_dir() and host and rid):
         print("[guard] not inside a pool run (AUTOEXP_POOL_DIR/HOST/RUN_ID unset): refusing", flush=True)
         return 0
-    bad = placement_ok(nodes, excluded_nodes(pool_dir, host))
-    if bad:
-        print(f"[guard] placed on nodes the main run may need: {bad}; exiting without starting", flush=True)
-        return 0
-    why = yield_reasons(pool_dir, host, rid, yield_priority, yield_wait_s)
+    why = start_check(placement, nodes, pool_dir, host, rid, yield_priority, yield_wait_s)
     if why:
-        print(f"[guard] not starting: {why}", flush=True)
+        print(f"[guard] not starting ({placement}): {why}", flush=True)
         return 0
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
         signal.signal(s, lambda sig, _f: stop(f"signal {sig}"))
     t0 = time.time()
-    print(f"[guard] rank {rank} nodes {nodes} on excluded nodes: running {shlex.join(cmd)}", flush=True)
+    print(f"[guard] rank {rank} nodes {nodes} placement {placement}: running {shlex.join(cmd)}", flush=True)
     proc = subprocess.Popen(cmd, start_new_session=True)
     a = argparse.Namespace(yield_priority=yield_priority, yield_wait_s=yield_wait_s, poll_s=poll_s)
     threading.Thread(target=watcher, args=(pool_dir, host, rid, a), daemon=True).start()
@@ -393,7 +414,15 @@ def guard_wrap(cmd: list[str], yield_priority: int = 100, yield_wait_s: float = 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["--wrap"]:
-        return guard_wrap(argv[2:] if argv[1:2] == ["--"] else argv[1:])
+        rest, placement = argv[1:], "excluded_only"
+        if rest[:1] == ["--placement"]:
+            placement, rest = rest[1], rest[2:]
+        elif rest[:1] and rest[0].startswith("--placement="):
+            placement, rest = rest[0].split("=", 1)[1], rest[1:]
+        if placement not in PLACEMENTS:
+            print(f"[guard] unknown --placement {placement!r} (one of {PLACEMENTS})", flush=True)
+            return 2
+        return guard_wrap(rest[1:] if rest[:1] == ["--"] else rest, placement=placement)
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--plan", required=True)
     ap.add_argument("--part", required=True)
@@ -414,6 +443,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--yield-wait-s", type=float, default=120)
     ap.add_argument("--poll-s", type=float, default=60)
     ap.add_argument("--state-dir", default="", help="logs / markers / segment summaries (default <out_root>/_runs)")
+    ap.add_argument("--placement", default="excluded_only", choices=PLACEMENTS,
+                    help="excluded_only: every node must be excluded (the main run's buffer nodes); yield_only: any "
+                    "node, start only when no priority >= --yield-priority run is queued, yield as always (the fleet "
+                    "beside a 128-node main run)")
     ap.add_argument("--no-guard", action="store_true", help="skip the placement guard and the yield (tests only)")
     ap.add_argument("--url", default="", help="use a running server instead of serving (client test)")
     ap.add_argument("--dry-run", action="store_true")
@@ -442,13 +475,9 @@ def main(argv: list[str] | None = None) -> int:
         if not (pool_dir.is_dir() and host and rid):
             print("[synthgen] not inside a pool run (AUTOEXP_POOL_DIR/HOST/RUN_ID unset): refusing", flush=True)
             return 0
-        bad = placement_ok(nodes, excluded_nodes(pool_dir, host))
-        if bad:
-            print(f"[synthgen] placed on nodes the main run may need: {bad}; exiting without starting", flush=True)
-            return 0
-        why = yield_reasons(pool_dir, host, rid, a.yield_priority, a.yield_wait_s)
+        why = start_check(a.placement, nodes, pool_dir, host, rid, a.yield_priority, a.yield_wait_s)
         if why:
-            print(f"[synthgen] not starting: {why}", flush=True)
+            print(f"[synthgen] not starting ({a.placement}): {why}", flush=True)
             return 0
 
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGUSR1, signal.SIGUSR2):
@@ -460,7 +489,8 @@ def main(argv: list[str] | None = None) -> int:
     extra = shlex.split(a.extra_args or "")
     if a.engram_across_dp:
         extra += ["--engram-config", json.dumps(pt.ENGRAM_ACROSS_DP, separators=(",", ":"))]
-    print(f"[synthgen] part {a.part} rank {rank}/{len(nodes)} nodes {nodes} cleanup {pt.kill_stale_workers()}",
+    print(f"[synthgen] part {a.part} rank {rank}/{len(nodes)} nodes {nodes} placement {a.placement} "
+          f"cleanup {pt.kill_stale_workers()}",
           flush=True)
     if not a.no_guard:
         threading.Thread(target=watcher, args=(pool_dir, host, rid, a), daemon=True).start()

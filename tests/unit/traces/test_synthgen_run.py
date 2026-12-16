@@ -124,3 +124,54 @@ def test_allocation_end(monkeypatch):
     assert m.allocation_end_ts("123") == datetime.datetime(2026, 12, 16, 16, 24).timestamp()
     R.stdout = "N/A\n"
     assert m.allocation_end_ts("123") is None
+
+
+def test_placement_modes(tmp_path):
+    """excluded_only (default): healthy nodes refused; yield_only: healthy nodes allowed, but no start while any
+    priority >= 100 run is queued (no wait threshold), on host control markers or our own stop marker."""
+    m = _mod()
+    p = _pool(tmp_path)
+    _run(p, "e.0001", 5, 10)
+    healthy = ["as01r2b07", "as01r2b08"]
+    assert "main run may need" in m.start_check("excluded_only", healthy, p, "host003", "e.0001", 100, 120)[0]
+    assert m.start_check("yield_only", healthy, p, "host003", "e.0001", 100, 120) == []
+    assert m.start_check("excluded_only", ["as07r5b03", "as07r5b09"], p, "host003", "e.0001", 100, 120) == []
+    _run(p, "e.0002", 150, 5)                        # main run queued 5 s: excluded_only waits 120 s, yield_only not
+    assert m.start_check("excluded_only", ["as07r5b03"], p, "host003", "e.0001", 100, 120) == []
+    why = m.start_check("yield_only", healthy, p, "host003", "e.0001", 100, 120)
+    assert len(why) == 1 and "e.0002" in why[0]
+    (p / "runs/e.0002/assigned").write_text("host003\n")
+    assert m.start_check("yield_only", healthy, p, "host003", "e.0001", 100, 120) == []
+    for marker in ("exit", "signal", "freeze"):                  # host handover / resize
+        (p / "hosts/host003/control" / marker).write_text("")
+        assert m.start_check("yield_only", healthy, p, "host003", "e.0001", 100, 120) == [f"host control {marker}"]
+        (p / "hosts/host003/control" / marker).unlink()
+    assert m.start_check("bogus", healthy, p, "host003", "e.0001", 100, 120)[0].startswith("unknown placement")
+    # while running both modes yield the same way (watcher -> yield_reasons): a main run waiting > 120 s
+    _run(p, "e.0003", 150, 300)
+    assert any("e.0003" in w for w in m.yield_reasons(p, "host003", "e.0001", 100, 120))
+
+
+def test_wrap_and_run_placement_flag(tmp_path, monkeypatch):
+    m = _mod()
+    p = _pool(tmp_path)
+    _run(p, "e.0001", 5, 10)
+    monkeypatch.setenv("AUTOEXP_POOL_DIR", str(p))
+    monkeypatch.setenv("AUTOEXP_POOL_HOST", "host003")
+    monkeypatch.setenv("AUTOEXP_RUN_ID", "e.0001")
+    monkeypatch.setattr(m.pt, "pool_nodes", lambda: (["as01r2b07", "as01r2b08"], 0))     # healthy nodes
+    flag = tmp_path / "ran"
+    touch = [sys.executable, "-c", f"open({str(flag)!r}, 'w').close()"]
+    assert m.main(["--wrap", "--", *touch]) == 0 and not flag.exists()                    # default: refused
+    assert m.main(["--wrap", "--placement", "yield_only", "--", *touch]) == 0 and flag.exists()
+    flag.unlink()
+    assert m.main(["--wrap", "--placement=bogus", "--", *touch]) == 2 and not flag.exists()
+    _run(p, "e.0009", 200, 1)                                                              # a main run just queued
+    assert m.main(["--wrap", "--placement", "yield_only", "--", *touch]) == 0 and not flag.exists()
+    # the generation driver: same modes; refused placements start nothing (no server: pool_teacher untouched)
+    plan = str(ROOT / "config/posttrain/traces/synthgen_tranche1.yaml")
+    started = []
+    monkeypatch.setattr(m.pt, "teacher_serve", lambda *a, **k: started.append(1) or {})
+    assert m.main(["--plan", plan, "--part", "A", "--state-dir", str(tmp_path / "st")]) == 0 and not started
+    assert m.main(["--plan", plan, "--part", "A", "--placement", "yield_only",
+                   "--state-dir", str(tmp_path / "st")]) == 0 and not started   # e.0009 still queued
