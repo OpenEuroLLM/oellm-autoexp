@@ -1,9 +1,9 @@
 class_name: Container
-image: /scratch/project_465002530/containers/AutoExp_2026-07-02.sif
+image: /flash/project_462001516/containers/staging/AutoExp-LUMI-2026-12-16.sif
 runtime: singularity
 bind:
   [
-    "/boot/config-6.4.0-150600.23.73_15.0.14-cray_shasta_c",
+    "/boot/",
     "/pfs/",
     "${oc.env:PWD}",
     "/scratch/",
