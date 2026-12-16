@@ -374,3 +374,28 @@ Data: Part I's 3000 generations (373k tokens), hidden states online from the `ex
   (exact verification). First attempt failed: the reduced-vocabulary loader needs `lm_head` in the same
   `load_weights` call, so the router now collects `dspark.*` tensors and loads them at `finish_weight_update`, then
   copies the rebuilt fused context-KV buffers back into the graph-captured storage (vllm `a7bdb80c57`).
+
+### 84B (target `ambitious_v4b_fork_bg_fp8_115000`, the newest `.downstream_ready` export; base model, no anneal)
+
+**Data (pool run e264.0505, 1 excluded node, 13:16-15:24):** 39,037 generations, **24.2 M generated tokens**
+(7.2 M prompt tokens), ~3.1k generated tok/s on one DP4 x EP4 server including the 5-min start (bounded by the
+long-tail requests at 256 in flight). Sources: nothink 42 %, bridge 16 %, code 11 %, math 16 %, IF 6 %, mtif 5 %,
+tool prompts 4 %; mean answer 435 (chat) to 1,360 (math) tokens, 10 % hit max_tokens 2048. Stored as token ids
+(`/gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/drafter/gen/gen_v1_r0.jsonl`, ~180 MB).
+
+**Training (pool run e264.0513, 1 excluded node, 13:54-15:53, 12,000 steps):** started while generation was still
+appending (it re-reads the files at every epoch: 11k -> 38k sequences over 5 epochs). 480 M parameters; the 64k
+draft vocabulary covers 99.1 % of generated tokens. Throughput **11.3k sequence tokens / s** with the feature
+server and 4 trainer ranks on the same 4 GPUs (2.4 s per feature request at 8 in flight per rank, 0 failed
+requests; the queue stayed full, i.e. the trainer, not the target prefill, was the bottleneck). Teacher-forced
+per-position acceptance sum min(p, q) on the training batches (mean over 800-step windows):
+
+| steps | soft CE | AL estimate | acceptance per position (1..7) |
+|---|---|---|---|
+| 0-800 | 5.72 | 1.20 | 0.17 0.11 0.09 0.08 0.07 0.07 0.07 |
+| 2400-3200 | 3.66 | 1.69 | 0.44 0.34 0.28 0.24 0.21 0.20 0.18 |
+| 4800-5600 | 2.70 | 2.04 | 0.57 0.45 0.38 0.32 0.27 0.24 0.23 |
+| step 12000 (last batch) | 1.65 | 2.56 | 0.74 0.60 0.51 0.44 0.41 0.35 0.27 |
+
+(This run held out nothing: its validation hash coincided with drafter_gen's held-out prompt set, fixed in
+`d7f443a1`. The serving measurement below uses the held-out prompts, which no generation ever saw.)
