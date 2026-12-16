@@ -132,10 +132,10 @@ def P(path: str, root: str) -> str:
 
 def render(target: Target) -> dict:
     """The resolved config of a target, as run_autoexp.py composes it (from this checkout)."""
-    from hydra_fast import compose, initialize_config_dir
-    from omegaconf import OmegaConf
-
+    import oellm_autoexp  # noqa: F401  (installs the hydra_fast omegaconf shim first, as run_autoexp.py)
     import oellm_autoexp.backends.megatron_backend  # noqa: F401  (registers argsmegatron)
+    from hydra import compose, initialize_config_dir
+    from omegaconf import OmegaConf
     from oellm_autoexp.hydra_staged_sweep.config.resolvers import register_default_resolvers
 
     register_default_resolvers()
