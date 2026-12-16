@@ -13,7 +13,7 @@ item pools sized for the cooldown, and a plan that uses them.
 | plan | `config/posttrain/synthgen/cool2t_v1.yaml` (25 tasks, 64 shards; replaces `cool2t_fleet.yaml`) |
 | new synthgen pieces | `ShardedJsonlSource` (`synthgen/sources.py`), `SpecGenerator` (`synthgen/generators/spec.py`), task `tags` + plan `exclude_tags` |
 | output (MN5) | `/gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t/<pool>/S00..S63.jsonl`, `_manifest.json` |
-| tests | `tests/unit/synthgen/test_cool2t_items.py` (7, CPU) |
+| tests | `tests/unit/synthgen/test_cool2t_items.py` (9, CPU) |
 
 ---
 
@@ -137,8 +137,15 @@ The build ran from snapshot `itempools` on the MN5 login (16 parallel workers):
 - select: at most 44 s CPU (bridge_spec, 14.5M rows);
 - write: 1,536 shard units.
 
-`SESSIONS` / `TOPICS` / `UNSAFE` mark the pools rebuilt after the first pass (§4.1); their numbers are filled in
-from the rerun.
+`SESSIONS` / `TOPICS` / `UNSAFE` mark the pools that need a rebuild after the first pass (§4.1). **State on
+2026-12-16 ~20:50: NOT rebuilt yet.** The MN5 logins (alogin1 / alogin2) became unreachable from the workstation
+(ssh timeout) during the first pass's `write` stage. That cut off three things:
+- the rebuild of these pools;
+- the remaining `write` units and the `manifest`;
+- the longctx fetch, which stopped at ~9k documents ("remote append failed").
+
+Resume them with the commands of §5.1. The selected counts above are final for the other pools: their `select`
+had finished.
 
 | pool | candidates | selected | main drops | kept tokens / item | expected kept B |
 |---|---:|---:|---|---:|---:|
@@ -195,6 +202,34 @@ ssh marenostrum_new "cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run
 python scripts/posttrain/traces/cool2t_items.py status --config config/posttrain/synthgen/items/cool2t_items_v1.yaml
 ```
 
+### 5.1 Resume after the 12-16 login outage
+
+```bash
+R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_itempools   # snapshot at 3b8e66f0 (has all fixes)
+# 0. the first driver died with the login if `pgrep -af "[c]ool2t_items.py run"` shows nothing on the login
+# 1. finish the first pass, without the pools that get rebuilt (resumes from the .done markers)
+ssh marenostrum_new "cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+  -C $S/config --config-name experiments/korbi/posttrain/cool2t_items_mn5 --yes \
+  'aux.args=--workers 16 --stages write --pools chat_spec nothink_spec identity regen_nothink bridge_spec if_human \
+   mtif_spec if_spec levels_math regen_think problems_math pushback_math safety_edgy_spec regen_safety fc_mock fc_design'"
+# 2. then rebuild: the distinguishing held-out signatures, the wider topic / unsafe facets
+ssh marenostrum_new "cd $S && ... --config-name experiments/korbi/posttrain/cool2t_items_mn5 --yes \
+  'aux.args=--workers 16 --force --stages heldout cand filter select write --pools sessions_env sessions_pi \
+   premise_topics problems_if problems_tool problems_code safety_unsafe_spec'"
+# 3. manifest (all pools)
+ssh marenostrum_new "cd $S && ... 'aux.args=--stages manifest --force'"
+# 4. workstation: restart the FinePDFs-Edu fetch (resumes from the .part file by id)
+PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config \
+  --config-name experiments/korbi/posttrain/cool2t_items_longctx_local --yes
+# 5. once the fetch is done: longctx_docs through cand / filter / select / write + manifest
+ssh marenostrum_new "cd $S && ... 'aux.args=--stages cand filter select write manifest --pools longctx_docs'"
+```
+
+Expected after the rebuild ([est.] from the first-pass drop rates and the facet checks):
+- sessions_env / sessions_pi ~250-300k each (~2.0B + ~1.2B kept);
+- topic pools ~100k each;
+- safety_unsafe_spec ~3M (~2.7B kept).
+
 The MN5 workers run in the training image (`scripts/posttrain/traces/container_py.sh`): the autoexp env has no
 numpy. The driver stays in the autoexp env.
 
@@ -212,7 +247,9 @@ numpy. The driver stays in the autoexp env.
 - `SpecGenerator` against the fake teacher: writer + nothink answer, writer usage in the record, resume;
 - `cool2t_v1.yaml` validates, and `exclude_tags=[seed_only]` removes the three regen tasks.
 
-`tests/unit/synthgen/` 85 passed, `tests/unit/traces/` 142 passed (the chat.py / problemgen.py changes).
+- the held-out signatures keep only distinguishing files / prompts.
+
+`tests/unit/synthgen/` 83 passed (9 new), `tests/unit/traces/` 142 passed (the chat.py / problemgen.py changes).
 
 ## 7. Open items / decisions
 
