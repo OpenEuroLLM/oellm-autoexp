@@ -23,7 +23,7 @@ def _pool(tmp_path):
     (p / "hosts/host003/control").mkdir(parents=True)
     (p / "runs").mkdir()
     (p / "exclude_nodes").write_text("as07r5b03\nas07r5b09, as07r5b11\n")
-    (p / "hosts/host003/exclude_nodes").write_text("as07r1b14\n")
+    (p / "hosts/host003/exclude_nodes").write_text("# 2026-12-14 as01r1b01 no longer in the allocation\nas07r1b14\n")
     (p / "hosts/host003/dead_nodes").write_text("as07r5b14\n")
     return p
 

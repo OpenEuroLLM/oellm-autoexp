@@ -64,7 +64,8 @@ def _read(p: Path) -> str:
 def _expand(entries: str) -> set[str]:
     """Node names of an exclusion file (one or more per line, comma / space separated, may hold ranges)."""
     out: set[str] = set()
-    for tok in entries.replace(",", " ").split():
+    text = " ".join(line.split("#", 1)[0] for line in entries.splitlines())   # comments are not nodes
+    for tok in text.replace(",", " ").split():
         if "[" in tok:
             r = subprocess.run(["scontrol", "show", "hostnames", tok], capture_output=True, text=True)
             out |= set(r.stdout.split())
