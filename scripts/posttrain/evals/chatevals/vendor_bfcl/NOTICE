@@ -1,0 +1,16 @@
+Vendored subset of the Berkeley Function Calling Leaderboard (BFCL) evaluation package
+`bfcl_eval` 2026.3.23 (https://github.com/ShishirPatil/gorilla, berkeley-function-call-leaderboard),
+Copyright the Gorilla / BFCL authors, licensed under the Apache License 2.0 (LICENSE).
+
+Files taken unchanged except for import paths:
+- func_source_code/{gorilla_file_system,math_api,message_api,posting_api,ticket_api,trading_bot,
+  travel_booking,vehicle_control,long_context}.py  (bfcl_eval/eval_checker/multi_turn_eval/func_source_code/)
+- multi_turn_checker.py  (bfcl_eval/eval_checker/multi_turn_eval/multi_turn_checker.py)
+
+Rewritten (modified file, Apache-2.0 section 4(b)):
+- multi_turn_utils.py: execute_multi_turn_func_call keeps the original signature and semantics (persistent
+  instances per model/entry name, deep-copied initial config, results stringified as upstream, the same
+  forbidden-name list), but parses each call with `ast` (a plain call with literal arguments) and invokes the
+  method by name instead of `eval()` on the string; instances live in a module registry instead of globals().
+- the func docs (data/multi_turn_func_doc/*.json) are copied into each eval record by bfcl_mt.py's builder.
+Not vendored: web_search, memory_* classes (sentence-transformers / faiss / serpapi dependencies).
