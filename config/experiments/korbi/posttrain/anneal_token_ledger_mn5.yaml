@@ -1,0 +1,52 @@
+# @package _global_
+# Token ledger of the anneal (scripts/posttrain/anneal/token_ledger.py, config/posttrain/anneal_ledger/v1.yaml;
+# todo.md §3): inventory scan of the spec's base mix + every extra (read-only .idx / .lossmask.json reads), then the
+# per-scenario tables (main-run decay 2T / 1T, micro arms, reference anneals) as markdown + JSON next to the
+# inventory. CPU only, no container: one node of a pool host for a few minutes, or (as run on 2026-12-16) directly on
+# the login node in chunks under its 300 s CPU limit (`scan` exits 3 until complete):
+#   cd $R/autoexp_<snapshot> && until $R/autoexp_env/bin/python scripts/posttrain/anneal/token_ledger.py scan \
+#       --config config/posttrain/anneal_ledger/v1.yaml; do [ $? -eq 3 ] || break; done
+#   $R/autoexp_env/bin/python scripts/posttrain/anneal/token_ledger.py table --config ... --out-md <md> --out-json <json>
+# As a pool job (bash backend; the scan loop is inside the command):
+#   scripts/korbi/mn5_autoexp.sh scripts/run_autoexp.py --no-monitor --monitor-state-dir $R/pool_state \
+#       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/<pool> --config-name experiments/korbi/posttrain/anneal_token_ledger_mn5 --yes
+# Local check: run_autoexp.py --dry-run --dry-run-root <dir> renders the sbatch without touching /gpfs.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  ledger_config: config/posttrain/anneal_ledger/v1.yaml
+  out_dir: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/ledger
+  python: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  time: "00:30:00"
+
+backend:
+  command: >-
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    ${aux.python} scripts/posttrain/anneal/token_ledger.py scan --config ${aux.ledger_config} && break;
+    [ $? -eq 3 ] || exit 1; done;
+    ${aux.python} scripts/posttrain/anneal/token_ledger.py table --config ${aux.ledger_config}
+    --out-md ${aux.out_dir}/ledger_v1.md --out-json ${aux.out_dir}/ledger_v1.json
+
+job:
+  name: anneal_token_ledger
+  base_output_dir: ${aux.out_dir}/job
+  est_steps: 1
+  est_step_time_s: 600
+  metadata:
+    pool_priority: 5
+    pool_use_excluded_nodes: true
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: ${aux.time}
+
+stage: ledger

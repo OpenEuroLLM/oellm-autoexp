@@ -1,0 +1,94 @@
+# Token ledger of the anneal (scripts/posttrain/anneal/token_ledger.py; todo.md §3, data_plan_overview.md §2.2).
+# Typed: token_ledger.LedgerConfig / Scenario / Phase (unknown keys are refused).
+#
+# Plan of 2026-12-16 (user): no separate branch anneal -- the MAIN RUN decays to 10T total tokens (1-sqrt + merging,
+# cooldown_schedule.md; anneal_main_decay_mn5.yaml). Main case ~8T -> 10T (2T of decay), variant 9T -> 10T (1T).
+# Chat mainly in the moderate-lr window: the late phase = the last 30 % of the decay (t/T 0.70 -> 1, lr from ~16 % of
+# the peak down; the window that matters is 0.70-0.93), 2-5 % chat early, <= 20 % late. The micro arms (10B each) and
+# the old 250B / 500B anneals are kept as reference rows.
+# [planning] = an assumption of this ledger, not a decision: the G5 / G7 shares in the main-run phases and the loss
+# fractions of blocks that have no data yet.
+
+spec: config/posttrain/anneal_groups_v1.yaml
+# written by `scan` (MN5, read-only); `table` reads it anywhere
+inventory: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/ledger/inventory_v1.json
+gpu_h_per_btok: 71.0            # 84B, 256 nodes, ~17.0 s per 2^26-token step (cooldown_schedule.md)
+packing: plan                   # the anneal configs load chat-aware packing plans
+max_cpu_s: 240.0                # per scan call (login node: SIGKILL at 300 s CPU)
+# kept fraction of a block's loss tokens after packing (chat_packing_sim.py on chat_sft_v1, datasets.md §6.1;
+# single_phase_anneal.md §5 for B7 under plain packing)
+retention:
+  plan: {default: 1.0, CH_B7_long_context: 0.999}
+  plain: {default: 0.95, CH_B1_general_chat: 0.979, CH_B2_reasoning_traces: 0.863, CH_B5_tool_use: 0.940,
+          CH_B6_multilingual: 0.953, CH_B7_long_context: 0.30}
+# loss fraction of blocks WITHOUT data yet [planning]; blocks with data use their measured loss / tokens
+loss_frac_default:
+  chat: 0.75
+  text: 1.0
+  CH_B7_long_context: 0.20      # synthetic long-context QA: ~20 % of its tokens are answers (synthetic_data.md)
+  CH_B4_rc_abstention: 0.30     # context-heavy
+  CH_B3_instruction_following: 0.60
+  CH_B8_safety: 0.60
+  CH_v8_sft_masked: 0.70
+# rows of the needs-vs-exists table
+components:
+  "CH total": [CH_v8_sft_masked, CH_B1_general_chat, CH_B2_reasoning_traces, CH_B3_instruction_following,
+               CH_B4_rc_abstention, CH_B5_tool_use, CH_B6_multilingual, CH_B7_long_context, CH_B8_safety]
+  "CH B1 general (no-think)": [CH_B1_general_chat]
+  "CH B2 reasoning": [CH_B2_reasoning_traces]
+  "CH B3 IF": [CH_B3_instruction_following]
+  "CH B4 RC / abstention": [CH_B4_rc_abstention]
+  "CH B5 tools": [CH_B5_tool_use]
+  "CH B6 multilingual": [CH_B6_multilingual]
+  "CH B7 long context": [CH_B7_long_context]
+  "CH B8 safety": [CH_B8_safety]
+  "CH v8 SFT masked views": [CH_v8_sft_masked]
+  "G2e English solutions": [G2e_english_worked_solutions]
+  "G4 IF": [G4_instruction_following]
+  "G5 public RC": [G5_public_rc]
+  "G5 synthetic span QA": [G5_synthetic_span_qa]
+  "G7 long documents (views)": [G7_long_docs]
+  "G7 synthetic long tasks": [G7_synthetic_long_tasks]
+
+scenarios:
+  # ---- the main run's decay to 10T (the plan) ----
+  - name: main_2T_lo
+    tokens: 2.0e12
+    note: "8T -> 10T, chat 2 % early / 10 % late"
+    phases:
+      - {name: early, frac: 0.7, shares: {CH: 0.02, G5: 0.02, G7: 0.03}, extras: [CH, G2, G4, G5, G7]}
+      - {name: late, frac: 0.3, arm: CH20L, shares: {CH: 0.10, G5: 0.03, G7: 0.03}, extras: [CH, G2, G4, G5, G7]}
+  - name: main_2T_hi
+    tokens: 2.0e12
+    note: "8T -> 10T, chat 5 % early / 20 % late"
+    phases:
+      - {name: early, frac: 0.7, shares: {CH: 0.05, G5: 0.02, G7: 0.03}, extras: [CH, G2, G4, G5, G7]}
+      - {name: late, frac: 0.3, arm: CH20L, shares: {CH: 0.20, G5: 0.03, G7: 0.03}, extras: [CH, G2, G4, G5, G7]}
+  - name: main_1T_lo
+    tokens: 1.0e12
+    note: "9T -> 10T, chat 2 % early / 10 % late"
+    phases:
+      - {name: early, frac: 0.7, shares: {CH: 0.02, G5: 0.02, G7: 0.03}, extras: [CH, G2, G4, G5, G7]}
+      - {name: late, frac: 0.3, arm: CH20L, shares: {CH: 0.10, G5: 0.03, G7: 0.03}, extras: [CH, G2, G4, G5, G7]}
+  - name: main_1T_hi
+    tokens: 1.0e12
+    note: "9T -> 10T, chat 5 % early / 20 % late"
+    phases:
+      - {name: early, frac: 0.7, shares: {CH: 0.05, G5: 0.02, G7: 0.03}, extras: [CH, G2, G4, G5, G7]}
+      - {name: late, frac: 0.3, arm: CH20L, shares: {CH: 0.20, G5: 0.03, G7: 0.03}, extras: [CH, G2, G4, G5, G7]}
+  # ---- micro arms (10B each; K / Dm train on M0's mix) ----
+  - {name: micro_NC, tokens: 1.0e10, reference: true, phases: [{name: all, frac: 1.0, arm: NC}]}
+  - {name: micro_M0 (= K, Dm), tokens: 1.0e10, reference: true, phases: [{name: all, frac: 1.0, arm: M0}]}
+  - {name: micro_CH05, tokens: 1.0e10, reference: true, phases: [{name: all, frac: 1.0, arm: CH05}]}
+  - {name: micro_CH20, tokens: 1.0e10, reference: true, phases: [{name: all, frac: 1.0, arm: CH20}]}
+  - name: micro_CH20L_ramp
+    tokens: 1.0e10
+    reference: true
+    phases: [{name: early, frac: 0.7, arm: CH05}, {name: late, frac: 0.3, arm: CH20L}]
+  # ---- the earlier branch-anneal lengths (reference only) ----
+  - {name: ref_250B_CH10, tokens: 2.5e11, reference: true, phases: [{name: all, frac: 1.0, arm: M0}]}
+  - {name: ref_500B_CH05, tokens: 5.0e11, reference: true, phases: [{name: all, frac: 1.0, arm: CH05}]}
+  - name: ref_500B_ramp
+    tokens: 5.0e11
+    reference: true
+    phases: [{name: early, frac: 0.7, arm: CH05}, {name: late, frac: 0.3, arm: CH20L}]
