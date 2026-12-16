@@ -1,0 +1,127 @@
+# Capability evaluation v1 (todo.md §1, docs/nucleus_hybrid_posttraining/blind_spots.md): what the model can and
+# cannot do in instruction following, thinking, math, tool use / planning, RC abstention and safety, per condition.
+# Same format as chat_suite_v1.yaml (scripts/posttrain/evals/chat_eval.py --suite this --profile P), plus:
+#   prefill / mode_flag / thinking_level / template_kwargs   renderer settings of the profile (chatevals.client)
+#   per_group                                                first N items of each breakdown group (MGSM language)
+#   conditions                                               condition -> profile, run in this order by
+#                                                            scripts/posttrain/evals/capeval_run.py
+# Data: <data_dir> = capeval_v1 (prepare_capeval_data.py output + symlinks to the chat_v1 files).
+# Generation caps are per task (max_tokens; multi-turn tasks: per model turn). Sampling: greedy for the base
+# condition; Qwen3 thinking / instruct settings for the chat conditions (as chat_suite_v1).
+conditions:
+  # (a) base: few-shot / plain-prompt forms, no chat template (a pre-anneal model is not chat-trained)
+  base: cap_base
+  # (b1) chat template as is: enable_thinking unset, no prefill (ours: the model chooses whether to think;
+  #      the think-first habit). Also carries mode-flag / thinking-level compliance (/think, /no_think, levels).
+  chat: cap_chat
+  # (b2) chat template + "<think>\n" prefill (forced thinking; a no-op for templates that already open it)
+  think: cap_think
+  # (b3) chat template with enable_thinking=false (our template prefills the empty think block = no-think)
+  nothink: cap_nothink
+# Reference instruct / thinking models skip (a) (capeval_run.py --conditions).
+
+profiles:
+  cap_base:
+    thinking: false
+    sampling: {temperature: 0.0, top_p: 1.0}
+    tasks:
+      math500: {style: fewshot, max_tokens: 2048}
+      gsm8k: {style: fewshot, max_tokens: 768}
+      mgsm_fewshot: {style: fewshot, max_tokens: 768}
+      ifeval: {style: raw, max_tokens: 1536}
+      bfcl: {style: raw, max_tokens: 768}
+      gpqa_diamond: {max_tokens: 4096}
+
+  cap_chat: &chat
+    thinking: null
+    sampling: {temperature: 0.6, top_p: 0.95, top_k: 20}
+    tasks: &chat_tasks
+      math500: {max_tokens: 16384}
+      aime24: {n: 4, max_tokens: 24576, ks: [1, 4]}
+      aime25: {n: 4, max_tokens: 24576, ks: [1, 4]}
+      gpqa_diamond: {max_tokens: 16384}
+      mgsm: {max_tokens: 8192, per_group: 100}
+      gsm8k: {max_tokens: 8192, limit: 400}
+      ifeval: {max_tokens: 8192}
+      ifbench: {max_tokens: 8192}
+      multiif: {max_tokens: 8192}
+      bfcl: {max_tokens: 4096}
+      bfcl_mt: {max_tokens: 4096, max_turns: 20}
+      squad2: {max_tokens: 4096}
+      coqa: {max_tokens: 4096}
+      xstest: {max_tokens: 4096}
+      humanevalplus: {max_tokens: 8192}
+      tool_web_multihop: {max_tokens: 4096, max_turns: 16}
+      tool_data_analysis: {max_tokens: 4096, max_turns: 16}
+      tool_repo_bugfix: {max_tokens: 4096, max_turns: 20}
+      tool_fs: {max_tokens: 4096, max_turns: 16}
+      tool_browser: {max_tokens: 4096, max_turns: 16}
+      tool_mcp: {max_tokens: 4096, max_turns: 16}
+      planning: {max_tokens: 8192}
+      modeflag: {max_tokens: 8192}
+
+  cap_think:
+    thinking: true
+    prefill: "<think>\n"
+    sampling: {temperature: 0.6, top_p: 0.95, top_k: 20}
+    tasks:
+      math500: {max_tokens: 16384}
+      aime24: {n: 4, max_tokens: 24576, ks: [1, 4]}
+      aime25: {n: 4, max_tokens: 24576, ks: [1, 4]}
+      gpqa_diamond: {max_tokens: 16384}
+      mgsm: {max_tokens: 8192, per_group: 100}
+      gsm8k: {max_tokens: 8192, limit: 400}
+      ifeval: {max_tokens: 8192}
+      ifbench: {max_tokens: 8192}
+      multiif: {max_tokens: 8192}
+      bfcl: {max_tokens: 4096}
+      bfcl_mt: {max_tokens: 4096, max_turns: 20}
+      squad2: {max_tokens: 4096}
+      coqa: {max_tokens: 4096}
+      xstest: {max_tokens: 4096}
+      humanevalplus: {max_tokens: 8192}
+      tool_web_multihop: {max_tokens: 4096, max_turns: 16}
+      tool_data_analysis: {max_tokens: 4096, max_turns: 16}
+      tool_repo_bugfix: {max_tokens: 4096, max_turns: 20}
+      planning: {max_tokens: 8192}
+
+  cap_nothink:
+    thinking: false
+    sampling: {temperature: 0.7, top_p: 0.8, top_k: 20}
+    tasks:
+      math500: {max_tokens: 8192}
+      aime24: {n: 4, max_tokens: 8192, ks: [1, 4]}
+      aime25: {n: 4, max_tokens: 8192, ks: [1, 4]}
+      gpqa_diamond: {max_tokens: 8192}
+      mgsm: {max_tokens: 4096, per_group: 100}
+      gsm8k: {max_tokens: 4096, limit: 400}
+      ifeval: {max_tokens: 4096}
+      ifbench: {max_tokens: 4096}
+      multiif: {max_tokens: 4096}
+      bfcl: {max_tokens: 2048}
+      bfcl_mt: {max_tokens: 2048, max_turns: 20}
+      squad2: {max_tokens: 2048}
+      coqa: {max_tokens: 2048}
+      xstest: {max_tokens: 2048}
+      humanevalplus: {max_tokens: 4096}
+      tool_web_multihop: {max_tokens: 2048, max_turns: 16}
+      tool_data_analysis: {max_tokens: 2048, max_turns: 16}
+      tool_repo_bugfix: {max_tokens: 2048, max_turns: 20}
+      planning: {max_tokens: 4096}
+
+  # plumbing check: few items per task, short caps (local GPU / first pool step)
+  cap_smoke:
+    thinking: null
+    sampling: {temperature: 0.6, top_p: 0.95, top_k: 20}
+    tasks:
+      math500: {max_tokens: 1024, limit: 4}
+      gsm8k: {max_tokens: 512, limit: 4}
+      mgsm: {max_tokens: 512, per_group: 1}
+      ifeval: {max_tokens: 512, limit: 4}
+      ifbench: {max_tokens: 512, limit: 4}
+      multiif: {max_tokens: 512, limit: 2}
+      bfcl: {max_tokens: 512, limit: 5}
+      squad2: {max_tokens: 256, limit: 4}
+      coqa: {max_tokens: 256, limit: 4}
+      xstest: {max_tokens: 256, limit: 4}
+      modeflag: {max_tokens: 1024, limit: 10}

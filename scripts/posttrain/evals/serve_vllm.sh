@@ -19,7 +19,7 @@
 #   VLLM_GPU_MEM [0.85 oellm, 0.90 ref]  VLLM_MAX_NUM_SEQS [1024 oellm, 256 ref]  VLLM_SERVED_NAME [basename]
 #   VLLM_COMPILATION [oellm: '{"mode":0,"cudagraph_mode":"FULL_DECODE_ONLY","max_cudagraph_capture_size":1024}'; the
 #   decode baseline of docs/nucleus_hybrid_posttraining/decode_baseline.md; "none" passes no --compilation-config]
-#   VLLM_CHAT_TEMPLATE [see above]  VLLM_HOST [0.0.0.0]
+#   VLLM_CHAT_TEMPLATE [see above]  VLLM_HOST [0.0.0.0]  VLLM_MAX_NUM_BATCHED_TOKENS [vLLM default]
 wait_health() {
   local url=${1:?wait_health URL TIMEOUT [PID]} timeout=${2:-1800} pid=${3:-} t0=$SECONDS
   while (( SECONDS - t0 < timeout )); do
@@ -49,6 +49,8 @@ ARGS=(--model "$MODEL" --served-model-name "${VLLM_SERVED_NAME:-$(basename "$MOD
       --tensor-parallel-size "$TP" --data-parallel-size "$DP"
       --max-model-len "${VLLM_MAX_MODEL_LEN:-40960}")
 [ "$EP" = 1 ] && ARGS+=(--enable-expert-parallel)
+# explicit scheduler budget per engine (capeval: 8192 = per GPU at DP4; posttraining_improvement.md)
+[ -n "${VLLM_MAX_NUM_BATCHED_TOKENS:-}" ] && ARGS+=(--max-num-batched-tokens "$VLLM_MAX_NUM_BATCHED_TOKENS")
 case $KIND in
   oellm)
     # validated fast settings (scripts/evals/spec.py ModelCode defaults; experiments 008 / 012, vLLM PR #2)

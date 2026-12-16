@@ -1,0 +1,88 @@
+# @package _global_
+# Capability evaluation of one model (todo.md §1; docs/nucleus_hybrid_posttraining/blind_spots.md) as a
+# LOW-PRIORITY pool run on ONE excluded buffer node of the main run's host (same safety as synthgen_mn5.yaml).
+# One run = one model x the listed conditions for one segment (<= aux.segment_s); re-enqueue the same run to
+# continue (every condition / task / item resumes from its samples.jsonl).
+#
+#   S=/gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_capeval     # ./sync_to_marenostrum.sh capeval
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C $S/config \
+#     --config-name experiments/korbi/posttrain/capeval_mn5 \
+#     aux.model=/gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_115000 \
+#     aux.label=amb_115000 --yes
+#   # references: aux.kind=ref aux.conditions=chat,think,nothink (+ aux.engine=teacher for vLLM 0.35 models)
+#   # several models in one launch: scripts/evals/chat_launch.py config/evals/capeval_mn5.yaml
+#
+# Safety for the main run (synthgen_mn5.md §1): pool_priority 5 orders the queue below the main run (150+);
+# pool_use_excluded_nodes puts the run on the pool's / host's excluded nodes; capeval_run.py exits at once (rc 0)
+# if any node is NOT excluded (spill-over onto a healthy node) and ends the segment when a run of priority >= 100
+# waits unassigned > 120 s, on stop / preempt markers and on host exit / signal / freeze markers. state_events []:
+# the pool never retries by itself.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  model: null               # export / HF model directory (required)
+  label: null               # results go to ${aux.out_root}/${aux.label}/<condition>/
+  kind: oellm               # oellm (our exports: fork, fast model-code switches, our template) | ref
+  engine: fork              # vLLM runtime: fork (ours; oellm exports, Qwen3, Qwen3.5) | teacher (upstream 0.35)
+  conditions: base,chat,think,nothink
+  tasks: ""                 # comma list: only these tasks ("" = every task of each condition with data)
+  skip_tasks: ""
+  template_kwargs: ""       # chat-template kwargs as k=v,k=v (e.g. reasoning_effort=high for Qwen4)
+  serve_args: ""            # extra vllm serve args (no quotes; passed through the environment)
+  max_num_batched_tokens: 8192   # scheduler budget per engine = per GPU at DP4 (posttraining_improvement.md)
+  max_model_len: 40960
+  dp: 4
+  tp: 1
+  concurrency: 256
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_capeval
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  suite: ${aux.snapshot}/config/eval_tasks/capeval_v1.yaml
+  data_dir: /gpfs/projects/ehpc533/users/korbip/data/chat_evals/capeval_v1
+  out_root: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/capeval
+  segment_s: 16200          # client stops 4.5 h after the step started (load included)
+  nodes: 1
+  time: "05:00:00"
+  priority: 5
+
+backend:
+  env:
+    REPO: ${aux.snapshot}
+    # optional / possibly empty values go through the environment (the step command is single-quoted)
+    CAPEVAL_TASKS: ${aux.tasks}
+    CAPEVAL_SKIP_TASKS: ${aux.skip_tasks}
+    CAPEVAL_TEMPLATE_KWARGS: ${aux.template_kwargs}
+    CAPEVAL_SERVE_ARGS: ${aux.serve_args}
+  command: >-
+    ${aux.py} ${aux.snapshot}/scripts/posttrain/evals/capeval_run.py --model ${aux.model} --kind ${aux.kind}
+    --label ${aux.label} --engine ${aux.engine} --conditions ${aux.conditions} --suite ${aux.suite}
+    --data-dir ${aux.data_dir} --out-root ${aux.out_root} --segment-s ${aux.segment_s}
+    --max-num-batched-tokens ${aux.max_num_batched_tokens} --max-model-len ${aux.max_model_len}
+    --dp ${aux.dp} --tp ${aux.tp} --concurrency ${aux.concurrency}
+
+job:
+  name: capeval_${aux.label}
+  base_output_dir: ${aux.out_root}/pool/${aux.label}   # per model: concurrent launches never share task scripts
+  est_steps: 1
+  est_step_time_s: 14400
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: ${aux.priority}
+  # never resumed by the pool on its own: re-enqueue (resumable outputs)
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
+
+stage: posttrain
