@@ -240,9 +240,15 @@ def report_hook(sandbox_cfg: Mapping | None):
         from oellm_autoexp.rl.sandbox import shared_sandbox
         from oellm_autoexp.rl.tools import Tool, ToolError
 
+        import oellm_autoexp.rl.mcp_servers.fs_server as fs_server
+
         sb = ctx.sandbox or shared_sandbox(dict(sandbox_cfg or {}))
-        spec = [{"name": "notes", "command": ["python3", "-m", "oellm_autoexp.rl.mcp_servers.fs_server", "--root",
-                                              "."]}]
+        # the server file is placed in the workspace and started by a RELATIVE path: rl/mcp.py stages "-m" servers
+        # at their host path, which does not exist inside bwrap (the workspace is mounted at /workspace there)
+        stage = ctx.workspace.root / ".mcp"
+        stage.mkdir(exist_ok=True)
+        (stage / "notes.py").write_text(open(fs_server.__file__).read())
+        spec = [{"name": "notes", "command": ["python3", ".mcp/notes.py", "--root", "."]}]
         pool = MCPPool(spec, sandbox=sb, workspace=ctx.workspace).start()
         toolset.resources.append(pool)
         for exposed, (_server, tspec) in pool.tools.items():
