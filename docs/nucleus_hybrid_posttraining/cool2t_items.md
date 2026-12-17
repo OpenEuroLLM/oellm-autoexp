@@ -265,6 +265,13 @@ numpy. The driver stays in the autoexp env.
      - browser / MCP session families (today they exist only as RL / eval environments);
    - lowering B5's CH share in the ledger (`cool2t_ch20_clean` block weights, a [you] decision of
      cooldown_2t_plan.md §6.6).
+
+   **12-17: the first way is implemented** ([session_families.md](session_families.md)): five teacher-designed,
+   sandbox-validated session families (executable data tasks, synthetic repositories, web research + MCP report,
+   designed stateful API domains, error recovery + plan-then-execute), as `sess_*` tasks of `cool2t_v1.yaml`
+   (tag `sessfam`). Their items are facet combinations built on the fly per shard (`FacetSource`, no pool files, so
+   nothing to build here). Probe (n = 30 per family, DS test endpoint): ~30.7B kept / ~44B generated / ~18.7k GPU-h
+   at the plan targets, so B5 reaches ~35B with the existing pools; session_families.md §4-§5.
 2. **[open] B7 long context.** FinePDFs-Edu eng_Latn has ~237k eligible documents (100 files x ~237 row groups x
    ~10 per row group). At ~130 documents per minute on the workstation, the 100k target takes ~13 h. 100k docs give
    ~1.8B kept of 8.1B. More needs the other FinePDFs-Edu languages (deu / fra / spa / ita / pol / nld ...: 68

@@ -217,8 +217,11 @@ measured budgets; (c) as above.
     `cool2t_items_mn5`) -> pre-sharded pools in `_items_cool2t`, plan `cool2t_v1.yaml` (25 tasks, 64 shards).
     ~64B clean kept at the plan targets (+1B seed-only). Disjoint from tranche 1, decontaminated (incl. capeval),
     held-out tool items removed, MinHash near-dups removed (incl. vs chat_sft_v1).
-  - [ ] B5 tool gap ~31B: new session families (problemgen tool tasks -> sessions, synthetic repos, browser / MCP,
-    a bigger web store) or a lower B5 share [you]; B7 FinePDFs-Edu fetch (100k eng, ~13 h; other languages);
+  - [x] B5 tool gap: teacher-designed session families (data tasks, synthetic repos, web + MCP, designed API
+    domains, recovery + planning) in `cool2t_v1.yaml` (*12-17; [session_families.md](session_families.md)*).
+    [ ] open: a check of `synthgen.py run-task` in the training image (compoconf), a larger web store (en-wiki),
+    design reuse (several sessions per validated design) to cut the design cost, the B5 share [you].
+  - [ ] B7 FinePDFs-Edu fetch (100k eng, ~13 h; other languages);
     B2 math prompts; a probe of the spec-prompt yields before the fleet; dedup of the written prompts at export.
   - [ ] [you] seed-only regen tasks in or out (`exclude_tags: [seed_only]`).
   - [ ] re-render job for the clean non-ChatML sets (needs downloads + a G4->CH replace rule in the builder; §7.4).

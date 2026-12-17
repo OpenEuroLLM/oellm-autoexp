@@ -285,7 +285,9 @@ Order of work for A:
 5. ~~Fleet prerequisites: a sharded plan S00-S63 and a "yield only" guard mode.~~ Done 12-16 (§7).
    ~~Item pools at tranche-1 scale.~~ Built 12-16 ([cool2t_items.md](cool2t_items.md), plan `cool2t_v1.yaml`):
    ~64B clean kept at the plan targets. B1 / B3 / B6 / B8 are at target, mostly spec prompts. Still short:
-   - B5 tools ~31B (the programmatic families are diversity-capped);
+   - B5 tools ~31B (the programmatic families are diversity-capped); 12-17: teacher-designed session families
+     added to `cool2t_v1.yaml` (`sess_*`, tag `sessfam`; [session_families.md](session_families.md) §5 for their
+     expected kept tokens and GPU-h: ~30.7B kept, ~44B generated, ~18.7k GPU-h [est.]);
    - B7 long context ~6B;
    - B2 levels ~2.4B.
 6. The CH block weights, 17 % / 27 %, and the 0.70 switch are planning values. They are not fitted (micro-arm readouts).
