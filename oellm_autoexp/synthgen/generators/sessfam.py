@@ -70,13 +70,15 @@ class SessionFamilyGenerator(BaseGenerator):
                 rec = {"id": f"{it['id']}:{mod.GEN}", "item_id": str(it["id"]), "generator": mod.GEN, "keep": False,
                        "error": f"{type(exc).__name__}: {str(exc)[:400]}", "drop_reasons": ["exception"],
                        "meta": {"family": mod.GEN, "facets": it.get("facets")}}
-            rec.setdefault("item_id", str(it["id"]))
-            rec["task"] = ctx.task
-            if ctx.on_record:
-                ctx.on_record(rec)
-            return rec
+            recs = rec if isinstance(rec, list) else [rec]
+            for r in recs:
+                r.setdefault("item_id", str(it["id"]))
+                r["task"] = ctx.task
+                if ctx.on_record:
+                    ctx.on_record(r)
+            return recs
 
-        return list(await gather_limited([one(it) for it in todo], int(ctx.concurrency)))
+        return [r for rs in await gather_limited([one(it) for it in todo], int(ctx.concurrency)) for r in rs]
 
 
 # ------------------------------------------------------------------------------------------------ family 1
@@ -155,11 +157,13 @@ class WebTaskGenerator(SessionFamilyGenerator):
 
 @dataclass(kw_only=True)
 class ApiDomainGeneratorConfig(SessionFamilyConfig):
-    """``fc``: tool_conversations.FCConfig overrides of the user-simulator loop. ``fault_rate`` > 0 injects
-    transient tool faults (family 5 uses RecoveryGenerator instead)."""
+    """``fc``: tool_conversations.FCConfig overrides of the user-simulator loop. ``sessions_per_design``: conversations
+    per validated design (other user personas; amortizes the design cost). ``fault_rate`` > 0 injects transient tool
+    faults (family 5 uses RecoveryGenerator instead)."""
 
     class_name: str = "ApiDomainGenerator"
     fc: dict[str, Any] = field(default_factory=dict)
+    sessions_per_design: int = 1
     fault_rate: float = 0.0
     call_timeout_s: float = 20.0
 

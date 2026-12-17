@@ -403,6 +403,14 @@ def test_api_domain_design_validate_converse(tmp_path, fake_server):
         assert r["meta"]["validation"]["must_mention"] == ["2026-05-15"]     # strings absent from the results drop
         assert [t["function"]["name"] for t in r["tools"]] == ["find_member", "list_loans", "renew_loan"]
     assert kept
+    # several conversations per validated design
+    plan2 = _plan(tmp_path / "b", cc, "api_domain", "ApiDomainGenerator", fc={"date_line": False},
+                  sessions_per_design=2)
+    recs2 = [r for r in sp.run_task(plan2, plan2.tasks[0], n=3, concurrency=3)
+             if r["meta"]["facets"]["scenario"] != "refusal"]
+    assert recs2 and len(recs2) % 2 == 0
+    assert all(r["keep"] for r in recs2) and len({r["id"] for r in recs2}) == len(recs2)
+    assert sum(1 for r in recs2 if r["usage"].get("designer")) == len(recs2) // 2
 
 
 def test_api_validation_rejects_trivial_and_capeval_overlap():

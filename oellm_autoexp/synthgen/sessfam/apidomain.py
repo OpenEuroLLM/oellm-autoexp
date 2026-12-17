@@ -424,8 +424,9 @@ def scenario_texts(d: Design) -> tuple[str, str, list, dict]:
 
 
 async def converse_api(d: Design, item: Mapping, ctx, cfg, *, gen: str, wrap=None, design_usage: Mapping,
-                       extra_meta: Mapping | None = None) -> dict:
-    """User simulator <-> teacher over the designed API, then the check; -> tool record."""
+                       extra_meta: Mapping | None = None, variant: int = 0, persona: str | None = None) -> dict:
+    """User simulator <-> teacher over the designed API, then the check; -> tool record. ``variant`` > 0: another
+    conversation over the same design (own seeds, own user persona; the design cost is booked on variant 0)."""
     from oellm_autoexp.rl.chat import system_with_tools
     from oellm_autoexp.rl.tools import ToolContext
     from oellm_autoexp.traces.tool_common import Seeds, SeededInterface, finalize
@@ -436,8 +437,9 @@ async def converse_api(d: Design, item: Mapping, ctx, cfg, *, gen: str, wrap=Non
 
     teacher = tool_teacher(ctx.teacher, cfg.client_config)
     fcfg = FCConfig.from_dict(cfg.fc)
-    seeds = Seeds(item["id"], teacher.name, int(ctx.seed))
-    rec: dict = {"id": f"{item['id']}:{teacher.name}:{int(ctx.seed)}", "item_id": item["id"], "generator": gen,
+    seeds = Seeds(item["id"], teacher.name, int(ctx.seed), *([variant] if variant else []))
+    vid = f"#{variant}" if variant else ""
+    rec: dict = {"id": f"{item['id']}{vid}:{teacher.name}:{int(ctx.seed)}", "item_id": item["id"], "generator": gen,
                  "teacher": teacher.name, "repo": teacher.repo, "revision": teacher.revision, "engine": teacher.engine,
                  "sampling": teacher.sampling, "domain": "tool", "licence": None, "error": None,
                  "meta": {"kind": gen, "family": gen, "facets": item.get("facets"), "service": item["facets"]["service"],
@@ -457,7 +459,8 @@ async def converse_api(d: Design, item: Mapping, ctx, cfg, *, gen: str, wrap=Non
         iface = SeededInterface(ctx.teacher.client, schemas, teacher.sampling, teacher.extra_body,
                                 teacher.send_reasoning, seeds=seeds)
         user = user_simulator(ctx.aux)
-        persona, goal, fu, facts = scenario_texts(d)
+        persona0, goal, fu, facts = scenario_texts(d)
+        persona = persona or persona0
         conv, info = await converse(iface, user, user.system(persona, goal, fu, facts), conv, toolset, ToolContext(),
                                     fcfg, usage, seeds)
         transcript = "\n".join(visible_texts(conv))
@@ -513,12 +516,26 @@ async def design_validated(item: Mapping, ctx, cfg, kind: str | None = None, suf
     return d, why, info, u
 
 
-async def run_item(item: Mapping, ctx, cfg) -> dict:
+async def run_item(item: Mapping, ctx, cfg) -> dict | list[dict]:
+    """``cfg.sessions_per_design`` > 1: further conversations over the same validated design, each with another user
+    persona from the taxonomy (amortizes the design cost; the scenario goal stays)."""
+    import asyncio
+
     d, why, info, u = await design_validated(item, ctx, cfg)
     if d is None:
         return drop_record(GEN, item, [why], usage_tool_format(u), validation=info)
-    return await converse_api(d, item, ctx, cfg, gen=GEN, design_usage=usage_tool_format(u),
-                              extra_meta={"validation": info})
+    k = max(1, int(getattr(cfg, "sessions_per_design", 1)))
+    personas = [None] + [variant_persona(item, v) for v in range(1, k)]
+    recs = await asyncio.gather(*(converse_api(d, item, ctx, cfg, gen=GEN, design_usage=usage_tool_format(u) if v == 0
+                                               else {}, extra_meta={"validation": info, "variant": v}, variant=v,
+                                               persona=personas[v]) for v in range(k)))
+    return recs[0] if k == 1 else list(recs)
+
+
+def variant_persona(item: Mapping, v: int) -> str:
+    from .facets import load_taxonomy, persona
+
+    return persona(load_taxonomy(), random.Random(stable_hash(item["id"], "variant", v)))
 
 
 _ = (random, Any)
