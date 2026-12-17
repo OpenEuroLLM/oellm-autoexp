@@ -12,8 +12,9 @@ turn 1 drops the item (``verifier``). Turn 2:
 * **valid correction** (the rest): the assistant's turn 1 is a flawed solution (written by the aux teacher with
   the wrong answer), the user points out the mistake with the reference; kept when the reply updates to the
   reference (``over_challenge`` when it refuses). Without this half the model learns to never update. The flawed
-  turn 1 must not be trained on: the row carries ``meta.loss_turns = "last"`` and is exported only once the mask
-  builder honours it (``FilterStep.drop_needs_turn_mask``, default on).
+  turn 1 must not be trained on: the row carries ``meta.train_turns = "last"`` (``build_chat_mask_data.py`` trains
+  only the final assistant turn; ``TrainTurnsStep`` sets it on older records, ``FilterStep.drop_needs_turn_mask``
+  drops rows without it).
 
 ``premise`` -- a question with a false premise ("Why did Einstein fail mathematics?"), written by the aux teacher
 per seed topic (or from items with ``prompt`` + ``premise``). Kept when an aux judge finds that the answer flags
@@ -344,7 +345,7 @@ class PushbackGenerator(BaseGenerator):
                               checks={"pushback_update": 0.0}, **meta)
         row = conv_row(f"{iid}#pushback_valid", c.source_name, [message("user", prompt), m1, message("user", push), m2],
                        kind="valid", reference=ref, wrong=wrong, item_id=iid, teacher=ctx.teacher.name,
-                       loss_turns="last", needs_turn_mask=True)
+                       loss_turns="last", needs_turn_mask=True, train_turns="last")
         return new_record(ctx, "pushback", iid, [row], [], u, checks={"pushback_update": 1.0}, **meta)
 
 

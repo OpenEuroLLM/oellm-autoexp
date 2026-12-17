@@ -98,7 +98,8 @@ def _assistant_visible(row: dict) -> str:
 class FilterStepConfig(ConfigInterface):
     """Re-apply the shared answer filters to kept rows (``synth.common.loop_problems`` on every assistant turn's
     visible answer); ``drop_needs_turn_mask``: drop rows that must not be trained on every assistant turn
-    (``meta.needs_turn_mask``: the flawed turn 1 of a valid pushback) until the mask builder supports it."""
+    (``meta.needs_turn_mask``: the flawed turn 1 of a valid pushback) unless they carry ``train_turns: last``
+    (``build_chat_mask_data.py`` then trains only the final assistant turn; :class:`TrainTurnsStep` sets it)."""
 
     class_name: str = "FilterStep"
     max_unit_repeats: int = 3
@@ -116,7 +117,9 @@ class FilterStep(BaseStep):
             if not rec.keep:
                 continue
             for row in rec.rows:
-                if self.config.drop_needs_turn_mask and (row.get("meta") or {}).get("needs_turn_mask"):
+                meta = row.get("meta") or {}
+                masked = (meta.get("train_turns") or row.get("train_turns")) == "last"   # the builder honours it
+                if self.config.drop_needs_turn_mask and meta.get("needs_turn_mask") and not masked:
                     self.drop(rec, DropReason.format)
                     rec.meta["filter"] = "needs_turn_mask"
                     break
@@ -184,6 +187,33 @@ class VerifyStep(BaseStep):
             await asyncio.gather(*(score(r) for r in records))
 
         asyncio.run(main())
+        return records
+
+
+@dataclass(kw_only=True)
+class TrainTurnsStepConfig(ConfigInterface):
+    """Set ``meta.train_turns = "last"`` on rows whose earlier assistant turns must not be trained (``meta.loss_turns
+    == "last"`` or ``meta.needs_turn_mask``: the flawed turn 1 of a valid-correction pushback row), so
+    ``build_chat_mask_data.py`` masks every assistant turn but the final one. Declare it before :class:`FilterStep`."""
+
+    class_name: str = "TrainTurnsStep"
+
+
+@register
+class TrainTurnsStep(BaseStep):
+    config: TrainTurnsStepConfig
+
+    def apply(self, records: list, *, task, plan) -> list:
+        n = 0
+        for rec in records:
+            for row in rec.rows:
+                meta = row.setdefault("meta", {})
+                if meta.get("loss_turns") == "last" or meta.get("needs_turn_mask"):
+                    if meta.get("train_turns") != "last":
+                        meta["train_turns"] = "last"
+                        n += 1
+        if n:
+            print(f"[steps] {task.name}: train_turns=last on {n} rows", flush=True)
         return records
 
 

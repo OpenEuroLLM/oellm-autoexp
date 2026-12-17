@@ -111,6 +111,7 @@ tasks:
     weight: 0.5
     generator: {class_name: PushbackGenerator, invalid_ratio: 0.7, samples: 3, min_hold: 2, recheck: true}
     steps:
+      - {class_name: TrainTurnsStep}    # valid corrections: train only the final turn (not the flawed turn 1)
       - {class_name: FilterStep}
       - {class_name: VerifyStep, verifiers: [{type: pushback_hold, from_meta: {answer: reference, wrong: wrong}}]}
   - name: premise
