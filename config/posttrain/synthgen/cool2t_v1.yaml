@@ -137,4 +137,16 @@ tasks:
      generator: {class_name: ProblemsGenerator, domain: tool, runner: synth_container}}
 
 export:
-  name: synth_ds41_cool2t_v1   # chat_sft_v1/<block>/synth_ds41_cool2t_v1; steps: [] = the default pipeline
+  name: synth_ds41_cool2t_v1   # chat_sft_v1/<block>/synth_ds41_cool2t_v1
+  # the default pipeline + NearDupStep: MinHash near-dups of the teacher-WRITTEN prompts (tag spec: they exist only
+  # after generation) across tasks / shards and against the chat_sft_v1 prompt signatures of the pool build
+  # (cool2t_items.md §8.2; ~512 B per kept record in memory: ~23 GB for the ~45M spec records)
+  steps:
+    - {class_name: RecordStepsStep}
+    - {class_name: NearDupStep, tags: [spec], refs: ["${_vars.items}/_work/ref_*/cand/c*.sig.npy"], threshold: 0.8}
+    - {class_name: StatsStep}
+    - {class_name: ExportStep}
+    - {class_name: BuildMaskStep}
+    - {class_name: SpotStep}
+    - {class_name: ShardCheckStep}
+    - {class_name: NodeHourMetricStep}

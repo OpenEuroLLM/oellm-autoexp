@@ -606,6 +606,66 @@ class ShardCheckStep(BaseStep):
 
 
 @dataclass(kw_only=True)
+class NearDupStepConfig(ConfigInterface):
+    """MinHash near-dup removal of the kept records' prompts (``synthgen/neardup.py``: the item-pool signatures of
+    ``cool2t_items.py``) across the selected tasks -- each task's file holds its merged shards, so the pass spans
+    shards -- and against reference signatures (``refs``: globs of the pool builder's ``.sig.npy`` files, e.g. the
+    chat_sft_v1 prompts ``_work/ref_*/c*.sig.npy``, or jsonl(.gz) prompt files). Writes ``<records>.dedup.jsonl``
+    (dropped: ``near_dup``, ``meta.near_dup = {of, via}``) and points the later steps at it. Declare it after
+    ``RecordStepsStep`` and before ``StatsStep`` / ``ExportStep``.
+
+    Tasks: ``tasks`` (names, in priority order) and / or every task with one of ``tags`` (plan order). ``workers``
+    0 = the export's ``--workers``. Memory: 512 B of signature per kept record (10M records = 5 GB)."""
+
+    class_name: str = "NearDupStep"
+    tasks: list[str] = field(default_factory=list)
+    tags: list[str] = field(default_factory=lambda: ["spec"])
+    refs: list[str] = field(default_factory=list)
+    threshold: float = 0.8
+    workers: int = 0
+
+
+@register
+class NearDupStep(BaseStep):
+    config: NearDupStepConfig
+    scope = "plan"
+
+    def validate(self) -> None:
+        if not 0.0 < self.config.threshold <= 1.0:
+            raise ValueError("NearDupStep.threshold must be in (0, 1]")
+
+    def selected(self, ctx: ExportContext) -> list:
+        c = self.config
+        by_name = {t.name: t for t in ctx.tasks if t.name in ctx.records}
+        names = [n for n in c.tasks if n in by_name]
+        names += [t.name for t in ctx.tasks if t.name in by_name and t.name not in names
+                  and set(c.tags) & set(t.tags or [])]
+        return [by_name[n] for n in names]
+
+    def run(self, ctx: ExportContext) -> None:
+        from .neardup import neardup_plan, rewrite
+
+        tasks = self.selected(ctx)
+        if not tasks:
+            return
+        if ctx.dry_run:
+            print(f"[export] near-dup over {[t.name for t in tasks]} (dry run: skipped)", flush=True)
+            return
+        files = {t.name: Path(ctx.records[t.name]) for t in tasks}
+        drops, summary = neardup_plan(files, self.config.refs, self.config.threshold,
+                                      int(self.config.workers or ctx.workers))
+        for name, src in files.items():
+            dst = src.with_suffix(".dedup.jsonl")
+            rewrite(src, dst, drops[name])
+            ctx.records[name] = dst
+            ctx.report.setdefault("tasks", {}).setdefault(name, {})["near_dup"] = {
+                "records": summary["records"].get(name), "dropped": summary["dropped"].get(name, 0),
+                "dropped_vs_ref": summary.get("dropped_vs_ref", {}).get(name, 0)}
+        ctx.report["near_dup"] = summary
+        print(f"[export] near-dup: {json.dumps(summary)}", flush=True)
+
+
+@dataclass(kw_only=True)
 class NodeHourMetricStepConfig(ConfigInterface):
     """Kept (loss) tokens per part and node-hour of its segments (``_runs/segments/part<X>.jsonl``)."""
 
