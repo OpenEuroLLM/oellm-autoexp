@@ -16,16 +16,18 @@ bf16: true
 swiglu: true
 attention_softmax_in_fp32: false
 add_bias_linear: false
+use_flash_attn: true
 
 # FUSED KERNELS
 masked_softmax_fusion: false
 gradient_accumulation_fusion: false
+cross_entropy_loss_fusion: true
 
 # EMBEDDINGS
 position_embedding_type: "rope"
-rotary_base: 100000
+rotary_base: 10000
 rotary_percent: 1.0
-untie_embeddings_and_output_weights: true
+untie_embeddings_and_output_weights: false
 
 # NORMALIZATION
 normalization: "RMSNorm"
@@ -59,7 +61,6 @@ lr_decay_iters: ${.train_iters}
 lr_wsd_decay_iters: "${oc.eval:'${.train_iters}//5'}"
 clip_grad: 1.0
 weight_decay: 0.1
-dataloader_type: single
 
 # Saving, evaluation, and logging
 ckpt_format: torch_dist
