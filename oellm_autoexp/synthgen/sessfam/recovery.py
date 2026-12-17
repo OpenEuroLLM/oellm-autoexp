@@ -30,15 +30,17 @@ from .common import drop_record, finish, usage_tool_format
 GEN = "sess_recovery"
 
 PLAN_PART = """
-7. <plan_request>one complete message from the user that contains every fact needed (names, ids, dates, choices),
-   so the whole job can be planned and executed without asking anything</plan_request>"""
+8. <plan_request>one complete message from the user that contains every fact needed (names, ids, dates and the
+   concrete choice, e.g. the exact slot / item id rather than "the cheapest one"), gives any confirmation the policy
+   requires up front, and asks for the job to be done in one go -- so the whole job can be planned as a fixed
+   sequence of calls without seeing any results</plan_request>"""
 
 PLAN_INSTRUCTION = (
     "Please don't call any tools right now. Write out the full sequence of API calls that gets this done; it will be "
     "run later exactly as written, and you won't see any results in between. Put it inside <plan></plan> as a JSON "
     "array of {\"tool\": ..., \"args\": {...}} objects. When a call needs a value returned by an earlier call, write "
     "the string \"$N.field\" (N = the 1-based position of that earlier call; use dots for nested fields). Use only "
-    "the tools you have.")
+    "the tools you have. Everything in my request is confirmed and authorized, so include every step.")
 
 REPAIR = ("The plan was executed and stopped at step {k} ({tool}): {error}\nSteps 1-{done} were executed with these "
           "results:\n{log}\n\nPlease write a plan for the remaining work only, in the same format (number the new steps "
@@ -197,6 +199,7 @@ async def run_planning(d, item: Mapping, ctx, cfg, kind: str, design_usage: Mapp
             if kind == "plan_repair":
                 writes = [i for i, s in enumerate(plan) if not next((t["read_only"] for t in d.tools
                                                                     if t["name"] == s["tool"]), True)]
+                writes = writes or ([len(plan) - 1] if len(plan) >= 2 else [])
                 repair_at = writes[stable_hash(item["id"], "repair") % len(writes)] if writes else None
                 if repair_at is None:
                     reasons.append("no_task:repair")
