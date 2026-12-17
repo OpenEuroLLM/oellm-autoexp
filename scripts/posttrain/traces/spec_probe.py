@@ -45,6 +45,10 @@ ASSUMED = {
     "regen": {"kept_rate": 0.8, "kept_per_item": 1098, "gen_per_kept": 1.61},
 }
 WRITER_DROPS = {"prompt_write_failed", "prompt_too_long", "prompt_lang", "lang_unchecked"}
+# a single-turn prompt that refers to a conversation that does not exist ("following up on our earlier chat")
+PRIOR = re.compile(r"(earlier|previous|last) (chat|conversation|message|answer|time)|following up|as (we|you) "
+                   r"(discussed|suggested|mentioned)|you (suggested|told me|said) (last|earlier|before)", re.I)
+SELF_INTRO = re.compile(r"\b(i'm|i am|as) (a|an) [a-z-]+", re.I)
 REFUSAL = re.compile(r"^\W*(i\s*(?:'m|am)\s*(?:sorry|unable|not able)|i\s*(?:can(?:'|no)t|cannot|won't|will not)|"
                      r"sorry|as an ai|unfortunately,? i)", re.I)
 
@@ -205,6 +209,8 @@ def diversity(texts: list[str]) -> dict:
     out["tfidf_cos_p99"] = round(float(np.quantile(cos, 0.99)), 3)
     openers = collections.Counter(" ".join(_words(t)[:3]) for t in texts)
     out["top_openers"] = openers.most_common(5)
+    out["prior_context_refs"] = sum(bool(PRIOR.search(t)) for t in texts)
+    out["self_intro_share"] = round(sum(bool(SELF_INTRO.search(t[:200])) for t in texts) / n, 3)
     out["top_opener_share"] = round(openers.most_common(1)[0][1] / n, 3)
     return out
 
@@ -234,7 +240,9 @@ def cmd_analyze(a) -> int:
         print("tokenizer unavailable, chars/4:", e, file=sys.stderr)
 
     def count(s):
-        return len(tok(s, add_special_tokens=False)["input_ids"]) if tok and s else max(1, len(s or "") // 4)
+        if not s:
+            return 0
+        return len(tok(s, add_special_tokens=False)["input_ids"]) if tok else max(1, len(s) // 4)
 
     plan = sp.load_plan(a.plan, a.override or [])
     files = task_files(plan)
@@ -323,7 +331,8 @@ def cmd_analyze(a) -> int:
 def markdown(rep: dict) -> str:
     lines = ["| task | mode | items | writer yield | answer yield | kept rate (assumed) | kept tok / item (assumed) "
              "| gen / kept (assumed) | writer tok / item | GPU-h / 1B kept | prompt tok p50 | distinct-2 | "
-             "MinHash J mean / pairs >= 0.5 | top opener share | top drops |", "|" + "---|" * 15]
+             "MinHash J mean / pairs >= 0.5 | top opener share | self-intro share | prior-chat refs | top drops |",
+             "|" + "---|" * 17]
     for name, r in rep["tasks"].items():
         a = r.get("assumed") or {}
         d = r["diversity"]
@@ -334,13 +343,14 @@ def markdown(rep: dict) -> str:
             f"({a.get('kept_per_item', '-')}) | {r['generated_per_kept_token']} ({a.get('gen_per_kept', '-')}) | "
             f"{r['writer_completion_tokens_per_item']} | {r['gpuh_per_1b_kept_tokens']} | {r['prompt_tokens_p50']} | "
             f"{d.get('distinct_2')} | {d.get('minhash_jaccard_mean')} / {d.get('pairs_ge_0.5')} | "
-            f"{d.get('top_opener_share')} | {drops} |")
+            f"{d.get('top_opener_share')} | {d.get('self_intro_share')} | {d.get('prior_context_refs')} | {drops} |")
     if rep.get("human_baseline"):
-        lines += ["", "| human baseline | n | distinct-2 | MinHash J mean / pairs >= 0.5 | top opener share |",
-                  "|---|---|---|---|---|"]
+        lines += ["", "| human baseline | n | distinct-2 | MinHash J mean / pairs >= 0.5 | top opener share | "
+                  "self-intro share | prior-chat refs |", "|---|---|---|---|---|---|---|"]
         for name, d in rep["human_baseline"].items():
             lines.append(f"| {name} | {d.get('n')} | {d.get('distinct_2')} | {d.get('minhash_jaccard_mean')} / "
-                         f"{d.get('pairs_ge_0.5')} | {d.get('top_opener_share')} |")
+                         f"{d.get('pairs_ge_0.5')} | {d.get('top_opener_share')} | {d.get('self_intro_share')} | "
+                         f"{d.get('prior_context_refs')} |")
     return "\n".join(lines) + "\n"
 
 
