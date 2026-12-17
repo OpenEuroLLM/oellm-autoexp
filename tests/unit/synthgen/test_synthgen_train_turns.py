@@ -32,3 +32,12 @@ def test_train_turns_step_keeps_valid_corrections(tmp_path):
     # without TrainTurnsStep the FilterStep still drops it
     plan.tasks[0].steps = plan.tasks[0].steps[1:]
     assert [r.keep for r in sp.run_record_steps(plan, plan.tasks[0])] == [False, True]
+
+
+def test_latex_survives_json_answers():
+    """12-17 probe: a JSON-wrapped flawed solution lost \\boxed / \\frac to JSON escapes (11 of 20 valid corrections
+    dropped); the flawed turn is plain text now and wrong answers are unescaped."""
+    from oellm_autoexp.synthgen.generators.behaviour import unescape_latex
+
+    raw = json.loads(r'{"w": "\frac{1}{2} \times \boxed{3} \neq \right)"}')["w"]
+    assert unescape_latex(raw) == r"\frac{1}{2} \times \boxed{3} \neq \right)"

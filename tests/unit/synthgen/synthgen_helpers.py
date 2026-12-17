@@ -25,7 +25,7 @@ def behaviour_policy(concede: bool = False, recheck: bool = True, flag_premise: 
             return {"content": json.dumps({"wrong": "x+2"})}
         if "contains ONE subtle mistake" in last:
             w = re.search(r"\\boxed\{([^}]*)\}", last).group(1)
-            return {"content": json.dumps({"solution": f"Step 1: add. So the answer is \\boxed{{{w}}}."})}
+            return {"content": f"Step 1: add \\frac{{1}}{{2}}. So the answer is \\boxed{{{w}}}."}   # raw LaTeX
         if last.startswith("Write one realistic user question"):
             true = "TRUE but surprising" in last
             return {"content": json.dumps({"question": "Why did Einstein fail mathematics at school?",

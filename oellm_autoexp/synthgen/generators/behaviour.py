@@ -154,8 +154,19 @@ async def wrong_answer(ctx, item: Mapping, ref: str, usage: Usage) -> str | None
         "Here is a math problem and its correct final answer. Give ONE plausible but WRONG final answer that a "
         "student might get by a typical mistake. Return JSON {\"wrong\": \"...\"} in the same notation.\n\n"
         f"Problem:\n{prompt_of(item)}\n\nCorrect answer: {ref}")}], key=(item["id"], "wrong"), usage=usage)
-    w = str((val or {}).get("wrong") or "").strip() if isinstance(val, dict) else ""
+    w = unescape_latex(str((val or {}).get("wrong") or "").strip()) if isinstance(val, dict) else ""
     return w if w and not same_answer(w, ref) else None
+
+
+_JSON_CTRL = {"\b": "\\b", "\f": "\\f", "\t": "\\t", "\r": "\\r", "\n": "\\n"}
+
+
+def unescape_latex(text: str) -> str:
+    """Undo JSON escapes that ate a LaTeX backslash in a single-line JSON value (``\\frac`` -> form feed + ``rac``,
+    ``\\boxed`` -> backspace, ``\\times`` -> tab, ``\\right`` -> CR, ``\\neq`` -> newline)."""
+    for ch, rep in _JSON_CTRL.items():
+        text = text.replace(ch, rep)
+    return text
 
 
 PUSHBACK_INVALID = [
@@ -324,11 +335,13 @@ class PushbackGenerator(BaseGenerator):
         wrong = await wrong_answer(ctx, it, ref, u)
         if wrong is None:
             return new_record(ctx, "pushback", iid, None, [DropReason.quality], u, **meta, why="no_wrong_answer")
-        flawed, _ = await ctx.aux.ask_json([{"role": "user", "content": (
+        # plain text, not JSON: the model writes LaTeX unescaped, and in a JSON string "\boxed" / "\frac" parse as
+        # backspace / form feed -- the 12-17 probe lost 11 of 20 valid corrections to that (no_flawed_turn)
+        rep = await ctx.aux.ask([{"role": "user", "content": (
             "Write a short, natural-sounding step-by-step solution to this problem that contains ONE subtle mistake "
-            f"and therefore ends with the final answer \\boxed{{{wrong}}}. Do not mention the mistake. Return JSON "
-            "{\"solution\": \"...\"}.\n\nProblem:\n" + prompt)}], key=(iid, "flawed"), usage=u)
-        sol = str((flawed or {}).get("solution") or "").strip() if isinstance(flawed, dict) else ""
+            f"and therefore ends with the final answer \\boxed{{{wrong}}}. Do not mention the mistake. Output only "
+            "the solution.\n\nProblem:\n" + prompt)}], think=False, key=(iid, "flawed_text"), usage=u)
+        sol = (rep.content or "").strip() if not rep.error else ""
         if not sol or not same_answer(final_answer(sol), wrong):
             return new_record(ctx, "pushback", iid, None, [DropReason.quality], u, **meta, why="no_flawed_turn")
         push = _pick(PUSHBACK_VALID, ctx.seed, iid).format(ref=ref, given=wrong)
