@@ -19,7 +19,7 @@ aux:
 
 job:
   name: ditty_4b_lumi
-  base_output_dir: /flash/project_462001516/users/villekom/ditty/${.name}
+  base_output_dir: /flash/project_462001516/users/${oc.env:USER}/ditty/${.name}
   # A clean exit at a wall-time boundary is not the end of training.
   finish_condition:
     class_name: ShellCommandCondition

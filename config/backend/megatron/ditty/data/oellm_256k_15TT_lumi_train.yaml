@@ -5,11 +5,11 @@ split: '998,2,0'
 
 # Data paths
 data_args_path: /scratch/project_465002530/users/vitiugin/datamix/flag-mix-decont-lumi.txt
-data_cache_path: /scratch/project_462001516/users/dianaonutu/cache/MEGATRON_262k_sonata/
+data_cache_path: /flash/project_462001516/users/${oc.env:USER}/cache/MEGATRON_262k_sonata/
 
 # Tokenizer
 tokenizer_type: HuggingFaceTokenizer
-tokenizer_model: /scratch/project_465002530/cache/hub/models--openeurollm--tokenizer-256k/snapshots/ac1ce776f8a78fc7aa96dfc91ffc1ae6966b2fa1
+tokenizer_model: /scratch/project_465002530/cache/huggingface/hub/models--openeurollm--tokenizer-256k/snapshots/c4e908629f1355e327acfb54ac262e28211060a6  # Hash is the same as main revision (branch) from openeurollm/tokenizer-256k as of 17.12.2026
 
 seq_length: 4096
 dataloader_type: single

@@ -39,7 +39,7 @@ hidden_dropout: 0.0
 # Distributed arguments
 tensor_model_parallel_size: 1
 pipeline_model_parallel_size: 1
-sequence_parallel: true             # TODO: Do we need seq parallel without TP?
+sequence_parallel: false             # TODO: Do we need seq parallel without TP?
 use_distributed_optimizer: true
 distributed_timeout_minutes: 30     # TODO: Tune this
 
@@ -72,10 +72,12 @@ eval_interval: 2000
 eval_iters: 100
 
 tensorboard_dir: ${job.base_output_dir}/tensorboard
-wandb_project: multilingual-prediction
-wandb_exp_name: ${job.name}
-wandb_save_dir: ${job.base_output_dir}
 log_interval: 1
 log_throughput: true
 log_progress: true
 tensorboard_queue_size: 1000    # What does this even do?
+
+# Commented these out untill we decide on a shared wandb project - Ville
+#wandb_project: multilingual-prediction
+#wandb_exp_name: ${job.name}
+wandb_save_dir: ${job.base_output_dir}

@@ -17,8 +17,12 @@ job:
 backend:
   env:
     WANDB_MODE: offline
+    NVTE_USE_RMSNORM_TRITON: "1"
+    CUDA_DEVICE_MAX_CONNECTIONS : "1" # Use this only if TP is enabled
   megatron:
     # Provisional LR for this test only; the production config requires a value.
+    global_batch_size: 8
+    micro_batch_size: 2
     lr: 0.0006
     mock_data: true
     data_args_path: null
@@ -30,12 +34,13 @@ backend:
     eval_iters: 1
     exit_signal_handler: false
     exit_duration_in_mins: null
-
+    tensor_model_parallel_size: 2
+    sequence_parallel: true
     data_cache_path: /flash/project_462001516/users/${oc.env:USER}/cache/MEGATRON_262k_sonata/
 
 slurm:
   sbatch:
-    nodes: 4
+    nodes: 1
     partition: dev-g
     time: "00:45:00"
     signal: null
