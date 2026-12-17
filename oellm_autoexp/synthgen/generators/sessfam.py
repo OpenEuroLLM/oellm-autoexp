@@ -24,16 +24,17 @@ from . import BaseGenerator, GeneratorConfig
 
 @dataclass(kw_only=True)
 class SessionFamilyConfig(GeneratorConfig):
-    """Common options. ``design_think``: the designer thinks (better code, more tokens); ``sandbox``: SandboxConfig
+    """Common options. ``design_think``: the designer thinks (off by default: with thinking DS-V4.1-Flash spent >= 24k tokens per
+    design and hit the limit in the probe; the sandbox validation + repair turn catch broken code instead); ``sandbox``: SandboxConfig
     overrides for validation and the episode (``workspace_root`` node-local on MN5); ``env``: env_followups.EnvConfig
     overrides of the solve loop; ``repair_rounds``: design repair turns (the validation failure goes back to
     the designer); ``heldout``: capeval held-out signatures (cool2t_items ``_heldout/sigs.json`` or
     the capeval directory), None = no exclusion."""
 
     runner: str = "tool"
-    design_think: bool = True
-    design_max_tokens: int = 24000
-    repair_rounds: int = 1
+    design_think: bool = False
+    design_max_tokens: int = 16000
+    repair_rounds: int = 2
     sandbox: dict[str, Any] = field(default_factory=dict)
     env: dict[str, Any] = field(default_factory=dict)
     heldout: str | None = None

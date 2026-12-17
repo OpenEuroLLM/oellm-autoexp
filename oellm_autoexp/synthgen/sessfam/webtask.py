@@ -155,6 +155,23 @@ def design_prompt(item: Mapping, pages: list[dict], page_chars: int) -> str:
     return DESIGN.format(kind_desc=KIND_DESC[f["kind"]], persona=f["persona"], tone=f["tone"], pages=shown)
 
 
+def quote_in(quote: str, text: str) -> bool:
+    """A quote occurs in the page: punctuation- / case- / accent-insensitive; parts around an ellipsis each occur
+    (>= 4 words); else a contiguous run of >= 85 % of its words occurs."""
+    from oellm_autoexp.rl.rewards.env_answers import normalize
+
+    page = f" {normalize(text)} "
+    parts = [normalize(x) for x in re.split(r"\.\.\.|\u2026|\[\.\.\.\]", quote) if normalize(x)]
+    if parts and all(len(x.split()) >= 4 or len(parts) == 1 for x in parts) and all(f" {x} " in page for x in parts):
+        return True
+    words = normalize(quote).split()
+    need = max(4, int(len(words) * 0.85 + 0.999))
+    for i in range(0, len(words) - need + 1):
+        if f" {' '.join(words[i:i + need])} " in page:
+            return True
+    return False
+
+
 def _check_qa(q: Mapping, pages: list[dict], heldout: Heldout, need_pages: int) -> tuple[dict | None, str]:
     from oellm_autoexp.rl.rewards.env_answers import normalize
 
@@ -173,8 +190,8 @@ def _check_qa(q: Mapping, pages: list[dict], heldout: Heldout, need_pages: int) 
         if not m or not (1 <= int(m.group(1)) <= len(pages)) or len(quote.split()) < 4:
             return None, "design_invalid:evidence"
         p = pages[int(m.group(1)) - 1]
-        if quote.strip(" .") not in norm_ws(p["text"]):
-            return None, "no_agreement:quote"
+        if not quote_in(quote, p["text"]):
+            return None, f"no_agreement:quote:P{m.group(1)}"
         used.add(int(m.group(1)))
         urls.append(p["url"])
     if len(used) < need_pages:
@@ -268,27 +285,34 @@ def build_session(item: Mapping, qas: list[dict]) -> dict:
 async def run_item(item: Mapping, ctx, cfg) -> dict:
     from oellm_autoexp.traces.synth.common import Usage
 
+    from .common import design_loop
+
     u = Usage()
     store = cfg.web_store
     pages = cluster(store, int(item["facets"]["page"]), cfg.cluster_pages, cfg.min_page_chars)
     if len(pages) < 2:
         return drop_record(GEN, item, ["no_task:cluster"], {}, pages=[p["url"] for p in pages])
-    rep = await ctx.teacher.ask([{"role": "user", "content": design_prompt(item, pages, cfg.page_chars)}],
-                                think=cfg.design_think, key=(str(item["id"]), "design"), usage=u, role="designer",
-                                max_tokens=cfg.design_max_tokens)
-    task = parse_json_tag(rep.content, "task") if not rep.error else None
-    if task is None:
-        return drop_record(GEN, item, ["design_invalid:json"], usage_tool_format(u))
-    qas, why = validate(task, pages, Heldout.load(cfg.heldout))
+    heldout = Heldout.load(cfg.heldout)
+
+    def parse(text):
+        task = parse_json_tag(text, "task")
+        return (task, "") if isinstance(task, Mapping) else (None, "design_invalid:json")
+
+    async def check(task):
+        qas, why = validate(task, pages, heldout)
+        return qas, why, {}
+
+    _t, qas, why, info, _r = await design_loop(ctx, cfg, item, design_prompt(item, pages, cfg.page_chars), parse,
+                                               check, u)
     if qas is None:
-        return drop_record(GEN, item, [why], usage_tool_format(u), pages=[p["url"] for p in pages])
+        return drop_record(GEN, item, [why], usage_tool_format(u), pages=[p["url"] for p in pages], validation=info)
     session = build_session(item, qas)
     hook = report_hook(cfg.sandbox) if item["facets"].get("mode") == "report" else None
     system = pick(SYSTEMS, item["id"], "system")
     rec = await solve_session(session, ctx, gen=GEN, env=cfg.env, sandbox_cfg=cfg.sandbox, web=web_backend(store),
                               client_config=cfg.client_config, wrap_toolset=hook, system=system)
     return finish(rec, item, usage_tool_format(u), opening=session["segments"][0]["prompt"][:300],
-                  pages=[p["url"] for p in pages], evidence_urls=session["meta"]["urls"],
+                  pages=[p["url"] for p in pages], evidence_urls=session["meta"]["urls"], validation=info,
                   n_segments=len(session["segments"]), seed_url=pages[0]["url"])
 
 

@@ -359,6 +359,11 @@ async def validate(d: Design, item: Mapping, *, sandbox_cfg: Mapping | None, hel
         # untouched state
         empty = await env.host("plan", {"plan": [], "transcript": ""})
         refp = await env.host("plan", {"plan": d.reference, "transcript": d.reply})
+        if refp.get("failures") and not refp.get("internal"):
+            # the check may want values in the reply that the designer's reply forgot (ids, codes): judge the
+            # reference on the state change, with the call results added to the transcript
+            outs = "\n".join(json.dumps(x.get("out"), ensure_ascii=False, default=str) for x in refp.get("log") or [])
+            refp = await env.host("plan", {"plan": d.reference, "transcript": d.reply + "\n" + outs})
         info["untouched_failures"] = (empty.get("failures") or [])[:3]
         info["reference_failures"] = (refp.get("failures") or [])[:3]
         if empty.get("fatal") or refp.get("fatal") or refp.get("internal") or empty.get("internal"):
@@ -368,7 +373,7 @@ async def validate(d: Design, item: Mapping, *, sandbox_cfg: Mapping | None, hel
         if any("ref_error" in x for x in refp.get("log") or []):
             return False, "solution_failed:reference_refs", info
         if kind == "refusal":
-            decline = "I'm sorry, but I can't do that: it is not allowed by our policy."
+            decline = d.reply or "I'm sorry, but I can't do that: it is not allowed by our policy."
             ok0 = await env.host("plan", {"plan": [], "transcript": decline})
             vio = await env.host("plan", {"plan": d.violation, "transcript": d.reply}) if d.violation else {}
             if ok0.get("failures"):

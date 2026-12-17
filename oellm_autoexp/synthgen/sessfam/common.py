@@ -16,7 +16,7 @@ from oellm_autoexp.traces.schema import stable_hash
 
 # ------------------------------------------------------------------------------------------------ parsing
 
-_FILE = re.compile(r'<file\s+(?:name|path)\s*=\s*"([^"]+)"\s*>[ \t]*\n?(.*?)</file>', re.S)
+_FILE = re.compile(r'<file\s+(?:name|path)\s*=\s*["\']?([^"\'>\s]+)["\']?\s*>[ \t]*\n?(.*?)</file>', re.S)
 _FENCE_ONLY = re.compile(r"^\s*```[\w+-]*\s*\n(.*?)\n```\s*$", re.S)
 
 
@@ -314,6 +314,8 @@ def finish(rec: dict, item: Mapping, design_usage: Mapping, **meta) -> dict:
 REPAIR = ("The automatic check of your design failed: {problem}\n\nFix the problem and return the COMPLETE corrected "
           "design again, in exactly the same format (all parts, not only the changed ones).")
 UNREPAIRABLE = ("hidden_heldout", "design_invalid:length", "design_invalid:request", "no_task:cluster")
+QUOTE_HINT = ("an evidence quote is not a verbatim fragment of the page it names; copy quotes character by character "
+              "from the page text shown")
 
 
 def describe_problem(why: str, info: Mapping | None) -> str:
@@ -331,7 +333,10 @@ def describe_problem(why: str, info: Mapping | None) -> str:
         "trivial_feature": "the feature tests already pass on the base code; they must test the new feature",
         "few_cases": "the hidden test suite is too small",
         "no_task:bug": "no bug candidate breaks a hidden test; write a bug that a hidden test detects",
-    }.get(why.split(":")[0] if why.startswith("trivial") else why, "")
+        "no_agreement": QUOTE_HINT,
+        "trivial_single_page": "the main question must need facts from at least two different pages",
+    }.get(why if why in ("trivial_single_page",) else why.split(":")[0] if why.startswith(("trivial", "no_agreement"))
+          else why, "")
     return f"{why}{(' -- ' + hint) if hint else ''}" + ("\n" + "\n".join(extra) if extra else "")
 
 
@@ -350,6 +355,9 @@ async def design_loop(ctx, cfg, item: Mapping, prompt: str, parse, validate, u) 
             return None, None, "design_invalid:" + ("length" if not rep.error else "request"), info, r
         d, why = parse(rep.content)
         info = {}
+        if d is None:
+            info["raw_head"] = (rep.content or "")[:600]
+            info["raw_tail"] = (rep.content or "")[-300:]
         if d is not None:
             v, why, info = await validate(d)
             if v is not None:

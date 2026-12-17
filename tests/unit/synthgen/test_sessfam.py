@@ -550,7 +550,8 @@ def test_web_task_cluster_validate_solve(tmp_path, fake_server):
                         {"page": "P2", "quote": "It rises in the Kalt Mountains"}]}
     from oellm_autoexp.synthgen.sessfam.common import Heldout
 
-    assert wt.validate(bad, pages, Heldout())[1] == "no_agreement:quote"
+    assert wt.validate(bad, pages, Heldout())[1] == "no_agreement:quote:P1"
+    assert wt.quote_in("the lake is fed by the Brisa River ...  It is popular with anglers", pages[0]["text"])
     hd = Heldout(urls={pages[0]["url"], pages[1]["url"], pages[2]["url"]})
     good = web_policy({"messages": [{"role": "user", "content": wt.design_prompt(
         {"facets": {"kind": "chain", "persona": "p", "tone": "t"}}, pages, 2000)}]})
