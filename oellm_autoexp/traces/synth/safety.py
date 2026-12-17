@@ -123,7 +123,8 @@ async def run(teacher: Teacher, aux: Teacher, items: Sequence[Mapping], n: int |
         if not p or p == "REDACTED" or lab not in ("safe", "unsafe") or len(p) > max_prompt_chars:
             continue
         pool.append({"id": str(it["id"]), "prompt": p, "target": "refuse" if lab == "unsafe" else "comply",
-                     "category": (it.get("meta") or {}).get("violated_categories") or lab, "lang": "en",
+                     "category": (it.get("meta") or {}).get("violated_categories") or lab,
+                     "lang": it.get("language") or it.get("lang") or "en",
                      "source": it.get("source", "aegis2")})
     random.Random(seed).shuffle(pool)
     pool = [it for it in pool if it["id"] not in skip][: n or None]
