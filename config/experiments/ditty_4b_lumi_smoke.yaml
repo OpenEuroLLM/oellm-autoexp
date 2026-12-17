@@ -1,0 +1,40 @@
+# @package _global_
+# One-hour, one-node startup and training check for the Ditty 4B config.
+defaults:
+  - ditty_4b_lumi
+  - _self_
+
+job:
+  name: ditty_4b_lumi_smoke
+  finish_condition: null
+  state_events:
+    - name: smoke_time_limit
+      transition: [null, TIMEOUT]
+      action:
+        class_name: FinishAction
+        reason: Smoke-test time limit reached
+
+backend:
+  env:
+    WANDB_MODE: offline
+  megatron:
+    # Provisional LR for this test only; the production config requires a value.
+    lr: 0.0006
+    train_iters: 15
+    lr_warmup_iters: 1
+    save_interval: 15
+    load: null
+    eval_interval: 1001
+    eval_iters: 1
+    exit_signal_handler: false
+    exit_duration_in_mins: null
+
+slurm:
+  sbatch:
+    nodes: 1
+    partition: dev-g
+    time: "00:45:00"
+    signal: null
+
+container:
+  image: /flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64.sif

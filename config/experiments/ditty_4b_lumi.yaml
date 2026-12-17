@@ -1,0 +1,75 @@
+# @package _global_
+# Ditty 4B production target on LUMI. Set the peak LR before submitting.
+defaults:
+  - /backend: megatron
+  - /container: lumi
+  - /slurm: lumi
+  - /job: default
+  - /sweep: none
+  - /backend/megatron: base
+  - /backend/megatron/ditty/models: qwen3_like_4b
+  - /backend/megatron/ditty/data: oellm_256k_15TT_lumi_train
+  - _self_
+
+index: 0
+stage: ""
+
+aux:
+  train_tokens: 15_000_000_000_000
+
+job:
+  name: ditty_4b_lumi
+  base_output_dir: /flash/project_462001516/users/villekom/ditty/${.name}
+  # A clean exit at a wall-time boundary is not the end of training.
+  finish_condition:
+    class_name: ShellCommandCondition
+    command: >-
+      grep -qE 'successfully saved checkpoint from iteration[[:space:]]+${backend.megatron.train_iters}[[:space:]]'
+      ${job.base_output_dir}/slurm-*.log 2>/dev/null
+  state_events:
+    - name: continue_after_clean_exit
+      transition: [null, COMPLETED]
+      condition:
+        class_name: NotCondition
+        condition:
+          class_name: ShellCommandCondition
+          command: >-
+            grep -qE 'successfully saved checkpoint from iteration[[:space:]]+${backend.megatron.train_iters}[[:space:]]'
+            ${job.base_output_dir}/slurm-*.log 2>/dev/null
+      action:
+        class_name: RestartAction
+        reason: Continue Ditty training from checkpoint
+    - name: continue_after_time_limit
+      transition: [null, TIMEOUT]
+      condition:
+        class_name: NotCondition
+        condition:
+          class_name: ShellCommandCondition
+          command: >-
+            grep -qE 'successfully saved checkpoint from iteration[[:space:]]+${backend.megatron.train_iters}[[:space:]]'
+            ${job.base_output_dir}/slurm-*.log 2>/dev/null
+      action:
+        class_name: RestartAction
+        reason: Continue Ditty training after time limit
+
+backend:
+  env:
+    TOKENIZERS_PARALLELISM: "false"
+    HF_HUB_OFFLINE: "1"
+    TRITON_HOME: /tmp/triton_cache
+  megatron:
+    # Supply the chosen peak LR before the production run.
+    lr: null
+    save: ${job.base_output_dir}/checkpoints
+    load: ${.save}
+    exit_signal_handler: true
+    exit_duration_in_mins: 2760
+    wandb_exp_name: ${job.name}
+
+slurm:
+  sbatch:
+    nodes: 256
+    partition: standard-g
+    account: project_465002530
+    time: "48:00:00"
+    signal: "TERM@1800"

@@ -1,0 +1,80 @@
+# @package backend.megatron
+
+# Qwen3 dense-like 2B model
+num_layers: 28
+hidden_size: 2048
+ffn_hidden_size: 6144
+num_attention_heads: 16
+group_query_attention: true
+num_query_groups: 8
+init_method_std: 0.02
+seq_length: 4096
+max_position_embeddings: 4096
+kv_channels: 128
+
+bf16: true
+swiglu: true
+attention_softmax_in_fp32: false
+add_bias_linear: false
+
+# FUSED KERNELS
+masked_softmax_fusion: false
+gradient_accumulation_fusion: false
+
+# EMBEDDINGS
+position_embedding_type: "rope"
+rotary_base: 100000
+rotary_percent: 1.0
+untie_embeddings_and_output_weights: true
+
+# NORMALIZATION
+normalization: "RMSNorm"
+norm_epsilon: 1.e-5 # rmsnorm epsilon
+qk_layernorm: True # enable qk-norm
+attention_dropout: 0.0
+hidden_dropout: 0.0
+
+# Distributed arguments
+tensor_model_parallel_size: 1
+pipeline_model_parallel_size: 1
+sequence_parallel: true             # TODO: Do we need seq parallel without TP?
+use_distributed_optimizer: true
+distributed_timeout_minutes: 30     # TODO: Tune this
+
+micro_batch_size: 1
+global_batch_size: 4096
+
+# Optimizer and token-budget WSD schedule
+optimizer: adam
+adam_beta1: 0.9
+adam_beta2: 0.95
+adam_eps: 1.0e-8
+lr: 0.0019
+min_lr: 0.0
+lr_decay_style: WSD
+lr_wsd_decay_style: linear
+lr_warmup_iters: 2000
+train_iters: "${oc.eval:'(${aux.train_tokens}+${.seq_length}*${.global_batch_size}-1)//(${.seq_length}*${.global_batch_size})'}"
+lr_decay_iters: ${.train_iters}
+lr_wsd_decay_iters: "${oc.eval:'${.train_iters}//5'}"
+clip_grad: 1.0
+weight_decay: 0.1
+dataloader_type: single
+
+# Saving, evaluation, and logging
+ckpt_format: torch_dist
+save: ${job.base_output_dir}
+load: null
+save_interval: 2000
+
+eval_interval: 2000
+eval_iters: 100
+
+tensorboard_dir: ${job.base_output_dir}/tensorboard
+wandb_project: multilingual-prediction
+wandb_exp_name: ${job.name}
+wandb_save_dir: ${job.base_output_dir}
+log_interval: 1
+log_throughput: true
+log_progress: true
+tensorboard_queue_size: 1000    # What does this even do?

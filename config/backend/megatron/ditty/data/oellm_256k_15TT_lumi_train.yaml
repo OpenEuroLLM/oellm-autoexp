@@ -1,0 +1,17 @@
+# @package backend.megatron
+# Dataset settings for Ditty training on LUMI
+max_position_embeddings: ${.seq_length}
+split: '998,2,0'
+
+# Data paths
+data_args_path: /scratch/project_465002530/users/vitiugin/datamix/flag-mix-decont-lumi.txt
+data_cache_path: /scratch/project_462001516/users/dianaonutu/cache/MEGATRON_262k_sonata/
+
+# Tokenizer
+tokenizer_type: HuggingFaceTokenizer
+tokenizer_model: /scratch/project_465002530/cache/hub/models--openeurollm--tokenizer-256k/snapshots/ac1ce776f8a78fc7aa96dfc91ffc1ae6966b2fa1
+
+seq_length: 4096
+dataloader_type: cyclic
+num_workers: 7                    # TODO: Tune this
+num_dataset_builder_threads: 7    # TODO: Tune this
