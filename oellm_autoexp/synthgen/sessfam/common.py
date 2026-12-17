@@ -1,0 +1,355 @@
+"""Shared pieces of the session families: design parsing, sandboxed execution of teacher code, the solve stage
+(``env_followups.run_env_session`` with the synthgen teachers), records, hygiene (held-out signatures)."""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+from oellm_autoexp.traces.schema import stable_hash
+
+# ------------------------------------------------------------------------------------------------ parsing
+
+_FILE = re.compile(r'<file\s+(?:name|path)\s*=\s*"([^"]+)"\s*>[ \t]*\n?(.*?)</file>', re.S)
+_FENCE_ONLY = re.compile(r"^\s*```[\w+-]*\s*\n(.*?)\n```\s*$", re.S)
+
+
+def parse_files(text: str) -> dict[str, str]:
+    """``<file name="a/b.py">...</file>`` blocks -> {path: text}; a block that is one fenced code block is unwrapped.
+    Later blocks with the same path win (a model that rewrites a file keeps the last version)."""
+    out: dict[str, str] = {}
+    for m in _FILE.finditer(text or ""):
+        path, body = m.group(1).strip(), m.group(2)
+        f = _FENCE_ONLY.match(body)
+        if f:
+            body = f.group(1) + "\n"
+        out[path] = body if body.endswith("\n") else body + "\n"
+    return out
+
+
+def parse_tag(text: str, tag: str) -> str | None:
+    """The content of the LAST ``<tag>...</tag>`` (outside file blocks), stripped; None if absent."""
+    t = _FILE.sub("", text or "")
+    ms = list(re.finditer(rf"<{tag}>\s*(.*?)\s*</{tag}>", t, re.S))
+    return ms[-1].group(1).strip() if ms else None
+
+
+def parse_json_tag(text: str, tag: str) -> Any:
+    from oellm_autoexp.traces.synth.common import parse_json
+
+    raw = parse_tag(text, tag)
+    return parse_json(raw) if raw is not None else None
+
+
+def safe_relpath(p: str) -> bool:
+    """A workspace-relative path without traversal / absolute / hidden-dir components."""
+    if not p or p.startswith(("/", "~")) or "\\" in p:
+        return False
+    parts = Path(p).parts
+    return all(x not in ("..", ".", "") and not x.startswith(".") for x in parts)
+
+
+def sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
+
+
+def norm_ws(text: str) -> str:
+    return " ".join((text or "").split()).casefold()
+
+
+# ------------------------------------------------------------------------------------------------ usage / records
+
+
+def usage_tool_format(u) -> dict:
+    """synth ``Usage`` (role -> prompt / completion / cached) -> the tool-record layout (role -> prompt_tokens /
+    completion_tokens / requests)."""
+    out: dict = {}
+    for role, d in (u.to_dict() if hasattr(u, "to_dict") else dict(u or {})).items():
+        out[role] = {"prompt_tokens": int(d.get("prompt", 0)), "completion_tokens": int(d.get("completion", 0)),
+                     "requests": int(d.get("requests", 1))}
+    return out
+
+
+def merge_usage(dst: dict, src: Mapping) -> dict:
+    for role, d in (src or {}).items():
+        acc = dst.setdefault(role, {})
+        for k, v in d.items():
+            acc[k] = int(acc.get(k, 0)) + int(v or 0)
+    return dst
+
+
+def drop_record(gen: str, item: Mapping, reasons: Sequence[str], usage: Mapping | None = None, **meta) -> dict:
+    return {"id": f"{item['id']}:{gen}", "item_id": str(item["id"]), "generator": gen, "keep": False,
+            "error": None, "drop_reasons": list(reasons), "usage": dict(usage or {}),
+            "meta": {"kind": gen, "family": gen, "facets": item.get("facets"), **meta}}
+
+
+# ------------------------------------------------------------------------------------------------ sandbox
+
+
+@dataclasses.dataclass
+class ExecOut:
+    ok: bool
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool
+    files: dict          # workspace snapshot after the command (path -> bytes; None = over max_file_bytes)
+
+    def text(self, path: str) -> str | None:
+        b = self.files.get(path)
+        try:
+            return b.decode("utf-8") if b is not None else None
+        except UnicodeDecodeError:
+            return None
+
+
+async def exec_files(files: Mapping[str, str], script: str, *, sandbox_cfg: Mapping | None = None,
+                     timeout: float = 60.0, snapshot: bool = True, max_file_bytes: int = 4 << 20) -> ExecOut:
+    """Write ``files`` into a fresh workspace, run ``script`` (bash) in the sandbox, snapshot, clean up. Teacher
+    code only ever runs here (never in-process)."""
+    from oellm_autoexp.rl.sandbox import Workspace, shared_sandbox
+
+    cfg = dict(sandbox_cfg or {})
+    cfg.setdefault("timeout_s", timeout)
+    cfg.setdefault("cpu_time_s", int(timeout))
+    sb = shared_sandbox(cfg)
+    ws = Workspace.create(cfg.get("workspace_root"), files=dict(files))
+    try:
+        res = await sb.run_bash(script, ws, timeout=timeout)
+        snap: dict = {}
+        if snapshot:
+            for p in ws.iter_files():
+                rel = p.relative_to(ws.root).as_posix()
+                if rel.startswith(".tmp/") or "__pycache__" in rel or not p.is_file() or p.is_symlink():
+                    continue
+                snap[rel] = p.read_bytes() if p.stat().st_size <= max_file_bytes else None
+    finally:
+        ws.cleanup()
+    return ExecOut(res.ok, res.returncode, res.stdout, res.stderr, res.timed_out, snap)
+
+
+# ------------------------------------------------------------------------------------------------ held-out hygiene
+
+
+@dataclasses.dataclass
+class Heldout:
+    """Signatures of the capeval held-out tool items that generated items must not reuse: file bodies
+    (sha256[:20] of bodies >= 64 bytes, not README; cool2t_items.py ``file_sigs``), normalized prompts, page URLs
+    (web / browser items) and names (tools / domains). ``load(path)``: the builder's distinguishing
+    ``_heldout/sigs.json`` ({"prompts", "files"[, "urls", "names"]}) or a capeval directory with
+    ``tool_heldout_*.jsonl`` (scanned here, all signatures). Empty = no exclusion (tests, local probes)."""
+
+    files: set = dataclasses.field(default_factory=set)
+    prompts: set = dataclasses.field(default_factory=set)
+    urls: set = dataclasses.field(default_factory=set)
+    names: set = dataclasses.field(default_factory=set)
+
+    @staticmethod
+    def file_sig(body: str | bytes) -> str:
+        b = body if isinstance(body, bytes) else body.encode("utf-8", "replace")
+        return hashlib.sha256(b).hexdigest()[:20]
+
+    @classmethod
+    def load(cls, path: str | None) -> "Heldout":
+        p = Path(os.path.expandvars(path)) if path else None
+        if p is None or not p.exists():
+            return cls()
+        if p.is_dir():
+            h = cls()
+            for f in sorted(p.glob("tool_heldout_*.jsonl")):
+                for line in f.read_text().splitlines():
+                    if line.strip():
+                        h._scan(json.loads(line))
+            return h
+        d = json.loads(p.read_text())
+        return cls(set(d.get("files") or []), {norm_ws(x) for x in d.get("prompts") or []},
+                   set(d.get("urls") or []), {str(n).casefold() for n in d.get("names") or []})
+
+    def _scan(self, obj) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k in ("prompt", "question") and isinstance(v, str) and len(v) >= 20:
+                    self.prompts.add(norm_ws(v))
+                elif k == "files" and isinstance(v, dict):
+                    for name, body in v.items():
+                        if isinstance(body, str) and len(body.encode()) >= 64 and \
+                                name.rsplit("/", 1)[-1] not in ("README.md", "README.txt"):
+                            self.files.add(self.file_sig(body))
+                elif isinstance(v, str) and v.startswith(("http://", "https://")):
+                    self.urls.add(v)
+                if isinstance(v, (dict, list)):
+                    self._scan(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                if isinstance(v, str) and v.startswith(("http://", "https://")):
+                    self.urls.add(v)
+                else:
+                    self._scan(v)
+
+    def __bool__(self) -> bool:
+        return bool(self.files or self.prompts or self.urls or self.names)
+
+    def hits(self, files: Mapping[str, str | bytes | None] = (), prompts: Sequence[str] = (),
+             urls: Sequence[str] = (), names: Sequence[str] = ()) -> list[str]:
+        out = []
+        for p, t in dict(files or {}).items():
+            if t and len(t) >= 64 and p.rsplit("/", 1)[-1] not in ("README.md", "README.txt") and \
+                    self.file_sig(t) in self.files:
+                out.append(f"file:{p}")
+        out += [f"prompt:{p[:40]}" for p in prompts if norm_ws(p) in self.prompts]
+        out += [f"url:{u}" for u in urls if u in self.urls]
+        out += [f"name:{n}" for n in names if str(n).casefold() in self.names]
+        return out
+
+
+# The capeval planning eval runs a mock project-management API (chatevals/agentic.py PL_TOOLS); generated planning /
+# API domains must not reuse it (blind_spots.md §3: our held-out env splits stay disjoint).
+PLANNING_EVAL_TOOLS = frozenset({"lookup_user", "lookup_project", "create_ticket", "assign_ticket", "add_label",
+                                 "set_due_date", "send_message"})
+PLANNING_EVAL_WORDS = ("project tracker", "project-management", "project management", "ticket tracker",
+                       "issue tracker")
+
+
+# ------------------------------------------------------------------------------------------------ solve stage
+
+SYSTEM_VARIANTS = (
+    None,   # = agentic.DEFAULT_TOOL_SYSTEM
+    "You are an assistant with access to a sandboxed workspace at /workspace and a set of tools. Inspect before you "
+    "act, use the tools to compute or check things instead of guessing, and answer when the request is done. When "
+    "the user asks for a short final answer, put it in <answer></answer> tags.",
+    "You help the user with tasks in their workspace (/workspace). Use the available tools to read files, run code "
+    "and verify results. Keep your final replies concise. Short answers go inside <answer></answer> tags.",
+    "You are a careful technical assistant. You can call tools to work in /workspace. If a tool call fails, read the "
+    "error, fix the cause and try again. Give the final answer without a tool call; if a short answer is requested, "
+    "wrap it in <answer></answer>.",
+    "Assistant for data and code work. Tools give you a shell, Python and file access in /workspace. Work step by "
+    "step, check intermediate results, and report what you found. Put requested short answers in "
+    "<answer></answer> tags.",
+)
+
+
+def pick(seq: Sequence, *key) -> Any:
+    return seq[stable_hash(*key) % len(seq)]
+
+
+def tool_teacher(teacher, client_config: str | None = None):
+    """A ``generate.TeacherConfig`` for the tool loop, from the synthgen teacher (``synth.common.Teacher``): the
+    client config's entry of that name (send_reasoning, repo, revision), else the teacher's own settings."""
+    from oellm_autoexp.traces.generate import TeacherConfig
+
+    from ..teacher import client_config as load_cc
+
+    entry: dict = {}
+    for path in [p for p in (client_config, "config/posttrain/traces/synth_v0.yaml") if p]:
+        for t in (load_cc(path).get("teachers") or []):
+            if t.get("name") == teacher.name:
+                entry = {k: v for k, v in t.items() if k != "serve"}
+                break
+        if entry:
+            break
+    model = getattr(teacher.client, "model", None) or entry.get("model") or "teacher"
+    return TeacherConfig(name=teacher.name, model=model, base_urls=list(entry.get("base_urls") or ["http://x"]),
+                         repo=entry.get("repo"), revision=entry.get("revision"), engine=entry.get("engine"),
+                         sampling=dict(teacher.sampling), extra_body=dict(teacher.extra_body),
+                         send_reasoning=bool(entry.get("send_reasoning", True)))
+
+
+def user_simulator(aux, max_tokens: int = 2048):
+    from oellm_autoexp.traces.user_sim import UserSimulator
+
+    body = dict(aux.extra_body)
+    for k, v in aux.think_off.items():
+        body[k] = {**body.get(k, {}), **v} if isinstance(v, dict) else v
+    return UserSimulator(aux.client, {"temperature": 0.8, "top_p": 0.95, "max_tokens": max_tokens}, body)
+
+
+async def solve_session(session: Mapping[str, Any], ctx, *, gen: str, env: Mapping | None = None,
+                        sandbox_cfg: Mapping | None = None, web=None, client_config: str | None = None,
+                        wrap_toolset: Callable | None = None, system: str | None = None) -> dict:
+    """The teacher (as the assistant) solves a session (tool_sessions.py layout) with real tools; every segment is
+    verified (``env_followups.run_env_session``). Returns the tool record (``generator`` = ``gen``)."""
+    from oellm_autoexp.traces.env_followups import EnvConfig, run_env_session
+
+    ecfg = EnvConfig.from_dict({"rephrase": False, "free_followup": 0.0, **dict(env or {})})
+    if system:
+        ecfg = dataclasses.replace(ecfg, system=system)
+    sb = dict(sandbox_cfg or {})
+    rec = await run_env_session(session, tool_teacher(ctx.teacher, client_config), ctx.teacher.client, ecfg,
+                                user_simulator(ctx.aux), sb, web, None, seed=int(ctx.seed),
+                                wrap_toolset=wrap_toolset)
+    rec["generator"] = gen
+    rec.setdefault("meta", {})["family"] = gen
+    rec["meta"]["kind"] = gen
+    return rec
+
+
+def finish(rec: dict, item: Mapping, design_usage: Mapping, **meta) -> dict:
+    """Attach the design cost and the facets to a solve record."""
+    merge_usage(rec.setdefault("usage", {}), design_usage)
+    m = rec.setdefault("meta", {})
+    m["facets"] = item.get("facets")
+    m.update(meta)
+    return rec
+
+
+# ------------------------------------------------------------------------------------------------ design loop
+
+REPAIR = ("The automatic check of your design failed: {problem}\n\nFix the problem and return the COMPLETE corrected "
+          "design again, in exactly the same format (all parts, not only the changed ones).")
+UNREPAIRABLE = ("hidden_heldout", "design_invalid:length", "design_invalid:request", "no_task:cluster")
+
+
+def describe_problem(why: str, info: Mapping | None) -> str:
+    info = dict(info or {})
+    extra = []
+    for k in ("stderr", "init", "internal", "schema", "arg_problem", "reference_failures", "untouched_failures",
+              "decline_failures", "feature_ref", "base", "trivial"):
+        if info.get(k):
+            extra.append(f"{k}: {str(info[k])[-900:]}")
+    hint = {
+        "trivial_answer": "an answer can be read directly from the data or the question; make the questions need "
+                          "a real computation over the cleaned data",
+        "trivial_check": "check() returns no failures for the UNCHANGED initial state with an empty transcript; it "
+                         "must check the state change the goal requires",
+        "trivial_feature": "the feature tests already pass on the base code; they must test the new feature",
+        "few_cases": "the hidden test suite is too small",
+        "no_task:bug": "no bug candidate breaks a hidden test; write a bug that a hidden test detects",
+    }.get(why.split(":")[0] if why.startswith("trivial") else why, "")
+    return f"{why}{(' -- ' + hint) if hint else ''}" + ("\n" + "\n".join(extra) if extra else "")
+
+
+async def design_loop(ctx, cfg, item: Mapping, prompt: str, parse, validate, u) -> tuple[Any, Any, str, dict, int]:
+    """Teacher design + sandbox validation, with ``cfg.repair_rounds`` repair turns (the failure is sent back).
+    ``parse(text) -> (design | None, why)``, ``validate(design) -> (result | None, why, info)`` (async).
+    Returns (design, result, why, info, rounds used)."""
+    msgs = [{"role": "user", "content": prompt}]
+    info: dict = {}
+    why = ""
+    rounds = int(getattr(cfg, "repair_rounds", 0))
+    for r in range(rounds + 1):
+        rep = await ctx.teacher.ask(msgs, think=cfg.design_think, key=(str(item["id"]), "design", r), usage=u,
+                                    role="designer", max_tokens=cfg.design_max_tokens)
+        if rep.error or rep.finish_reason == "length":
+            return None, None, "design_invalid:" + ("length" if not rep.error else "request"), info, r
+        d, why = parse(rep.content)
+        info = {}
+        if d is not None:
+            v, why, info = await validate(d)
+            if v is not None:
+                return d, v, "", {**info, "repair_rounds": r}, r
+        if r >= rounds or why in UNREPAIRABLE:
+            break
+        msgs = msgs + [{"role": "assistant", "content": rep.content},
+                       {"role": "user", "content": REPAIR.format(problem=describe_problem(why, info))}]
+    return None, None, why, {**info, "repair_rounds": r}, r
+
+
+__all__ = ["parse_files", "parse_tag", "parse_json_tag", "safe_relpath", "exec_files", "ExecOut", "Heldout",
+           "solve_session", "tool_teacher", "user_simulator", "drop_record", "usage_tool_format", "merge_usage",
+           "SYSTEM_VARIANTS", "pick", "finish", "design_loop", "PLANNING_EVAL_TOOLS", "PLANNING_EVAL_WORDS", "sha", "norm_ws"]

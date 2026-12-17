@@ -1,0 +1,191 @@
+# Facets of the teacher-designed tool-session families (oellm_autoexp/synthgen/sessfam/facets.py, FacetSource).
+# Item k of a family = one draw per facet (seeded by pool seed, family, k, facet). Personas (role x trait x age) and
+# everyday domains / topics come from the spec taxonomy (`base`). docs/nucleus_hybrid_posttraining/session_families.md.
+base: config/posttrain/synthgen/items/spec_taxonomy_v1.yaml
+
+software_domains:
+  developer tooling: [log parsing, config file loading, semantic version comparison, changelog generation, dependency graph resolution, command-line argument helpers, diff summaries, file globbing rules, code metrics, environment variable handling, template rendering, retry and backoff helpers]
+  data processing: [CSV cleaning, unit conversion, time series resampling, deduplication of records, schema validation, data anonymization, histogram binning, moving averages, outlier detection, table joins, pivot tables, text normalization]
+  business logic: [invoice totals with tax rules, discount and coupon rules, shipping cost tables, payroll with overtime, loyalty points, subscription billing periods, refund policies, inventory reorder points, currency rounding, commission splits, late fees, budget allocation]
+  scheduling: [meeting room booking, shift rotation, recurring events, working-day calendars, time zone conversion, deadline tracking, appointment slots, course timetables, vacation balances, on-call schedules, countdown timers, reminders]
+  text and documents: [markdown table formatting, word frequency reports, slug generation, citation formatting, text wrapping, simple templating, keyword extraction, spell suggestion with edit distance, outline numbering, CSV to markdown, address formatting, name parsing]
+  games and puzzles: [board game rules, dice probability, sudoku validation, scoring tables, tournament brackets, card hand ranking, maze solving, word games, elo ratings, turn order, puzzle generators, leaderboards]
+  networking and web: [URL parsing, query string building, rate limiting, HTTP header parsing, cookie jars, routing tables, IP address ranges, request caching, robots.txt rules, webhook signatures, pagination helpers, MIME type guessing]
+  science and math: [matrix helpers, statistics summaries, polynomial arithmetic, fraction arithmetic, numerical integration, unit-aware quantities, prime utilities, geometry of shapes, random sampling helpers, interval arithmetic, significant figures, physics formulas]
+  state and storage: [key-value store with expiry, undo and redo stacks, event sourcing, simple migrations, file-backed queues, LRU caches, versioned documents, audit logs, settings with defaults, snapshot and restore, append-only logs, bloom filters]
+
+data_task:
+  shapes:
+    - an event log of transactions
+    - a daily time series per site or station
+    - survey responses with a few free-text fields
+    - sensor readings taken at irregular intervals
+    - inventory snapshots per warehouse
+    - two related tables (entities and their events) that must be joined
+    - nested JSON records with optional fields
+    - monthly budget sheets per department, one file per month
+    - booking or reservation records with start and end times
+    - web server access log lines
+    - lab measurements with replicate runs
+    - sports match results over several seasons
+    - support tickets with timestamps and status changes
+    - a price list history with changes over time
+    - staff shift schedules
+    - shipment tracking events
+    - a grade book with assignments and weights
+    - energy meter readings per household
+    - results of a parameter sweep, one file per run
+    - GPS track points of several trips
+    - invoice line items in several currencies with an exchange-rate table
+    - library loan records
+    - public transport ridership counts per line and day
+    - a product catalogue with variants and stock levels
+  formats:
+    - CSV
+    - CSV with semicolons and decimal commas (European locale)
+    - TSV
+    - a JSON array
+    - JSON Lines
+    - several CSV files split by month or region
+    - an SQLite database (written with the sqlite3 module)
+    - fixed-width text columns
+    - plain-text log lines
+    - an INI or YAML-like config file plus a CSV
+    - a Markdown table inside a notes file plus a CSV
+    - XML records
+  mess:
+    - missing values coded inconsistently (empty, NA, n/a, -, null)
+    - exact duplicate rows
+    - mixed date formats in one column
+    - mixed units with a unit column (e.g. kg / lb, Celsius / Fahrenheit, m / ft)
+    - numbers with thousands separators or currency symbols
+    - category labels with typos, inconsistent casing or trailing spaces
+    - impossible values that the README says to exclude
+    - header junk or comment lines before the data
+    - test or internal records that the README says to ignore
+    - timestamps with different time-zone offsets
+    - corrected entries that supersede earlier ones (the latest version wins)
+    - overlapping date ranges across files (records must not be counted twice)
+    - percentages stored as strings like "12.5%"
+    - booleans encoded in several ways (Y/N, yes/no, 1/0, true/false)
+  question_kinds:
+    - a total or mean after cleaning
+    - the group with the largest or smallest aggregate
+    - a top-3 list (answer as a comma-separated list)
+    - a count of records meeting several conditions
+    - a join followed by a filter and an aggregate
+    - an aggregate per week or month, then one specific period's value
+    - a percent change between two periods
+    - a median or a percentile
+    - a ratio between two groups
+    - the longest streak or the largest gap between events
+    - a distinct count after normalizing labels
+    - a weighted average
+    - the rank of one named entity
+    - the earliest or latest event that meets a condition
+    - the slope of a simple linear trend (rounded)
+    - a share of the total in percent (rounded)
+  n_questions: [2, 3, 3, 4]
+  rows: [60, 200, 800, 3000]
+
+synth_repo:
+  architectures:
+    - a few pure functions in one module plus a helpers module
+    - a class with internal state and methods that update it
+    - a pipeline of small processing stages that can be chained
+    - a command-line tool (argparse) with two or three subcommands and a library core
+    - a tiny parser and evaluator for a small expression or query language
+    - data classes with validation and custom exceptions
+    - an event dispatcher with subscribers
+    - a cache with an eviction policy
+    - graph algorithms over an adjacency structure
+    - a rules engine that evaluates configurable rules
+    - a state machine with explicit transitions
+    - a plugin registry with decorators
+    - a report generator that formats tables as text
+    - an in-memory repository layer with filtering and sorting
+    - a scheduler that orders jobs by dependencies and priorities
+    - a serializer / deserializer for a simple text format
+  sizes:
+    - small (2 modules, about 120-180 lines of code)
+    - medium (3-4 modules, about 200-320 lines of code)
+    - larger (4-6 modules, about 300-450 lines of code)
+  features:
+    - a new public function next to the existing ones
+    - a new optional keyword argument that changes the behaviour of an existing function
+    - a new subcommand or entry point
+    - a new method on an existing class
+    - a new validation rule with its own exception type
+    - a new output format (e.g. JSON or CSV in addition to text)
+    - memoization or caching of an expensive call, with a way to clear it
+    - an aggregate / summary report over existing data
+    - support for a configuration value read from a file or dict
+    - correct handling of an edge case (empty input, unicode, ties, negative numbers)
+  bug_kinds: [mutation, semantic, semantic]
+  code_styles:
+    - type hints and short docstrings
+    - plain functions, few comments
+    - dataclasses and enums
+    - classes with properties
+  third_requests: [none, regression_test, regression_test]
+
+web_task:
+  kinds:
+    - chain        # start entity -> a related page -> the answer
+    - compare      # two entities on two pages, which one is larger / older / first
+    - arithmetic   # a number computed from facts on two pages (years between, difference, sum)
+    - list_filter  # among several related pages, the one that meets a condition
+    - verify       # check a claim against two pages: true / false and the correct value
+  modes: [answer, answer, answer, report]
+  tones: [a quick factual question, a homework-style question, a question for a short article being written, a fact check before a presentation, a curious question after reading something]
+
+api_domain:
+  service_domains:
+    [public library loans, veterinary clinic appointments, residential parking permits, gym class bookings, bike-sharing
+     rentals, municipal waste pickup requests, university course registration, coworking desk booking, car rental
+     reservations, pharmacy prescription refills, dental practice scheduling, hotel room service orders, museum ticket
+     sales, cinema seat reservations, restaurant table reservations, food delivery orders, grocery click-and-collect,
+     electricity tariff management, mobile phone plan changes, internet service outage reports, insurance claims,
+     tax office appointment booking, passport renewal requests, school lunch accounts, daycare enrolment, pet adoption
+     applications, volunteer shift sign-up, community garden plots, boat mooring rentals, ski equipment rentals,
+     camping site bookings, train seat reservations, airport parking, ride-hailing trips, moving company quotes,
+     furniture assembly service, home cleaning service, plumber dispatch, appliance repair tickets, warranty
+     registration, online course enrolment, language school placement, driving school lessons, music lesson booking,
+     photo studio sessions, event venue rental, wedding planning vendor list, conference registration, hackathon team
+     sign-up, sports league fixtures, golf tee times, tennis court booking, swimming pool lanes, climbing gym passes,
+     yoga studio memberships, blood donation appointments, vaccination scheduling, physiotherapy sessions, hearing aid
+     fittings, optician orders, lost and found office, city permit for street parties, building access badges,
+     office supply ordering, IT helpdesk password resets, laptop loan pool, meeting room equipment, corporate travel
+     approvals, expense report submission, payroll address changes, employee leave requests, recruitment interview
+     scheduling, newsletter subscriptions, magazine delivery holds, newspaper vacation stops, utility meter readings,
+     water usage alerts, smart thermostat schedules, solar panel monitoring, EV charging station reservations,
+     fleet vehicle maintenance, warehouse pick lists, freight shipment bookings, customs declarations, parcel locker
+     pickups, print shop orders, bakery pre-orders, florist deliveries, wine club shipments, coffee subscription,
+     meal kit plans, farm box deliveries, recipe box sharing, home insurance quotes, pension contribution changes,
+     savings goals, peer-to-peer payments, currency exchange orders, gift card balances, charity donations, crowdfunding
+     pledges, auction bids, second-hand marketplace listings, ticket resale, concert presales, theatre subscriptions,
+     zoo memberships, aquarium group visits, guided city tours, escape room bookings, board game cafe tables,
+     karaoke rooms, bowling lanes, laundromat machines, dry cleaning orders, tailor alterations, shoe repair, key
+     duplication, locksmith call-outs, pest control visits, garden maintenance plans, snow clearing service, chimney
+     sweeping, window cleaning, roof inspection, home energy audits]
+  policies:
+    - identity must be verified before account data is shown or changed
+    - changes are only allowed until a cut-off time before the start
+    - per-customer limits (at most N active bookings or items)
+    - fees or refunds depend on how early a cancellation happens
+    - some actions require an explicit confirmation from the user before they are executed
+    - members and non-members get different prices or options
+    - capacity limits, so sold-out slots must be refused and alternatives offered
+    - only the account owner may act; requests about other people's accounts must be refused
+    - values must be in a valid range or from an allowed list
+    - a waiting list is used when something is full
+    - discounts or vouchers have conditions and expiry dates
+    - business hours / opening days restrict when things can be scheduled
+  scenarios: [multi_step, multi_step, clarify, error, refusal, parallel, follow_up]
+  sizes: [4-5 tools, 5-7 tools, 6-8 tools]
+  locales: [a European city, a mid-sized town, a university campus, a large company, a small family business, an online-only service]
+
+recovery:
+  bases: [designed, designed, mock]
+  faults: [timeout, rate_limit, server_error, truncated_output, connection_reset, stale_read]
+  plan_kinds: [none, none, plan_execute, plan_repair]

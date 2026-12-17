@@ -1,0 +1,197 @@
+"""The teacher-designed session families as native generators (synthgen/sessfam, session_families.md).
+
+Client: ``synthgen.py run-task`` (in-process ``generate``). ``runner: tool`` = the training image (sandbox: bwrap /
+rlimit, pandas, node), and the export goes through ``tool_traces.py export`` (records are tool traces:
+``conversation`` + ``tools`` + ``verify``). Items: ``FacetSource`` (sessfam/facets.py).
+
+Per item: design (teacher, role ``designer``) -> validation in the sandbox -> solve (teacher as the assistant,
+real tools, every user turn verified). Design tokens are part of the record's usage, so generated / kept counts
+them. A dropped design is a record too (``drop_reasons``: ``design_invalid:*``, ``solution_failed:*``,
+``trivial_*``, ``hidden_heldout``, ...).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass, field
+from typing import Any, ClassVar
+
+from compoconf import register
+
+from ..sessfam import facets  # noqa: F401  (registers FacetSource)
+from . import BaseGenerator, GeneratorConfig
+
+
+@dataclass(kw_only=True)
+class SessionFamilyConfig(GeneratorConfig):
+    """Common options. ``design_think``: the designer thinks (better code, more tokens); ``sandbox``: SandboxConfig
+    overrides for validation and the episode (``workspace_root`` node-local on MN5); ``env``: env_followups.EnvConfig
+    overrides of the solve loop; ``repair_rounds``: design repair turns (the validation failure goes back to
+    the designer); ``heldout``: capeval held-out signatures (cool2t_items ``_heldout/sigs.json`` or
+    the capeval directory), None = no exclusion."""
+
+    runner: str = "tool"
+    design_think: bool = True
+    design_max_tokens: int = 24000
+    repair_rounds: int = 1
+    sandbox: dict[str, Any] = field(default_factory=dict)
+    env: dict[str, Any] = field(default_factory=dict)
+    heldout: str | None = None
+
+
+class SessionFamilyGenerator(BaseGenerator):
+    family: ClassVar[str] = ""
+
+    @property
+    def stem(self) -> str:
+        return self.module().GEN
+
+    def module(self):
+        raise NotImplementedError
+
+    def validate(self) -> None:
+        super().validate()
+        if self.config.runner not in ("tool", "synth_container"):
+            raise ValueError(f"{type(self).__name__}: the sandbox needs the training image (runner: tool)")
+
+    async def generate(self, items: list[dict], ctx) -> list[dict]:
+        from oellm_autoexp.traces.synth.common import gather_limited
+
+        mod = self.module()
+        todo = [it for it in items if str(it["id"]) not in ctx.skip]
+        if ctx.n is not None:
+            todo = todo[: int(ctx.n)]
+
+        async def one(it):
+            try:
+                rec = await mod.run_item(it, ctx, self.config)
+            except Exception as exc:  # noqa: BLE001 - recorded (an error record is retried on resume? no: kept)
+                rec = {"id": f"{it['id']}:{mod.GEN}", "item_id": str(it["id"]), "generator": mod.GEN, "keep": False,
+                       "error": f"{type(exc).__name__}: {str(exc)[:400]}", "drop_reasons": ["exception"],
+                       "meta": {"family": mod.GEN, "facets": it.get("facets")}}
+            rec.setdefault("item_id", str(it["id"]))
+            rec["task"] = ctx.task
+            if ctx.on_record:
+                ctx.on_record(rec)
+            return rec
+
+        return list(await gather_limited([one(it) for it in todo], int(ctx.concurrency)))
+
+
+# ------------------------------------------------------------------------------------------------ family 1
+
+
+@dataclass(kw_only=True)
+class DataTaskGeneratorConfig(SessionFamilyConfig):
+    class_name: str = "DataTaskGenerator"
+
+
+@register
+class DataTaskGenerator(SessionFamilyGenerator):
+    config: DataTaskGeneratorConfig
+
+    def module(self):
+        from ..sessfam import datatask
+
+        return datatask
+
+
+# ------------------------------------------------------------------------------------------------ family 2
+
+
+@dataclass(kw_only=True)
+class SynthRepoGeneratorConfig(SessionFamilyConfig):
+    """``max_mutants``: AST mutants tried per repo (mutation bugs); ``min_hidden_tests``: the hidden suite size a
+    design needs."""
+
+    class_name: str = "SynthRepoGenerator"
+    max_mutants: int = 16
+    min_hidden_tests: int = 8
+
+
+@register
+class SynthRepoGenerator(SessionFamilyGenerator):
+    config: SynthRepoGeneratorConfig
+
+    def module(self):
+        from ..sessfam import synthrepo
+
+        return synthrepo
+
+
+# ------------------------------------------------------------------------------------------------ family 3
+
+
+@dataclass(kw_only=True)
+class WebTaskGeneratorConfig(SessionFamilyConfig):
+    """``web_store``: the offline web store (sqlite, rl/web) used for design AND solving; ``cluster_pages``:
+    pages shown to the designer; ``page_chars``: characters per page shown."""
+
+    class_name: str = "WebTaskGenerator"
+    web_store: str = ""
+    cluster_pages: int = 6
+    page_chars: int = 2500
+    min_page_chars: int = 600
+
+
+@register
+class WebTaskGenerator(SessionFamilyGenerator):
+    config: WebTaskGeneratorConfig
+
+    def module(self):
+        from ..sessfam import webtask
+
+        return webtask
+
+    def validate(self) -> None:
+        super().validate()
+        if not self.config.web_store:
+            raise ValueError("WebTaskGenerator needs web_store")
+
+
+# ------------------------------------------------------------------------------------------------ family 4 / 5
+
+
+@dataclass(kw_only=True)
+class ApiDomainGeneratorConfig(SessionFamilyConfig):
+    """``fc``: tool_conversations.FCConfig overrides of the user-simulator loop. ``fault_rate`` > 0 injects
+    transient tool faults (family 5 uses RecoveryGenerator instead)."""
+
+    class_name: str = "ApiDomainGenerator"
+    fc: dict[str, Any] = field(default_factory=dict)
+    fault_rate: float = 0.0
+    call_timeout_s: float = 20.0
+
+
+@register
+class ApiDomainGenerator(SessionFamilyGenerator):
+    config: ApiDomainGeneratorConfig
+
+    def module(self):
+        from ..sessfam import apidomain
+
+        return apidomain
+
+
+@dataclass(kw_only=True)
+class RecoveryGeneratorConfig(ApiDomainGeneratorConfig):
+    """Error recovery (injected faults: per-call probability ``fault_rate``, at least one fault per session) and
+    plan-then-execute variants (``plan_kinds`` of the facets) over designed or hand-written mock domains."""
+
+    class_name: str = "RecoveryGenerator"
+    fault_rate: float = 0.3
+
+
+@register
+class RecoveryGenerator(SessionFamilyGenerator):
+    config: RecoveryGeneratorConfig
+
+    def module(self):
+        from ..sessfam import recovery
+
+        return recovery
+
+
+SESSION_GENERATORS = {c.__name__: c for c in (DataTaskGenerator, SynthRepoGenerator, WebTaskGenerator,
+                                               ApiDomainGenerator, RecoveryGenerator)}
+_ = dataclasses
