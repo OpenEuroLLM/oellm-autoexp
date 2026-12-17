@@ -77,7 +77,9 @@ def _cleanup(ws: Workspace, paths) -> None:
 
 async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, client: OpenAIClient,
                           cfg: EnvConfig, user: UserSimulator | None = None, sandbox_config: Mapping | None = None,
-                          web=None, judge: GoalJudge | None = None, seed: int = 0) -> dict:
+                          web=None, judge: GoalJudge | None = None, seed: int = 0, wrap_toolset=None) -> dict:
+    """``wrap_toolset(toolset, ctx) -> toolset``: optional hook after the workspace exists (fault injection, extra
+    sandboxed tools such as MCP servers in the episode workspace; synthgen/sessfam). The toolset is closed at the end."""
     rng = random.Random(f"{session['id']}/{seed}")
     usage: dict = {}
     rec: dict = {"id": f"{session['id']}:{teacher.name}:{seed}", "item_id": session["id"], "generator": "env",
@@ -100,6 +102,9 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
         with tarfile.open(os.path.expandvars(session["workspace"]["archive"])) as tar:
             tar.extractall(ws.root, filter="data")
     ctx = ToolContext(workspace=ws, sandbox=sandbox, web=web)
+    if wrap_toolset is not None:
+        toolset = wrap_toolset(toolset, ctx)
+        schemas = toolset.schemas()
     system = cfg.system or DEFAULT_TOOL_SYSTEM
     conv: list = [{"role": "system", "content": system_with_tools(system, schemas)}]
     iface = SeededInterface(client, schemas, teacher.sampling, teacher.extra_body, teacher.send_reasoning,
@@ -159,8 +164,10 @@ async def run_env_session(session: Mapping[str, Any], teacher: TeacherConfig, cl
                         segs.append({**dataclasses.asdict(s), "free": True, "judge": free_ok})
     except Exception as exc:
         rec.update(error=repr(exc)[:500], keep=False, usage=usage)
+        toolset.close()
         ws.cleanup()
         return rec
+    toolset.close()
     ws_root = str(ws.root)
     ws.cleanup()
     conv, leaks = finalize(conv, {ws_root: "/workspace"})
