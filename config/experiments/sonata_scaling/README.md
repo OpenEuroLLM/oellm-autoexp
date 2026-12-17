@@ -47,6 +47,11 @@ without submitting.
   the data order, so don't change it for a size that already has checkpoints.
 - **Validation**: Megatron evaluates once, after saving the final checkpoint, on the 0.2% holdout of the training mix
   (`split: 998,2,0`). Every size uses the same 204,800 samples.
+- **Logs**: each Slurm job writes `stdout-<jobid>.log` and `stderr-<jobid>.log` in the run directory; `current.log`
+  points to the stdout of the latest job. Training progress, checkpoint saves and the validation loss are in stdout;
+  tracebacks and srun/Slurm errors in stderr. autoexp reads only stdout, so its restarts on error messages (exit code 1,
+  connection failure, segmentation fault, node failure) don't fire. It still restarts a job that fails or is cancelled
+  while running, and one whose stdout is silent for 5 minutes.
 - **If only the evaluation fails**: autoexp counts a run as finished once its final checkpoint is saved, so it won't retry.
   The checkpoint is safe, but the loss has to be computed in a separate evaluation job.
 - **Restarts**: 0.71B and 1.26B need several 48 h jobs. autoexp resubmits them and they resume from the last checkpoint.
