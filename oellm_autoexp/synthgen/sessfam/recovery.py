@@ -37,7 +37,8 @@ PLAN_INSTRUCTION = (
     "Please don't call any tools right now. Write out the full sequence of API calls that gets this done; it will be "
     "run later exactly as written, and you won't see any results in between. Put it inside <plan></plan> as a JSON "
     "array of {\"tool\": ..., \"args\": {...}} objects. When a call needs a value returned by an earlier call, write "
-    "the string \"$N.field\" (N = the 1-based position of that earlier call; use dots for nested fields).")
+    "the string \"$N.field\" (N = the 1-based position of that earlier call; use dots for nested fields). Use only "
+    "the tools you have.")
 
 REPAIR = ("The plan was executed and stopped at step {k} ({tool}): {error}\nSteps 1-{done} were executed with these "
           "results:\n{log}\n\nPlease write a plan for the remaining work only, in the same format (number the new steps "
@@ -166,12 +167,16 @@ async def run_planning(d, item: Mapping, ctx, cfg, kind: str, design_usage: Mapp
             {"role": "user", "content": request + "\n\n" + PLAN_INSTRUCTION}]
 
     async def say() -> tuple[dict, str]:
-        # the tools go natively (the template renders them as in the system turn); tool_choice none: plan only
+        # the tools go natively (the template renders them as in the system turn; to_openai_messages strips our
+        # <tools> block). No tool_choice "none": vLLM then leaves the tools out of the prompt. A reply that calls
+        # tools instead of writing a plan is dropped.
         res = await ctx.teacher.client.chat(to_openai_messages(conv, teacher.send_reasoning), n=1,
                                             sampling=with_seed(teacher.sampling, seeds("assistant")), tools=schemas,
-                                            extra_body={**teacher.extra_body, "tool_choice": "none"})
+                                            extra_body=teacher.extra_body)
         add_usage(usage.setdefault("assistant", {}), res.usage)
         ch = res.choices[0]
+        if ch.tool_calls:
+            reasons.append("no_proposal:tool_call")
         return {"role": "assistant", "content": render_assistant(ch.content, ch.reasoning, [])}, ch.content or ""
 
     env = ApiEnv(d, cfg.sandbox, cfg.call_timeout_s)
@@ -183,8 +188,8 @@ async def run_planning(d, item: Mapping, ctx, cfg, kind: str, design_usage: Mapp
             raise RuntimeError(f"init failed: {init['fatal']}")
         msg, text = await say()
         conv.append(msg)
-        plan = parse_plan(text)
-        if not plan:
+        plan = parse_plan(text) if not reasons else None
+        if not plan and not reasons:
             reasons.append("no_proposal")
             rec["meta"]["text_tail"] = text[-600:]
         else:
@@ -211,8 +216,8 @@ async def run_planning(d, item: Mapping, ctx, cfg, kind: str, design_usage: Mapp
                                                                           log=_log_text(log))})
                     msg2, text2 = await say()
                     conv.append(msg2)
-                    plan2 = parse_plan(text2)
-                    if not plan2:
+                    plan2 = parse_plan(text2) if not reasons else None
+                    if not plan2 and not reasons:
                         reasons.append("no_proposal")
                     else:
                         ran2 = await env.host("plan", {"plan": plan2, "commit": True, "from_current": True})
