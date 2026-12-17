@@ -10,9 +10,11 @@ From: /appl/local/laifs/containers/lumi-multitorch-u24r72f21m50t213-20261203_155
     mkdir -p /workspace/cache
     cd /workspace
 
+    python3 -m pip uninstall -y megatron-core || true   # LAIF 'plus' containers have their own megatron cores which might interfere with data builders
+
     python3 /workspace/oellm-autoexp/container/gen_constraints.py \
         --output /workspace/constraints.installed.txt \
-        --exclude pip setuptools wheel antlr4-python3-runtime omegaconf hydra-core huggingface_hub typing_extensions transformers
+        --exclude pip setuptools wheel antlr4-python3-runtime omegaconf hydra-core huggingface_hub typing_extensions transformers sentencepiece
 
     if [ -f "/workspace/${REQUIREMENTS_BASENAME}" ]; then
         python3 -m pip install --no-cache-dir \
@@ -30,7 +32,6 @@ From: /appl/local/laifs/containers/lumi-multitorch-u24r72f21m50t213-20261203_155
         -c /workspace/constraints.installed.txt \
         -e /workspace/oellm-autoexp
 
-    python3 -m pip uninstall -y megatron-core || true
 
 %test
     cd /workspace/oellm-autoexp
