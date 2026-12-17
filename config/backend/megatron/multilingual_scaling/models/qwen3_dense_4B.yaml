@@ -1,0 +1,69 @@
+# @package backend.megatron
+
+# ~4B dense Qwen3-like model (Qwen3-4B shape) for cheap ablations on LUMI.
+#   36 layers x (attn 26.2M + SwiGLU 74.7M) = 3.63B non-embedding
+#   + 262144 x 2560 tied embedding = 0.67B  -> ~4.3B total
+# Same block design as the 1.4B / 32B family: GQA, qk-norm, RMSNorm, SwiGLU,
+# RoPE, no biases, no dropout.
+
+# MODEL
+num_layers: 36
+hidden_size: 2560
+ffn_hidden_size: 9728
+kv_channels: 128
+swiglu: true
+add_bias_linear: false
+init_method_std: 0.02
+
+# Attention
+num_attention_heads: 32
+num_query_groups: 8
+group_query_attention: true
+attention_softmax_in_fp32: false
+use_flash_attn: true
+
+# Position embedding
+position_embedding_type: rope
+rotary_base: 10000
+rotary_percent: 1.0
+untie_embeddings_and_output_weights: false
+
+# Normalization
+normalization: RMSNorm
+layernorm_epsilon: 1.e-5
+qk_layernorm: true
+bf16: true
+
+# No dropout
+attention_dropout: 0.0
+hidden_dropout: 0.0
+
+# OPTIMIZER (placeholder values -- tune for the actual ablations)
+optimizer: adam
+adam_beta1: 0.9
+adam_beta2: 0.95
+adam_eps: 1.e-8
+clip_grad: 1.0
+weight_decay: 0.1
+lr: 6.e-4
+min_lr: 0.0
+lr_decay_style: WSD
+lr_wsd_decay_style: linear
+lr_warmup_iters: 2000
+
+# PARALLELISM DEFAULTS (throughput-tuned values live in the experiment config)
+tensor_model_parallel_size: 1
+pipeline_model_parallel_size: 1
+context_parallel_size: 1
+sequence_parallel: true
+use_distributed_optimizer: true
+distributed_backend: nccl
+distributed_timeout_minutes: 30
+
+# LOGGING / CKPT
+log_interval: 1
+log_progress: true
+log_throughput: true
+log_timers_to_tensorboard: true
+tensorboard_queue_size: 5
+ckpt_format: torch_dist
