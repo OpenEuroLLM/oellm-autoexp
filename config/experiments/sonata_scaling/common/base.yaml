@@ -1,0 +1,58 @@
+# @package _global_
+# Shared by every sonata_scaling experiment: token budget, LR schedule, data settings, job naming, finish check.
+# Include it after the cluster and model groups, so that it overrides them.
+
+defaults:
+  - /sweep: none # one run per size
+  - /job: auto_restart
+  - _self_
+
+index: 0
+stage: ""
+
+backend:
+  megatron:
+    aux:
+      root: /scratch/project_462001516/scaling_laws/sonata_scaling
+      tag: "tpp${backend.megatron.aux.tpp}"
+
+      # Token budget: D = tpp * n_porian (n_porian is set in model/), rounded up to whole iterations.
+      # Never change it for a size that already has checkpoints: it also fixes the data order.
+      tpp: 460
+      tokens: "${oc.eval:'${backend.megatron.aux.tpp}*${backend.megatron.aux.n_porian}'}"
+      tokens_per_iter: "${oc.eval:'${backend.megatron.global_batch_size}*${backend.megatron.seq_length}'}"
+      end_iter: "${oc.eval:'(${backend.megatron.aux.tokens}+${backend.megatron.aux.tokens_per_iter}-1)//${backend.megatron.aux.tokens_per_iter}'}"
+      # Start of the decay: 80% of the budget.
+      decay_start_iter: "${oc.eval:'${backend.megatron.aux.end_iter}*4//5'}"
+
+    # Constant LR after the warmup, then a linear decay from decay_start_iter to 0 at the last iteration.
+    train_iters: ${backend.megatron.aux.end_iter}
+    lr_wsd_decay_iters: "${oc.eval:'${backend.megatron.aux.end_iter}-${backend.megatron.aux.decay_start_iter}'}"
+
+    # Replaces the 18 slots of the ladder's decay_phase_base: keep the checkpoint from just before the decay.
+    save_extra_steps:
+      - ${backend.megatron.aux.decay_start_iter}
+
+    # `single` reads the data in one fixed order, also after a restart on a different number of GPUs.
+    dataloader_type: single
+    # The 0.2% holdout of the training mix is the validation set. The split must be the same in every job.
+    split: "998,2,0"
+    # No evaluation during training. Megatron evaluates once at the end, after saving the final checkpoint.
+    eval_interval: 1_000_000_000
+    eval_iters: "${oc.eval:'204800//${backend.megatron.global_batch_size}'}" # 204,800 samples (~839M tokens) for every size
+
+    wandb_project: sonata_scaling
+    wandb_entity: openeurollm-project
+    wandb_exp_name: "${job.name}"
+    wandb_save_dir: "${job.base_output_dir}"
+    tensorboard_dir: "${job.base_output_dir}/tensorboard"
+
+job:
+  name: "sonata_dense_${backend.megatron.aux.size}_lr${backend.megatron.lr}_gbsz${backend.megatron.global_batch_size}_${backend.megatron.aux.tag}"
+  base_output_dir: "${backend.megatron.aux.root}/${backend.megatron.aux.size}/training/${job.name}"
+  # Same check as auto_restart.yaml, but in the run directory itself, where the default log_path puts the logs.
+  finish_condition:
+    class_name: OrCondition
+    conditions:
+      - class_name: ShellCommandCondition
+        command: "grep -qE 'successfully saved checkpoint from iteration[[:space:]]+${backend.megatron.train_iters}[[:space:]]' ${job.base_output_dir}/slurm-*.log 2>/dev/null"

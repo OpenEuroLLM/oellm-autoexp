@@ -1,0 +1,38 @@
+# @package _global_
+# Short end-to-end test in a separate output directory: 300 iterations, with the decay starting at 240.
+# Include it after common/base.
+
+backend:
+  megatron:
+    aux:
+      root: /scratch/project_462001516/scaling_laws/sonata_scaling/smoke
+      tag: smoke
+      end_iter: 300
+    lr_warmup_iters: 50
+    save_interval: 100
+    # 6 workers per rank, for the train and the validation loader each, ran the nodes out of host memory
+    # at the first iteration with the flag mix (HIP "out of memory" in the pin-memory thread).
+    num_workers: 2
+
+# One attempt: autoexp never resubmits a smoke run. auto_restart's restart events (error, inactivity, failed or
+# cancelled job, ...) are dropped; only the events that mark the run finished are kept.
+job:
+  log_events:
+    - name: finished_training
+      pattern: "[after training is done]"
+      pattern_type: substring
+      action:
+        class_name: FinishAction
+        reason: "Training finished"
+    - name: finish
+      pattern: ".*validation loss.*on (validation|test) set.*"
+      pattern_type: regex
+      action:
+        class_name: FinishAction
+        reason: "Validation Evaluation Finished"
+  state_events: []
+
+slurm:
+  sbatch:
+    partition: dev-g
+    time: "01:00:00"

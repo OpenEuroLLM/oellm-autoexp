@@ -1,0 +1,15 @@
+# @package _global_
+# 0.21B (N_Porian) / 0.1B_ne (N_NE): architecture of the multilingual ladder, HPs from sonata_scaling/PLAN.md.
+
+defaults:
+  - /backend/megatron/multilingual_scaling: qwen3_dense_0.1B_ne
+  - _self_
+
+backend:
+  megatron:
+    lr: 4.e-3
+    global_batch_size: 512
+    micro_batch_size: 4
+    aux:
+      size: 0.1B_ne
+      n_porian: 205_607_424
