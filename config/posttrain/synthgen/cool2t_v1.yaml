@@ -14,10 +14,15 @@
 # (regenerated), datasets.md §2 / synthetic_data.md §3; legal confirmation open). `spec` = prompts written by the
 # teacher from spec items (persona x task x topic x style x language). Everything else is licence-clean human /
 # programmatic material.
-# [open] B5 tools: the programmatic env / pi / fc pools are diversity-capped (cool2t_items.md §4): ~4.7B kept of 35.9B.
+# B5 tools: the programmatic env / pi / fc pools are diversity-capped (cool2t_items.md §4): ~4.7B kept of 35.9B; the
+# teacher-designed session families (tag `sessfam`, session_families.md) add the rest. `exclude_tags: [sessfam]` drops them.
 # [open] B7 long: FinePDFs-Edu docs are fetched on the workstation (~100 docs / min); B2 levels: math prompts run out.
 _vars:
   items: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t
+  # session families (session_families.md): capeval held-out tool items (signatures excluded) and the web store
+  capeval: /gpfs/projects/ehpc533/users/korbip/data/chat_evals/capeval_v1
+  web_store: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/web/simplewiki_v1/web.sqlite
+  sessfam_taxonomy: config/posttrain/synthgen/items/session_facets_v1.yaml
 
 seed: 2026
 derive_task_seeds: true
@@ -53,6 +58,12 @@ sources:
   safety_unsafe_spec: {class_name: ShardedJsonlSource, dir: "${_vars.items}/safety_unsafe_spec"}
   regen_safety: {class_name: ShardedJsonlSource, dir: "${_vars.items}/regen_safety"}
   longctx_docs: {class_name: ShardedJsonlSource, dir: "${_vars.items}/longctx_docs"}
+  # teacher-designed session families: facet items built on the fly per shard (FacetSource, no pool files)
+  sessfam_data: {class_name: FacetSource, family: data_task, taxonomy: "${_vars.sessfam_taxonomy}", n: 2000000}
+  sessfam_repo: {class_name: FacetSource, family: synth_repo, taxonomy: "${_vars.sessfam_taxonomy}", n: 1500000}
+  sessfam_web: {class_name: FacetSource, family: web_task, taxonomy: "${_vars.sessfam_taxonomy}", n: 1000000}
+  sessfam_api: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.sessfam_taxonomy}", n: 2000000}
+  sessfam_recovery: {class_name: FacetSource, family: recovery, taxonomy: "${_vars.sessfam_taxonomy}", n: 2000000}
 
 # weight = share of a server's 384 concurrent requests, ~ the task's generated tokens (kept x generated / kept)
 tasks:
@@ -65,6 +76,22 @@ tasks:
      generator: {class_name: ToolFcGenerator}}
   - {name: tool_fc_design, category: tool, part: shards, source: fc_design, target: 400000, weight: 2,
      generator: {class_name: ToolFcGenerator}}
+  # teacher-designed, sandbox-validated session families (session_families.md; targets from the 12-17 probe, §5)
+  - {name: sess_data, category: tool, part: shards, source: sessfam_data, target: 1000000, weight: 2,
+     tags: [sessfam], generator: {class_name: DataTaskGenerator, heldout: "${_vars.capeval}",
+                                  sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_repo, category: tool, part: shards, source: sessfam_repo, target: 600000, weight: 3,
+     tags: [sessfam], generator: {class_name: SynthRepoGenerator, heldout: "${_vars.capeval}",
+                                  sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_web, category: tool, part: shards, source: sessfam_web, target: 600000, weight: 0.3,
+     tags: [sessfam], generator: {class_name: WebTaskGenerator, heldout: "${_vars.capeval}",
+                                  web_store: "${_vars.web_store}", sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_api, category: tool, part: shards, source: sessfam_api, target: 800000, weight: 2,
+     tags: [sessfam], generator: {class_name: ApiDomainGenerator, heldout: "${_vars.capeval}",
+                                  sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_recovery, category: tool, part: shards, source: sessfam_recovery, target: 1000000, weight: 2,
+     tags: [sessfam], generator: {class_name: RecoveryGenerator, heldout: "${_vars.capeval}",
+                                  sandbox: {workspace_root: /tmp/sessfam_ws}}}
   # ---- B1 chat (spec scenarios: persona x goal x topic x language x mode), no-think, identity
   - {name: chat, category: general, part: shards, source: chat_spec, target: 3000000, weight: 6, tags: [spec],
      generator: {class_name: ChatGenerator}}
