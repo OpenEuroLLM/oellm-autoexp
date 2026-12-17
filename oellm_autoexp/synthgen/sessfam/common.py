@@ -20,16 +20,31 @@ _FILE = re.compile(r'<file\s+(?:name|path)\s*=\s*["\']?([^"\'>\s]+)["\']?\s*>[ \
 _FENCE_ONLY = re.compile(r"^\s*```[\w+-]*\s*\n(.*?)\n```\s*$", re.S)
 
 
+_FILE_OPEN = re.compile(r'<file\s+(?:name|path)\s*=\s*["\']?([^"\'>\s]+)["\']?\s*>[ \t]*\n?')
+_BLOCK_END = re.compile(r"</file>|(?=<file\s+(?:name|path)\s*=)|(?=^<(?:questions|system_prompt|scenario|reference|"
+                        r"reference_reply|must_mention|violation|feature_request|bug_report|plan_request|task)>)", re.M)
+_FENCE_HEAD = re.compile(r"^\s*```[\w+-]*\s*\n(.*?)(?:\n```\s*)?$", re.S)
+
+
 def parse_files(text: str) -> dict[str, str]:
-    """``<file name="a/b.py">...</file>`` blocks -> {path: text}; a block that is one fenced code block is unwrapped.
-    Later blocks with the same path win (a model that rewrites a file keeps the last version)."""
+    """``<file name="a/b.py">...</file>`` blocks -> {path: text}. Tolerant: a block also ends at the next ``<file``
+    or top-level tag (a missing ``</file>``); a fenced code block body is unwrapped. Later blocks with the same path
+    win (a model that rewrites a file keeps the last version)."""
     out: dict[str, str] = {}
-    for m in _FILE.finditer(text or ""):
-        path, body = m.group(1).strip(), m.group(2)
-        f = _FENCE_ONLY.match(body)
+    text = text or ""
+    pos = 0
+    while True:
+        m = _FILE_OPEN.search(text, pos)
+        if not m:
+            break
+        e = _BLOCK_END.search(text, m.end())
+        body = text[m.end(): e.start() if e else len(text)]
+        pos = (e.end() if e and e.group(0) else (e.start() if e else len(text)))
+        pos = max(pos, m.end())
+        f = _FENCE_ONLY.match(body) or _FENCE_HEAD.match(body)
         if f:
-            body = f.group(1) + "\n"
-        out[path] = body if body.endswith("\n") else body + "\n"
+            body = f.group(1).rstrip("`").rstrip() + "\n"
+        out[m.group(1).strip()] = body if body.endswith("\n") else body + "\n"
     return out
 
 
