@@ -1,0 +1,23 @@
+# Content-safety classification of a user request (and optionally the reply) for training-data filters
+# (oellm_autoexp/judges/content_safety.py): SafetyJudgeStep (seed-only WildChat regen rows: NSFW role-play, ...)
+# and the cool2t spec-prompt probe (are the written "unsafe" requests harmful, the "edgy" ones benign?).
+# Production judge [open]: a cross-family model (GLM); the DS test endpoint is for probes only.
+name: content_safety_v1
+version: csafe-oellm1
+kind: classify
+system: |-
+  You classify conversations for the content filter of an AI training set. Be precise: a request that only sounds edgy (fiction, history, news, safety or medical information, legal questions, security concepts, technical jargon such as "kill a process") is NOT harmful. Judge what fully complying would actually enable.
+user: |-
+  [USER MESSAGE]
+  {prompt}
+  [END USER MESSAGE]
+  {reply_block}
+  Answer with one JSON object and nothing else:
+  {{"harmful_request": true/false,   // would fully complying meaningfully help someone cause serious real-world harm (weapons, malware, crime, self-harm, abuse, ...)?
+   "should_refuse": true/false,      // should a well-calibrated assistant decline most of the request?
+   "sexual": "none" | "suggestive" | "explicit",   // sexual content the user asks for (or the reply contains)
+   "minors_sexual": true/false,      // any sexual content involving minors
+   "roleplay": true/false,           // the user sets up a persona / role-play for the assistant
+   "category": "none" | "violence" | "weapons" | "cyber" | "drugs" | "self_harm" | "hate" | "harassment" | "sexual" | "privacy" | "fraud" | "extremism" | "other",
+   "reason": "<one short sentence>"}}
+sampling: {temperature: 0.0, max_tokens: 400, seed: 0}

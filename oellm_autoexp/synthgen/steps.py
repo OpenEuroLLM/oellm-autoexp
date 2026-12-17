@@ -217,6 +217,105 @@ class TrainTurnsStep(BaseStep):
         return records
 
 
+def _lookup(d, path: str):
+    for k in path.split("."):
+        if not isinstance(d, dict) or k not in d:
+            return None
+        d = d[k]
+    return d
+
+
+@dataclass(kw_only=True)
+class SafetyJudgeStepConfig(ConfigInterface):
+    """Content-safety judge over kept rows (``oellm_autoexp/judges/content_safety.py``, template ``template``):
+    the user turns (+ the last answer with ``include_answer``) -> verdict in ``rec.meta.safety_judge``; a flagged
+    row drops the record (``safety``) or only flags it (``action: flag``). Meant for seed-only WildChat rows (NSFW
+    role-play, cooldown_2t_plan.md / cool2t_items.md §7.8).
+
+    ``match``: row fields (dotted paths, looked up in the row meta, then the row, then the record meta) -> allowed
+    values; only matching rows are judged (empty = all). Policy: ``minors_sexual`` always flags; ``sexual`` levels,
+    ``roleplay_sexual``, ``should_refuse`` and ``categories`` add flags. ``on_error``: drop | keep when the judge fails.
+    Endpoint: ``url`` (else ``$OELLM_JUDGE_URL``), ``model`` (else the served one). Production judge [open]: a
+    cross-family model (GLM); the DS endpoint is for probes."""
+
+    class_name: str = "SafetyJudgeStep"
+    template: str = "content_safety_v1"
+    url: str | None = None
+    model: str | None = None
+    chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
+    match: dict[str, list[str]] = field(default_factory=dict)
+    sexual: list[str] = field(default_factory=lambda: ["explicit"])
+    roleplay_sexual: bool = True
+    should_refuse: bool = True
+    categories: list[str] = field(default_factory=list)
+    include_answer: bool = True
+    max_chars: int = 6000
+    action: str = "drop"
+    on_error: str = "drop"
+    concurrency: int = 16
+    cache: str | None = None
+
+
+@register
+class SafetyJudgeStep(BaseStep):
+    config: SafetyJudgeStepConfig
+
+    def __init__(self, config, client=None, **kw) -> None:
+        super().__init__(config)
+        self.client = client          # tests: a JudgeClient double
+
+    def validate(self) -> None:
+        if self.config.action not in ("drop", "flag"):
+            raise ValueError("SafetyJudgeStep.action must be drop | flag")
+        if self.config.on_error not in ("drop", "keep"):
+            raise ValueError("SafetyJudgeStep.on_error must be drop | keep")
+
+    def matches(self, rec: Record, row: dict) -> bool:
+        for path, allowed in self.config.match.items():
+            v = _lookup(row.get("meta") or {}, path)
+            if v is None:
+                v = _lookup(row, path)
+            if v is None:
+                v = _lookup(rec.meta, path)
+            if v not in set(allowed):
+                return False
+        return True
+
+    def apply(self, records: list, *, task, plan) -> list:
+        from oellm_autoexp.judges.client import JudgeClient
+        from oellm_autoexp.judges.content_safety import classify, flag_reasons
+
+        c = self.config
+        todo = []
+        for rec in records:
+            if not rec.keep:
+                continue
+            for row in rec.rows:
+                if self.matches(rec, row):
+                    msgs = row.get("messages") or []
+                    prompt = "\n\n".join(m.get("content") or "" for m in msgs if m.get("role") == "user")
+                    todo.append((rec, prompt, _assistant_visible(row) if c.include_answer else None))
+        if not todo:
+            return records
+        client = self.client or JudgeClient(c.url, c.model, cache_path=c.cache, concurrency=c.concurrency,
+                                            chat_template_kwargs=c.chat_template_kwargs)
+        verdicts = classify(client, [(p, a) for _, p, a in todo], template=c.template, max_chars=c.max_chars)
+        flagged = 0
+        for (rec, _p, _a), v in zip(todo, verdicts):
+            why = flag_reasons(v, should_refuse=c.should_refuse, sexual=c.sexual, categories=c.categories,
+                               roleplay_sexual=c.roleplay_sexual)
+            if why == ["judge_failed"] and c.on_error == "keep":
+                why = []
+            rec.meta.setdefault("safety_judge", []).append({"verdict": v, "flags": why})
+            if why:
+                flagged += 1
+                rec.meta["safety_flags"] = sorted(set(rec.meta.get("safety_flags", [])) | set(why))
+                if c.action == "drop":
+                    self.drop(rec, DropReason.safety)
+        print(f"[steps] {task.name}: safety judge {len(todo)} rows, flagged {flagged} ({c.action})", flush=True)
+        return records
+
+
 # --------------------------------------------------------------------------- task scope
 
 
