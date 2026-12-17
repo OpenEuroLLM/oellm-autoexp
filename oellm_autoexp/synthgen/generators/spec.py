@@ -176,6 +176,8 @@ class SpecGenerator(BaseGenerator):
                             tgt[k] = int(tgt.get(k, 0)) + int(v)
                     r.setdefault("meta", {})["spec"] = it.get("spec")
                     r["meta"]["spec_gen"] = gen
+                    if not r.get("keep"):        # dropped records keep no rows: the prompt for yield / diversity
+                        r["meta"]["written_prompt"] = text
             for r in recs:
                 if ctx.on_record:
                     ctx.on_record(r)

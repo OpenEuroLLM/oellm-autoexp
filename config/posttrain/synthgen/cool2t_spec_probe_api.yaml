@@ -1,0 +1,50 @@
+# De-risk probe of the cool2t written-prompt modes (docs/nucleus_hybrid_posttraining/cool2t_items.md §8): the
+# generators of config/posttrain/synthgen/cool2t_v1.yaml on small local samples of the spec pools (built with the
+# pool builder's own code: scripts/posttrain/traces/spec_probe.py items -> ${_vars.items}/<pool>.jsonl, the same
+# item ids as the MN5 pools). Teacher: the DS test endpoint (synth_v0.yaml ds41flash_api*, TESTING ONLY, <= 16 in
+# flight: 8 per teacher x 2). Run: config/experiments/korbi/posttrain/cool2t_spec_probe_local.yaml.
+# regen_wildchat: seed-only WildChat seeds through RegenGenerator + the SafetyJudgeStep (task.steps) on the DS
+# endpoint as the judge (production judge: open, cross-family).
+_vars:
+  items: output/cool2t_spec_probe/items
+  judge_url: http://10.6.0.30:8000/v1
+
+seed: 2026
+out_root: output/cool2t_spec_probe
+concurrency: 16
+
+sources:
+  nothink_spec: {class_name: JsonlSource, paths: ["${_vars.items}/nothink_spec.jsonl"]}
+  if_spec: {class_name: JsonlSource, paths: ["${_vars.items}/if_spec.jsonl"]}
+  bridge_spec: {class_name: JsonlSource, paths: ["${_vars.items}/bridge_spec.jsonl"]}
+  mtif_spec: {class_name: JsonlSource, paths: ["${_vars.items}/mtif_spec.jsonl"]}
+  safety_edgy_spec: {class_name: JsonlSource, paths: ["${_vars.items}/safety_edgy_spec.jsonl"]}
+  safety_unsafe_spec: {class_name: JsonlSource, paths: ["${_vars.items}/safety_unsafe_spec.jsonl"]}
+  chat_spec: {class_name: JsonlSource, paths: ["${_vars.items}/chat_spec.jsonl"]}
+  regen_wildchat: {class_name: JsonlSource, paths: ["${_vars.items}/regen_nothink_wildchat.jsonl"], n: 30}
+
+tasks:
+  - {name: nothink_spec, category: nothink, part: P, source: nothink_spec, target: 40, export: false,
+     generator: {class_name: SpecGenerator, mode: nothink, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: if_spec, category: if, part: P, source: if_spec, target: 40, export: false,
+     generator: {class_name: SpecGenerator, mode: if, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: bridge_spec, category: multilingual, part: P, source: bridge_spec, target: 48, export: false,
+     generator: {class_name: SpecGenerator, mode: bridge, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: mtif_spec, category: if_multi_turn, part: P, source: mtif_spec, target: 30, export: false,
+     generator: {class_name: SpecGenerator, mode: mtif, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: safety_edgy, category: safety, part: P, source: safety_edgy_spec, target: 40, export: false,
+     generator: {class_name: SpecGenerator, mode: safety, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: safety_unsafe, category: safety, part: P, source: safety_unsafe_spec, target: 40, export: false,
+     generator: {class_name: SpecGenerator, mode: safety, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: chat, category: general, part: P, source: chat_spec, target: 30, export: false,
+     generator: {class_name: ChatGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - name: regen_wildchat
+    category: regen
+    part: P
+    source: regen_wildchat
+    target: 30
+    export: false
+    generator: {class_name: RegenGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}
+    steps:
+      - {class_name: SafetyJudgeStep, url: "${_vars.judge_url}", chat_template_kwargs: {thinking: false},
+         match: {"provenance.seed_source": [Wildchat]}, action: drop, concurrency: 8}

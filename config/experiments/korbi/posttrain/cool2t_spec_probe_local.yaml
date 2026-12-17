@@ -1,0 +1,65 @@
+# @package _global_
+# De-risk probe of the cool2t written-prompt modes before the fleet (cool2t_items.md §8): SpecGenerator nothink / if
+# / bridge / mtif / safety (edgy + unsafe), ChatGenerator on spec scenarios, RegenGenerator on seed-only WildChat
+# seeds + the SafetyJudgeStep. Plan: config/posttrain/synthgen/cool2t_spec_probe_api.yaml. Teacher + judge = the DS
+# TEST endpoint (10.6.0.30:8000, testing only, <= 16 in flight: the tasks run one after another, 8 per teacher x 2),
+# so it runs on the WORKSTATION as a local job: no GPU, no Slurm. Items: built locally with the pool builder's code
+# (spec_probe.py items; Dolci parquet in ~/.cache/huggingface). LID: fastText lid.176 via fasttext-predict in
+# ${aux.pylibs} (pip install --target ~/.cache/oellm/pylibs fasttext-predict). From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor \
+#     --config-name experiments/korbi/posttrain/cool2t_spec_probe_local --yes [aux.n=40]
+# Result: ${aux.out}/report.{md,json} (+ judge_*.jsonl, <task>/*.jsonl records).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  n: 40
+  concurrency: 16
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/cool2t_spec_probe
+  plan: ${aux.code}/config/posttrain/synthgen/cool2t_spec_probe_api.yaml
+  judge_url: http://10.6.0.30:8000/v1
+  pylibs: ${oc.env:HOME}/.cache/oellm/pylibs
+  lid_model: ${oc.env:HOME}/.cache/oellm/lid/lid.176.ftz
+  tasks: nothink_spec if_spec bridge_spec mtif_spec safety_edgy safety_unsafe chat regen_wildchat
+  env: PYTHONPATH=${aux.pylibs}:${aux.code} OELLM_LID_MODEL=${aux.lid_model}
+  ov: -o out_root=${aux.out} -o _vars.items=${aux.out}/items -o _vars.judge_url=${aux.judge_url}
+  sg: ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/synthgen.py
+  probe: ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/spec_probe.py
+
+backend:
+  command: >-
+    mkdir -p ${aux.out} &&
+    (test -s ${aux.out}/items/chat_spec.jsonl || ${aux.probe} items --out ${aux.out} --n ${aux.n}
+    --pools nothink_spec if_spec bridge_spec:48 mtif_spec:30 safety_edgy_spec safety_unsafe_spec chat_spec:30
+    --dolci-n 200) &&
+    ${aux.sg} validate --plan ${aux.plan} ${aux.ov} &&
+    for t in ${aux.tasks}; do ${aux.sg} run-task --plan ${aux.plan} ${aux.ov} --task $t
+    --concurrency ${aux.concurrency} || exit 1; done &&
+    ${aux.sg} steps --plan ${aux.plan} ${aux.ov} --task regen_wildchat &&
+    ${aux.probe} judge --plan ${aux.plan} ${aux.ov} --out ${aux.out} --url ${aux.judge_url}
+    --tasks safety_edgy safety_unsafe --item-files ${aux.out}/items/regen_nothink_wildchat.jsonl &&
+    ${aux.probe} analyze --plan ${aux.plan} ${aux.ov} --out ${aux.out}
+    --human ${aux.out}/items/regen_nothink_wildchat.jsonl
+
+job:
+  local: true
+  name: cool2t_spec_probe
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "06:00:00"
+
+stage: posttrain
