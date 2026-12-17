@@ -58,7 +58,8 @@ Rules: the main question needs at least two different pages; quotes are copied e
 answer is not contained in the question; the user does not say which pages to read; numbers in answers are plain
 numbers (no units). If the pages do not allow such a task, return <task>{{"skip": true}}</task>."""
 
-ANSWER_TAIL = " Give the final answer in <answer></answer> tags."
+ANSWER_TAIL = " Put only the short final answer inside <answer></answer> tags."
+NUMBER_TAIL = " Put only the final number (no units, no words) inside <answer></answer> tags."
 REPORT_TAIL = (" Also save a short write-up with the answer and the page titles you used as notes/report.md (use the "
                "notes file tools).")
 
@@ -272,7 +273,8 @@ def build_session(item: Mapping, qas: list[dict]) -> dict:
     report = item["facets"].get("mode") == "report"
     segs = []
     for i, qa in enumerate(qas):
-        prompt = qa["question"].rstrip() + ANSWER_TAIL + (REPORT_TAIL if report and i == 0 else "")
+        tail = NUMBER_TAIL if qa["verifier"]["type"] == "numeric" else ANSWER_TAIL
+        prompt = qa["question"].rstrip() + tail + (REPORT_TAIL if report and i == 0 else "")
         ver = qa["verifier"]
         if report and i == 0:
             fs = {"type": "fs_state", "files": {"notes/report.md": {"regex": "(?i)" + re.escape(qa["answer"])}}}

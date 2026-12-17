@@ -156,6 +156,12 @@ def base_files(d: Mapping, overrides: Mapping | None = None) -> dict:
 async def _run(files: Mapping, suites: list[str], sandbox_cfg, timeout: float = 60.0) -> list[dict]:
     r = await exec_files(files, _script(suites), sandbox_cfg=sandbox_cfg, timeout=timeout, snapshot=False)
     out = _suite(r.stdout)
+    for o in out:
+        o["tail"] = ""
+    if out and any(o["failed"] for o in out):
+        fails = [ln for ln in (r.stdout or "").splitlines() if ln.startswith(("FAIL ", "ERROR ", "  File", "    "))
+                 or "Error" in ln]
+        out[0]["tail"] = "\n".join(fails)[-1500:]
     return out if len(out) == len(suites) else [{"passed": 0, "failed": -1, "import_errors": 0,
                                                   "failed_tests": []}] * len(suites)
 
@@ -170,6 +176,7 @@ async def validate(d: dict, item: Mapping, *, sandbox_cfg, heldout: Heldout, max
     vis_r, hid_r, feat_base = await _run({**base_files(d), **hid, **feat}, ["tests", "hidden", "feat"], sandbox_cfg)
     info["base"] = {"visible": vis_r["passed"], "hidden": hid_r["passed"], "feature_on_base_failed": feat_base["failed"]}
     if vis_r["failed"] != 0 or hid_r["failed"] != 0 or vis_r["passed"] < 2:
+        info["test_output"] = vis_r.get("tail", "")
         return None, "solution_failed:base_tests", info
     if hid_r["passed"] < min_hidden:
         return None, "few_cases", info
@@ -179,6 +186,7 @@ async def validate(d: dict, item: Mapping, *, sandbox_cfg, heldout: Heldout, max
     if v2["failed"] != 0 or h2["failed"] != 0 or f2["failed"] != 0 or f2["passed"] < 2:
         info["feature_ref"] = {"visible_failed": v2["failed"], "hidden_failed": h2["failed"],
                                "feature_failed": f2["failed"]}
+        info["test_output"] = v2.get("tail", "")
         return None, "solution_failed:feature_reference", info
     # ---- the bug: the teacher's semantic bug, else an AST mutant
     bug = None

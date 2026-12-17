@@ -147,7 +147,7 @@ async def run_planning(d, item: Mapping, ctx, cfg, kind: str, design_usage: Mapp
     from oellm_autoexp.traces.tool_filters import check_conversation
     from oellm_autoexp.traces.tool_conversations import FCConfig
 
-    from .apidomain import ApiEnv, schemas_of
+    from .apidomain import ApiEnv, mention_failures, schemas_of
     from .common import tool_teacher
 
     teacher = tool_teacher(ctx.teacher, cfg.client_config)
@@ -166,9 +166,10 @@ async def run_planning(d, item: Mapping, ctx, cfg, kind: str, design_usage: Mapp
             {"role": "user", "content": request + "\n\n" + PLAN_INSTRUCTION}]
 
     async def say() -> tuple[dict, str]:
+        # the tools go natively (the template renders them as in the system turn); tool_choice none: plan only
         res = await ctx.teacher.client.chat(to_openai_messages(conv, teacher.send_reasoning), n=1,
-                                            sampling=with_seed(teacher.sampling, seeds("assistant")),
-                                            extra_body=teacher.extra_body)
+                                            sampling=with_seed(teacher.sampling, seeds("assistant")), tools=schemas,
+                                            extra_body={**teacher.extra_body, "tool_choice": "none"})
         add_usage(usage.setdefault("assistant", {}), res.usage)
         ch = res.choices[0]
         return {"role": "assistant", "content": render_assistant(ch.content, ch.reasoning, [])}, ch.content or ""
@@ -185,6 +186,7 @@ async def run_planning(d, item: Mapping, ctx, cfg, kind: str, design_usage: Mapp
         plan = parse_plan(text)
         if not plan:
             reasons.append("no_proposal")
+            rec["meta"]["text_tail"] = text[-600:]
         else:
             repair_at = None
             if kind == "plan_repair":
@@ -223,6 +225,7 @@ async def run_planning(d, item: Mapping, ctx, cfg, kind: str, design_usage: Mapp
                     transcript = "\n".join(m["content"] for m in conv if m["role"] == "assistant")
                     chk = await env.host("check", {"transcript": transcript})
                     fails = list(chk.get("failures") or []) if not chk.get("fatal") else ["check failed"]
+                    fails += mention_failures(d, transcript)
                     if fails:
                         reasons.append("verify_failed")
                 rec["meta"]["plan_len"] = len(plan)

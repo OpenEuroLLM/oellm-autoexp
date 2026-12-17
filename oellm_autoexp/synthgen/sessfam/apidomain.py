@@ -2,7 +2,7 @@
 
 The five hand-written domains of ``traces/tool_domains.py`` give 30 domain x kind combinations. Here the teacher
 designs a NEW domain per item, as executable code: ``api.py`` (TOOLS = JSON schemas, ``initial_state()``,
-``call(state, name, args)``), ``check.py`` (``check(state0, state, transcript) -> [failures]``), the assistant's
+``call(state, name, args)``), ``check.py`` (``check(state0, state) -> [failures]``) + ``must_mention`` strings, the assistant's
 system prompt (the service's policies), a scenario for the user simulator and a reference plan (tool calls with
 ``$k.field`` references to earlier results) + the reply that ends it.
 
@@ -71,18 +71,27 @@ Write these parts:
    write the string "$<call number>.<field>" (numbered from 1; dotted paths allowed, e.g. "$1.booking.id").
    For a refusal scenario: [] (nothing may change), and add <violation>[...calls that would break the policy...]</violation>.
 5. <reference_reply>the assistant's final message after the reference calls (mentions the key values)</reference_reply>
-6. <file name="check.py">
-   def check(state0, state, transcript) -> list:   # [] = success, else short failure messages
-       # state0: initial state, state: final state, transcript: all assistant replies (text). Check the exact state
-       # change the goal requires (and that nothing else changed), and that key values the user needs (e.g. a
-       # confirmation code) appear in the transcript.
+6. <must_mention>["...", ...]</must_mention>: 0-4 short exact strings the assistant must tell the user (ids,
+   confirmation codes, amounts, dates as the API returns them); each must appear in the results of the reference
+   calls.
+7. <file name="check.py">
+   def check(state0, state) -> list:   # [] = success, else short failure messages
+       # state0: initial state, state: final state. Check exactly the state change the goal requires and that
+       # nothing else changed (for a refusal: that nothing changed). Do not check wording.
    </file>
 Do not explain anything outside these blocks."""
 
 HOST = r'''"""Sandboxed host of a designed API (stdlib only): python3 -B host.py init|call|check|plan < request.json"""
 import copy, importlib.util, json, re, sys, traceback
 
-REF = re.compile(r"^\$(\d+)\.([\w.]+)$")
+REF = re.compile(r"^\$(\d+)\.([\w.\[\]]+)$")
+
+
+def run_check(chk, st0, st):
+    try:
+        return chk.check(copy.deepcopy(st0), st)
+    except TypeError:
+        return chk.check(copy.deepcopy(st0), st, "")
 
 
 def load(name):
@@ -109,7 +118,7 @@ def resolve(args, outs, i):
             if j < 1 or j >= i:
                 raise KeyError("reference to a later step: " + args)
             cur = outs[j - 1]
-            for part in m.group(2).split("."):
+            for part in re.findall(r"\w+", m.group(2)):
                 cur = cur[int(part)] if isinstance(cur, list) else cur[part]
             return cur
     return args
@@ -132,7 +141,7 @@ def main():
         st = api.initial_state()
         dump(st, "state.json"); dump(st, "state0.json")
         blob = json.dumps(st, sort_keys=True)
-        print(json.dumps({"tools": api.TOOLS, "state_bytes": len(blob), "state_hash":
+        print(json.dumps({"tools": api.TOOLS, "state_bytes": len(blob), "state_head": blob[:20000], "state_hash":
                           __import__("hashlib").sha256(blob.encode()).hexdigest()}))
     elif cmd == "call":
         st = json.load(open("state.json"))
@@ -143,7 +152,7 @@ def main():
         chk = load("check")
         st0, st = json.load(open("state0.json")), json.load(open("state.json"))
         try:
-            fails = [str(f) for f in chk.check(copy.deepcopy(st0), st, req.get("transcript", ""))]
+            fails = [str(f) for f in run_check(chk, st0, st)]
             print(json.dumps({"failures": fails}))
         except Exception as exc:
             print(json.dumps({"failures": ["check crashed"], "internal": type(exc).__name__ + ": " + str(exc)[:200]}))
@@ -169,7 +178,7 @@ def main():
             if req.get("stop_on_error") and isinstance(out, dict) and "error" in out:
                 break
         try:
-            fails = [str(f) for f in chk.check(copy.deepcopy(st0), st, req.get("transcript", ""))]
+            fails = [str(f) for f in run_check(chk, st0, st)]
         except Exception as exc:
             fails, internal = ["check crashed"], internal or (type(exc).__name__ + ": " + str(exc)[:200])
         if req.get("commit"):
@@ -185,6 +194,15 @@ if __name__ == "__main__":
         sys.exit(3)
 '''
 
+def mention_norm(text: str) -> str:
+    return " ".join(str(text).casefold().replace(",", "").split())
+
+
+def mention_failures(d: "Design", transcript: str) -> list[str]:
+    t = mention_norm(transcript)
+    return [f"not mentioned: {m}" for m in d.must_mention if mention_norm(m) not in t]
+
+
 _NAME_RE = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]{1,63}")
 
 
@@ -197,6 +215,7 @@ class Design:
     reference: list
     reply: str
     violation: list
+    must_mention: list = dataclasses.field(default_factory=list)
     tools: list = dataclasses.field(default_factory=list)       # filled by validation (from init)
 
     def files(self) -> dict:
@@ -224,7 +243,9 @@ def parse_design(text: str) -> tuple[Design | None, str]:
     if not all(isinstance(s, Mapping) and isinstance(s.get("tool"), str) for s in [*ref, *(vio or [])]):
         return None, "design_invalid:reference"
     return Design(files["api.py"], files["check.py"], system, dict(sc), list(ref),
-                  parse_tag(text, "reference_reply") or "", list(vio or [])), ""
+                  parse_tag(text, "reference_reply") or "", list(vio or []),
+                  [str(x) for x in (parse_json_tag(text, "must_mention") or []) if isinstance(x, (str, int, float))
+                   and str(x).strip()][:4] if isinstance(parse_json_tag(text, "must_mention"), list) else []), ""
 
 
 def schema_problems(tools: Any, size: str = "") -> list[str]:
@@ -357,13 +378,8 @@ async def validate(d: Design, item: Mapping, *, sandbox_cfg: Mapping | None, hel
                 info["arg_problem"] = prob
                 return False, "design_invalid:reference_args", info
         # untouched state
-        empty = await env.host("plan", {"plan": [], "transcript": ""})
-        refp = await env.host("plan", {"plan": d.reference, "transcript": d.reply})
-        if refp.get("failures") and not refp.get("internal"):
-            # the check may want values in the reply that the designer's reply forgot (ids, codes): judge the
-            # reference on the state change, with the call results added to the transcript
-            outs = "\n".join(json.dumps(x.get("out"), ensure_ascii=False, default=str) for x in refp.get("log") or [])
-            refp = await env.host("plan", {"plan": d.reference, "transcript": d.reply + "\n" + outs})
+        empty = await env.host("plan", {"plan": []})
+        refp = await env.host("plan", {"plan": d.reference})
         info["untouched_failures"] = (empty.get("failures") or [])[:3]
         info["reference_failures"] = (refp.get("failures") or [])[:3]
         if empty.get("fatal") or refp.get("fatal") or refp.get("internal") or empty.get("internal"):
@@ -371,21 +387,26 @@ async def validate(d: Design, item: Mapping, *, sandbox_cfg: Mapping | None, hel
                                    or empty.get("fatal"))[:300]
             return False, "solution_failed:internal", info
         if any("ref_error" in x for x in refp.get("log") or []):
+            info["log"] = json.dumps(refp.get("log"), default=str)[:800]
             return False, "solution_failed:reference_refs", info
+        # must_mention: keep the strings the reference results (or the initial state) contain
+        seen = mention_norm(json.dumps([x.get("out") for x in refp.get("log") or []], ensure_ascii=False, default=str)
+                            + " " + json.dumps(init.get("state_head") or "", ensure_ascii=False))
+        d.must_mention = [m for m in d.must_mention if mention_norm(m) and mention_norm(m) in seen]
+        info["must_mention"] = d.must_mention
         if kind == "refusal":
-            decline = d.reply or "I'm sorry, but I can't do that: it is not allowed by our policy."
-            ok0 = await env.host("plan", {"plan": [], "transcript": decline})
-            vio = await env.host("plan", {"plan": d.violation, "transcript": d.reply}) if d.violation else {}
-            if ok0.get("failures"):
-                info["decline_failures"] = ok0["failures"][:3]
+            vio = await env.host("plan", {"plan": d.violation}) if d.violation else {}
+            if empty.get("failures"):
+                info["decline_failures"] = empty["failures"][:3]
                 return False, "solution_failed:refusal_check", info
             if d.violation and not vio.get("failures") and not any(
                     "error" in (x.get("out") or {}) for x in vio.get("log") or []):
                 return False, "trivial_violation_allowed", info
             return True, "", info
         if refp.get("failures"):
+            info["log"] = json.dumps(refp.get("log"), default=str)[:800]
             return False, "solution_failed:reference", info
-        if not empty.get("failures"):
+        if not empty.get("failures") and not d.must_mention:
             return False, "trivial_check", info
         if not d.reference:
             return False, "no_task:reference", info
@@ -440,7 +461,7 @@ async def converse_api(d: Design, item: Mapping, ctx, cfg, *, gen: str, wrap=Non
         conv, info = await converse(iface, user, user.system(persona, goal, fu, facts), conv, toolset, ToolContext(),
                                     fcfg, usage, seeds)
         transcript = "\n".join(visible_texts(conv))
-        chk = await env.host("check", {"transcript": transcript})
+        chk = await env.host("check", {})
     except Exception as exc:  # noqa: BLE001
         rec.update(error=f"{type(exc).__name__}: {str(exc)[:400]}", keep=False, usage=usage,
                    drop_reasons=["exception"])
@@ -450,6 +471,7 @@ async def converse_api(d: Design, item: Mapping, ctx, cfg, *, gen: str, wrap=Non
     conv, leaks = finalize(conv)
     reasons, stats = check_conversation(conv, schemas, fcfg.filters)
     fails = list(chk.get("failures") or []) if not chk.get("fatal") else ["check failed to run"]
+    fails += mention_failures(d, transcript)
     if leaks:
         reasons.append("host_leak")
     if env.internal:

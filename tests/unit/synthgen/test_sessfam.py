@@ -333,14 +333,12 @@ def call(state, name, args):
         return {"loan_id": args["loan_id"], "due": loan["due"]}
     return {"error": "unknown tool"}
 """
-CHECK_PY = """def check(state0, state, transcript):
+CHECK_PY = """def check(state0, state):
     out = []
     if state["loans"]["L1"]["renewals"] != 1:
         out.append("Dune not renewed once")
     if state["loans"]["L2"] != state0["loans"]["L2"]:
         out.append("Emma changed")
-    if "2026-05-15" not in transcript:
-        out.append("new due date not told")
     return out
 """
 API_REF = [{"tool": "find_member", "args": {"card": "C-100"}},
@@ -360,6 +358,7 @@ def api_policy(body: dict) -> dict:
                 "</system_prompt>\n"
                 f"<scenario>{json.dumps(sc)}</scenario>\n<reference>{json.dumps(API_REF)}</reference>\n"
                 "<reference_reply>Renewed Dune; it is now due 2026-05-15.</reference_reply>\n"
+                '<must_mention>["2026-05-15", "not in any result"]</must_mention>\n'
                 "<plan_request>Please renew my loan of Dune. My card is C-100.</plan_request>"}
     if "role-playing a human USER" in sys0:
         if any("2026-05-15" in str(m.get("content")) for m in msgs[1:]):
@@ -401,6 +400,7 @@ def test_api_domain_design_validate_converse(tmp_path, fake_server):
             continue
         assert r["keep"], (r.get("drop_reasons"), r.get("error"), r.get("meta", {}).get("validation"), r.get("verify"))
         assert r["verify"]["ok"] and r["stats"]["api_calls"] >= 3
+        assert r["meta"]["validation"]["must_mention"] == ["2026-05-15"]     # strings absent from the results drop
         assert [t["function"]["name"] for t in r["tools"]] == ["find_member", "list_loans", "renew_loan"]
     assert kept
 
@@ -412,7 +412,7 @@ def test_api_validation_rejects_trivial_and_capeval_overlap():
     from oellm_autoexp.synthgen.sessfam.common import Heldout
 
     item = {"id": "a/1", "facets": {"scenario": "multi_step"}}
-    d = ad.Design(API_PY, "def check(s0, s, t):\n    return []\n", "sys", {"goal": "g"}, API_REF, "r", [])
+    d = ad.Design(API_PY, "def check(s0, s):\n    return []\n", "sys", {"goal": "g"}, API_REF, "r", [])
     ok, why, _ = asyncio.run(ad.validate(d, item, sandbox_cfg=SB, heldout=Heldout()))
     assert not ok and why == "trivial_check"
     d = ad.Design(API_PY, CHECK_PY, "sys", {"goal": "g"}, API_REF, "Renewed, due 2026-05-15.", [])

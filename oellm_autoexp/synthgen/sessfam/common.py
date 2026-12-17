@@ -312,7 +312,8 @@ def finish(rec: dict, item: Mapping, design_usage: Mapping, **meta) -> dict:
 # ------------------------------------------------------------------------------------------------ design loop
 
 REPAIR = ("The automatic check of your design failed: {problem}\n\nFix the problem and return the COMPLETE corrected "
-          "design again, in exactly the same format (all parts, not only the changed ones).")
+          "design again, in exactly the same format (all parts with their tags / <file name=\"...\"> blocks, not only "
+          "the changed ones). Reply with the design only, no analysis.")
 UNREPAIRABLE = ("hidden_heldout", "design_invalid:length", "design_invalid:request", "no_task:cluster")
 QUOTE_HINT = ("an evidence quote is not a verbatim fragment of the page it names; copy quotes character by character "
               "from the page text shown")
@@ -322,7 +323,7 @@ def describe_problem(why: str, info: Mapping | None) -> str:
     info = dict(info or {})
     extra = []
     for k in ("stderr", "init", "internal", "schema", "arg_problem", "reference_failures", "untouched_failures",
-              "decline_failures", "feature_ref", "base", "trivial"):
+              "decline_failures", "feature_ref", "base", "trivial", "log", "test_output"):
         if info.get(k):
             extra.append(f"{k}: {str(info[k])[-900:]}")
     hint = {
@@ -346,6 +347,7 @@ async def design_loop(ctx, cfg, item: Mapping, prompt: str, parse, validate, u) 
     Returns (design, result, why, info, rounds used)."""
     msgs = [{"role": "user", "content": prompt}]
     info: dict = {}
+    first_raw = ""
     why = ""
     rounds = int(getattr(cfg, "repair_rounds", 0))
     for r in range(rounds + 1):
@@ -358,6 +360,8 @@ async def design_loop(ctx, cfg, item: Mapping, prompt: str, parse, validate, u) 
         if d is None:
             info["raw_head"] = (rep.content or "")[:600]
             info["raw_tail"] = (rep.content or "")[-300:]
+            if r == 0:
+                first_raw = info["raw_head"]
         if d is not None:
             v, why, info = await validate(d)
             if v is not None:
@@ -366,6 +370,8 @@ async def design_loop(ctx, cfg, item: Mapping, prompt: str, parse, validate, u) 
             break
         msgs = msgs + [{"role": "assistant", "content": rep.content},
                        {"role": "user", "content": REPAIR.format(problem=describe_problem(why, info))}]
+    if first_raw:
+        info["raw0_head"] = first_raw
     return None, None, why, {**info, "repair_rounds": r}, r
 
 
