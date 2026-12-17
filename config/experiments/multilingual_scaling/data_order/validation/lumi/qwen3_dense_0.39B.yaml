@@ -1,0 +1,34 @@
+# @package _global_
+
+# Validation for the data-order experiment (decay re-reads), 0.39B dense Qwen3-like model on LUMI.
+# Same val set and eval settings as experiments/multilingual_scaling/validation/lumi/, so the
+# numbers are comparable with the main grid. See config/sweep/multilingual_scaling/data_order/README.md.
+
+defaults:
+  - /sweep/multilingual_scaling/data_order/validation@sweep: qwen3_dense_0.39B
+  - /experiments/multilingual_scaling/common: base
+  - /experiments/multilingual_scaling/cluster: lumi
+  - /backend/megatron/multilingual_scaling: qwen3_dense_0.2B_ne # model configs
+  - /experiments/multilingual_scaling/validation/common
+  - _self_
+
+job:
+  base_output_dir: "/scratch/project_465002530/multilingual_scaling/data_order/0.2B_ne/validation/${job.name}"
+
+container:
+  env:
+    WANDB_TAGS: "lumi,data_order"
+
+backend:
+  megatron:
+    # Data-related configs (LUMI)
+    split: '1,99,0'
+    data_args_path: /scratch/project_465002530/multilingual_scaling/data_mix/1TT-option-4-val-fixed-lumi.sh
+    tokenizer_model: openeurollm/tokenizer-256k
+    data_cache_path: /scratch/project_465002530/users/dianaonutu/cache/MEGATRON_262k_val # Adjust it to your own directory
+
+    aux:
+      train_root: /scratch/project_465002530/multilingual_scaling/data_order/0.2B_ne/training
+    load: "${backend.megatron.aux.train_root}/${job.name}/checkpoints"
+
+    num_dataset_builder_threads: 1

@@ -1,0 +1,30 @@
+# @package _global_
+
+# Data-order experiment (decay re-reads), 0.39B dense Qwen3-like model on LUMI.
+# See config/sweep/multilingual_scaling/data_order/README.md.
+
+defaults:
+  - /sweep/multilingual_scaling/data_order/training@sweep: qwen3_dense_0.39B # sweep configs
+  - /experiments/multilingual_scaling/cluster: lumi
+  - /backend/megatron/multilingual_scaling: qwen3_dense_0.2B_ne # model configs
+  - /experiments/multilingual_scaling/common: base
+  - _self_
+
+job:
+  base_output_dir: "/scratch/project_465002530/multilingual_scaling/data_order/0.2B_ne/training/${job.name}"
+
+container:
+  env:
+    WANDB_TAGS: "lumi,data_order"
+
+backend:
+  megatron:
+    # No periodic eval during training on LUMI (validation runs separately)
+    eval_interval: 1_000_000_000
+
+    # Data-related configs (LUMI). The stables used datamix4-lumi.txt (project_462000963 copies,
+    # no longer readable); 1TT-option-4.sh lists the same datasets, order and weights from the
+    # project_465002530 copies. Verify the deck with the loss-residual check in the README.
+    data_args_path: /scratch/project_465002530/multilingual_scaling/data_mix/1TT-option-4.sh
+    tokenizer_model: openeurollm/tokenizer-256k
+    data_cache_path: /scratch/project_465002530/users/dianaonutu/cache/MEGATRON_262k # Adjust it to your own directory

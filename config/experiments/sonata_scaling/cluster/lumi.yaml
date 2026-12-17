@@ -8,11 +8,22 @@ defaults:
 slurm:
   sbatch:
     account: project_462001516
+  env:
+    # ROCm 7.2 compiles GPU code at startup and caches it in ~/.cache/comgr by default: ~400 MB, written by every
+    # rank at once, which exceeded the 22 GB home quota (LLVM ERROR ... Disk quota exceeded, job 24584599).
+    # (slurm.env, not container.env: only slurm.env is exported in LUMI job scripts.)
+    AMD_COMGR_CACHE_DIR: /scratch/project_462001516/users/dianaonutu/cache/comgr
+
+container:
+  # LAIF Dec 3 image (PyTorch 2.13, ROCm 7.2, Transformer Engine 2.19) instead of AutoExp_2026-07-02.sif
+  image: /appl/local/laifs/containers/lumi-multitorch-u24r72f21m50t213-20261203_155213/lumi-multitorch-plus-u24r72f21m50t213-20261203_155213.sif
 
 backend:
   megatron:
     # Frozen copy of /scratch/project_465002530/users/vitiugin/datamix/flag-mix-decont-lumi.txt (see README.md)
     data_args_path: /scratch/project_462001516/scaling_laws/sonata_scaling/data_mix/flag-mix-decont-lumi.txt
-    tokenizer_model: openeurollm/tokenizer-256k
+    # Local snapshot of openeurollm/tokenizer-256k
+    tokenizer_model: /scratch/project_465002530/cache/huggingface/hub/models--openeurollm--tokenizer-256k/snapshots/c4e908629f1355e327acfb54ac262e28211060a6
+    trust_remote_code: false  
     # Separate from the multilingual ladder's cache.
     data_cache_path: /scratch/project_462001516/users/dianaonutu/cache/MEGATRON_262k_sonata # Adjust it to your own directory

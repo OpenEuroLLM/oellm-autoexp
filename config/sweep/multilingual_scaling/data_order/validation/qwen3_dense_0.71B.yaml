@@ -1,0 +1,63 @@
+# Validation for the data-order experiment, 0.71B (Porian) / 0.4B_ne.
+# GROUP 1 mirrors ../training/qwen3_dense_0.71B.yaml entry-for-entry (plus existing_decay_dir).
+# Every compared number is evaluated here with the same val set and code:
+#   decay              the existing main-grid decay (old method), main training tree
+#   branch             the stable's branch checkpoint (start point of every decay below)
+#   ordered_decay      Exp 1
+#   rerun_decay        old method rerun (if run_rerun_decay)
+#   ordered_e2e        Exp 2, final checkpoint (if run_e2e)
+#   ordered_e2e_branch Exp 2 at the branch iteration, to compare with `branch` (if run_e2e)
+type: product
+
+groups:
+  # GROUP 0: job naming, mirrors the training sweep exactly.
+  - type: list
+    configs:
+      - backend.megatron.aux.run_prefix: "qwen3_dense_0.4B_ne_lr\\${backend.megatron.lr}_gbsz\\${backend.megatron.global_batch_size}_stable\\${backend.megatron.aux.stable_tag}"
+        job.name: "\\${backend.megatron.aux.run_prefix}_\\${stage}\\${backend.megatron.aux.budget_tag}"
+        backend.megatron.wandb_exp_name: "\\${job.name}"
+
+  # GROUP 1: mirrors training/qwen3_dense_0.71B.yaml.
+  - type: list
+    defaults:
+      backend.megatron.aux.run_rerun_decay: false
+      backend.megatron.aux.run_e2e: false
+    configs:
+      - backend.megatron.lr: 5.e-4
+        backend.megatron.global_batch_size: 256
+        backend.megatron.micro_batch_size: 2
+        backend.megatron.aux.stable_tokens: 50_000_000_000
+        backend.megatron.aux.tokens: 30_000_000_000
+        backend.megatron.aux.stable_dir: /scratch/project_465002530/multilingual_scaling/0.4B_ne/training/qwen3_dense_0.4B_ne_lr0.0005_gbsz256_stable50BT
+        backend.megatron.aux.existing_decay_dir: /scratch/project_465002530/multilingual_scaling/0.4B_ne/training/qwen3_dense_0.4B_ne_lr0.0005_gbsz256_decay30BT
+
+  # GROUP 2: stages. Each evaluates one checkpoint, pinned with ckpt_step.
+  - type: list
+    defaults:
+      backend.megatron.aux.decay_fraction: "\\${backend.megatron.aux.cooldown_decay_fraction}"
+      backend.megatron.aux.stable_tag: "\\${oc.eval:'str(\\${backend.megatron.aux.stable_tokens}//1_000_000_000)+\"BT\"'}"
+      backend.megatron.aux.budget_tag: "\\${oc.eval:'str(\\${backend.megatron.aux.tokens}//1_000_000_000)+\"BT\"'}"
+      backend.megatron.aux.end_iter: "\\${oc.eval:'(\\${backend.megatron.aux.tokens}+\\${backend.megatron.seq_length}*\\${backend.megatron.global_batch_size}-1)//(\\${backend.megatron.seq_length}*\\${backend.megatron.global_batch_size})'}"
+      backend.megatron.aux.start_iter: "\\${oc.eval:'int(\\${backend.megatron.aux.end_iter}*(1-\\${backend.megatron.aux.decay_fraction}))'}"
+      # Final decay checkpoint by default; branch stages override.
+      backend.megatron.ckpt_step: "\\${backend.megatron.aux.end_iter}"
+      backend.megatron.train_iters: "\\${backend.megatron.ckpt_step}"
+      job.start_condition:
+        class_name: FileExistsCondition
+        path: "\\${backend.megatron.load}/iter_\\${oc.eval:'str(\\${backend.megatron.ckpt_step}).zfill(7)'}"
+      job.cancel_condition: null
+    configs:
+      - stage: decay
+        backend.megatron.load: "\\${backend.megatron.aux.existing_decay_dir}/checkpoints"
+      - stage: branch
+        backend.megatron.load: "\\${backend.megatron.aux.stable_dir}/checkpoints"
+        backend.megatron.ckpt_step: "\\${backend.megatron.aux.start_iter}"
+      # Default load (leaf): the data_order training dir of the same job name.
+      - stage: ordered_decay
+      - stage: rerun_decay
+      - stage: ordered_e2e
+      - stage: ordered_e2e_branch
+        backend.megatron.load: "\\${backend.megatron.aux.train_root}/\\${backend.megatron.aux.run_prefix}_ordered_e2e\\${backend.megatron.aux.budget_tag}/checkpoints"
+        backend.megatron.ckpt_step: "\\${backend.megatron.aux.start_iter}"
+
+filter: "\\${oc.eval:'\"\\${stage}\" in (\"decay\", \"branch\", \"ordered_decay\") or (\"\\${stage}\" == \"rerun_decay\" and \\${backend.megatron.aux.run_rerun_decay}) or (\"\\${stage}\" in (\"ordered_e2e\", \"ordered_e2e_branch\") and \\${backend.megatron.aux.run_e2e})'}"

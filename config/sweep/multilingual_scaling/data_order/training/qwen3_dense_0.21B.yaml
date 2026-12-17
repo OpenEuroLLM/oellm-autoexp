@@ -1,0 +1,95 @@
+# Data-order experiment: effect of the decay re-reads, 0.21B (Porian) / 0.1B_ne.
+# See ../README.md for the design, the stages and the checks to run on the results.
+#
+# One GROUP 1 entry per existing LUMI stable trajectory used as a starting point. Each entry
+# runs `ordered_decay` (Exp 1), and optionally `rerun_decay` (control) and `ordered_e2e` (Exp 2).
+type: product
+
+groups:
+  # GROUP 0: job naming. <run_prefix> names the stable trajectory, the suffix the stage and budget:
+  #   qwen3_dense_0.1B_ne_lr0.0005_gbsz128_stable12BT_ordered_decay6BT
+  - type: list
+    configs:
+      - backend.megatron.aux.run_prefix: "qwen3_dense_0.1B_ne_lr\\${backend.megatron.lr}_gbsz\\${backend.megatron.global_batch_size}_stable\\${backend.megatron.aux.stable_tag}"
+        job.name: "\\${backend.megatron.aux.run_prefix}_\\${stage}\\${backend.megatron.aux.budget_tag}"
+        backend.megatron.wandb_exp_name: "\\${job.name}"
+
+  # GROUP 1: stable trajectories. lr, gbsz, micro_batch_size and split MUST equal the stable's
+  # (micro_batch_size and gbsz fix the node count, hence dp; cyclic order depends on dp and mbs).
+  - type: list
+    defaults:
+      backend.megatron.aux.run_rerun_decay: false
+      backend.megatron.aux.run_e2e: false
+    configs:
+      # stable12BT: LUMI, one job (19850816), dp 32 (4 nodes x 8), mbs 4, split 99,1,0,
+      # datamix4-lumi.txt. Branch checkpoint iter_0009156 on scratch.
+      # Existing decay6BT (r = 0.8*6/12 = 40% of decay samples re-read): first trained by job
+      # 19855141 (split 99,1,0), then retrained by 20435634 with split 100,0,0, which overwrote
+      # iter_0011445 -> the stored decay is a different-split decay, hence rerun_decay here.
+      - backend.megatron.lr: 5.e-4
+        backend.megatron.global_batch_size: 128
+        backend.megatron.micro_batch_size: 4
+        backend.megatron.split: "99,1,0"
+        backend.megatron.aux.stable_tokens: 12_000_000_000
+        backend.megatron.aux.tokens: 6_000_000_000
+        backend.megatron.aux.stable_dir: /scratch/project_465002530/multilingual_scaling/0.1B_ne/training/qwen3_dense_0.1B_ne_lr0.0005_gbsz128_stable12BT
+        backend.megatron.aux.run_rerun_decay: true
+        backend.megatron.aux.run_e2e: true
+
+  # GROUP 2: stages.
+  - type: list
+    defaults:
+      backend.megatron.aux.decay_fraction: "\\${backend.megatron.aux.cooldown_decay_fraction}"
+      backend.megatron.aux.stable_tag: "\\${oc.eval:'str(\\${backend.megatron.aux.stable_tokens}//1_000_000_000)+\"BT\"'}"
+      backend.megatron.aux.budget_tag: "\\${oc.eval:'str(\\${backend.megatron.aux.tokens}//1_000_000_000)+\"BT\"'}"
+      # T_S: the stable's train_iters (sets the deck size N = T_S*gbsz and the cyclic order).
+      backend.megatron.aux.stable_iters: "\\${oc.eval:'(\\${backend.megatron.aux.stable_tokens}+\\${backend.megatron.seq_length}*\\${backend.megatron.global_batch_size}-1)//(\\${backend.megatron.seq_length}*\\${backend.megatron.global_batch_size})'}"
+      # T_B: last iteration of the decay to budget B (same as the main sweep's decay train_iters).
+      backend.megatron.aux.end_iter: "\\${oc.eval:'(\\${backend.megatron.aux.tokens}+\\${backend.megatron.seq_length}*\\${backend.megatron.global_batch_size}-1)//(\\${backend.megatron.seq_length}*\\${backend.megatron.global_batch_size})'}"
+      # Branch point and decay length, same formulas as the main sweep, so the LR schedule is
+      # identical step for step: constant until end_iter - lr_wsd_decay_iters, then linear to 0.
+      backend.megatron.aux.start_iter: "\\${oc.eval:'int(\\${backend.megatron.aux.end_iter}*(1-\\${backend.megatron.aux.decay_fraction}))'}"
+      backend.megatron.lr_wsd_decay_iters: "\\${oc.eval:'int(\\${backend.megatron.aux.end_iter}*\\${backend.megatron.aux.decay_fraction})'}"
+      backend.megatron.lr_decay_iters: "\\${backend.megatron.aux.end_iter}"
+      # Finished = checkpoint at end_iter saved (the default looks for train_iters, which the
+      # exit_interval runs never reach).
+      job.finish_condition:
+        class_name: OrCondition
+        conditions:
+          - class_name: ShellCommandCondition
+            command: "sh /scratch/project_465002530/users/dianaonutu/oellm-autoexp/scripts/checkpoint_reached.sh \\${job.base_output_dir}/checkpoints \\${backend.megatron.aux.end_iter}"
+    configs:
+      # EXP 1: decay from the stable's branch checkpoint, continuing the stable's data order.
+      # Same deck and cyclic order as the stable (train_iters = T_S, same dp/mbs/split), so
+      # iterations start_iter+1..end_iter read exactly the batches the stable read there.
+      - stage: ordered_decay
+        backend.megatron.train_iters: "\\${backend.megatron.aux.stable_iters}"
+        backend.megatron.exit_interval: "\\${backend.megatron.aux.end_iter}"
+        backend.megatron.load: "\\${backend.megatron.aux.stable_dir}/checkpoints"
+        backend.megatron.ckpt_step: "\\${backend.megatron.aux.start_iter}"
+        backend.megatron.override_opt_param_scheduler: true
+        job.start_condition:
+          class_name: FileExistsCondition
+          path: "\\${backend.megatron.aux.stable_dir}/checkpoints/iter_\\${oc.eval:'str(\\${backend.megatron.aux.start_iter}).zfill(7)'}"
+
+      # CONTROL: the old method (main sweep decay stage), rerun with today's code, data copies
+      # and eval, from the same branch checkpoint. Own deck of size T_B*gbsz, so it re-reads
+      # 0.8*B/S of its decay samples.
+      - stage: rerun_decay
+        backend.megatron.train_iters: "\\${backend.megatron.aux.end_iter}"
+        backend.megatron.load: "\\${backend.megatron.aux.stable_dir}/checkpoints"
+        backend.megatron.ckpt_step: "\\${backend.megatron.aux.start_iter}"
+        backend.megatron.override_opt_param_scheduler: true
+        job.start_condition:
+          class_name: FileExistsCondition
+          path: "\\${backend.megatron.aux.stable_dir}/checkpoints/iter_\\${oc.eval:'str(\\${backend.megatron.aux.start_iter}).zfill(7)'}"
+
+      # EXP 2: the same data stream as ordered_decay, trained from scratch in one job: stable
+      # LR to start_iter, decay to end_iter, no checkpoint loading. Same seed/deck/order as the
+      # stable, so it should retrace it. Saves the branch checkpoint for a weight comparison.
+      - stage: ordered_e2e
+        backend.megatron.train_iters: "\\${backend.megatron.aux.stable_iters}"
+        backend.megatron.exit_interval: "\\${backend.megatron.aux.end_iter}"
+        backend.megatron.aux.save_step_br_0: "\\${backend.megatron.aux.start_iter}"
+
+filter: "\\${oc.eval:'\"\\${stage}\" == \"ordered_decay\" or (\"\\${stage}\" == \"rerun_decay\" and \\${backend.megatron.aux.run_rerun_decay}) or (\"\\${stage}\" == \"ordered_e2e\" and \\${backend.megatron.aux.run_e2e})'}"

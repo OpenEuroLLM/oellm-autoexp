@@ -32,9 +32,10 @@ python scripts/run_autoexp.py --config-name experiments/sonata_scaling/training/
 `<config>` is `smoke_0.21B` or `qwen3_dense_{0.21B,0.39B,0.71B,1.26B}`. Add `--dry-run` to render the job script
 without submitting.
 
-**Run the smoke test first** (300 iterations, decay from 240). Once the log says
-`successfully saved checkpoint from iteration 100`, cancel the Slurm job with `scancel`. Check that:
-- autoexp resubmits the job, and it resumes from its last checkpoint without a jump in the loss;
+**Run the smoke test first** (300 iterations, decay from 240). autoexp submits it once and never resubmits it
+(`common/smoke.yaml`). Once the log says `successfully saved checkpoint from iteration 100`, cancel the Slurm job with
+`scancel` and launch it again by hand. Check that:
+- it resumes from its last checkpoint without a jump in the loss;
 - the LR is constant at 4e-3 until iteration 240, then falls linearly to 0 at 300;
 - the log ends with `validation loss at iteration 300 on validation set`, and the job is not resubmitted;
 - index building does not fail or hang. With 0.2% held out, a very small source can end up without validation documents.

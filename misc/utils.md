@@ -20,7 +20,7 @@
 
 ## Monitor:
 0.1B:
-`python scripts/monitor_autoexp.py --session-dir ./monitor_state/1785279162`
+`uv run --python 3.12 python scripts/monitor_autoexp.py --session-dir ./monitor_state/1785279162`
 
 ## Collect validation loss:
 
