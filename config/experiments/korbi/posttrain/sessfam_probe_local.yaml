@@ -1,0 +1,51 @@
+# @package _global_
+# Probe of the teacher-designed tool-session families (docs/nucleus_hybrid_posttraining/session_families.md §4):
+# design yield, solve yield, kept tokens per item, drop reasons, diversity, sample transcripts. Teacher = the DS TEST
+# endpoint (10.6.0.30:8000, testing only, <= 16 in flight), so it runs on the WORKSTATION as a detached local
+# process: no GPU, no Slurm; local sandbox (bwrap). Plan: config/posttrain/synthgen/sessfam_probe_api.yaml. The web
+# family needs a local web store (Simple English Wikipedia, built once with scripts/posttrain/rl/web/build_store.sh,
+# see session_families.md §4). From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor \
+#     --config-name experiments/korbi/posttrain/sessfam_probe_local --yes 'aux.tasks=sess_data sess_repo' aux.n=30
+# Result: ${aux.out}/report.json, ${aux.out}/samples.md (sessfam_report.py).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  tasks: sess_data sess_repo sess_web sess_api sess_recovery
+  n: 30
+  concurrency: 8
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/sessfam_probe
+  plan: ${aux.code}/config/posttrain/synthgen/sessfam_probe_api.yaml
+  web_store: ${aux.out}/web_store/web.sqlite
+  ov: -o out_root=${aux.out} -o _vars.web_store=${aux.web_store}
+  sg: PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/synthgen.py
+
+backend:
+  command: >-
+    mkdir -p ${aux.out} && ${aux.sg} validate --plan ${aux.plan} ${aux.ov}
+    && for t in ${aux.tasks}; do ${aux.sg} run-task --plan ${aux.plan} ${aux.ov} --task $t --n ${aux.n}
+    --concurrency ${aux.concurrency} || exit 1; done
+    && PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/sessfam_report.py
+    --records '${aux.out}/sess_*/*.jsonl' --out ${aux.out}/report.json --samples ${aux.out}/samples.md
+
+job:
+  local: true
+  name: sessfam_probe
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 14400
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "12:00:00"

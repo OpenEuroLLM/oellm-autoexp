@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import hashlib
 import json
 import os
@@ -157,6 +158,11 @@ class Heldout:
 
     @classmethod
     def load(cls, path: str | None) -> "Heldout":
+        """Cached per path (a fleet client loads it once, not per item)."""
+        return _load_heldout(str(path or ""))
+
+    @classmethod
+    def _load(cls, path: str | None) -> "Heldout":
         p = Path(os.path.expandvars(path)) if path else None
         if p is None or not p.exists():
             return cls()
@@ -206,6 +212,11 @@ class Heldout:
         out += [f"url:{u}" for u in urls if u in self.urls]
         out += [f"name:{n}" for n in names if str(n).casefold() in self.names]
         return out
+
+
+@functools.lru_cache(maxsize=4)
+def _load_heldout(path: str) -> Heldout:
+    return Heldout._load(path or None)
 
 
 # The capeval planning eval runs a mock project-management API (chatevals/agentic.py PL_TOOLS); generated planning /

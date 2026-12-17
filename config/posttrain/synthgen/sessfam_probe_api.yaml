@@ -1,0 +1,31 @@
+# Probe of the teacher-designed session families (docs/nucleus_hybrid_posttraining/session_families.md) against the
+# DeepSeek-V4.1-Flash TEST endpoint (synth_v0.yaml ds41flash_api*, testing only, <= 16 requests in flight), on the
+# workstation (local sandbox: bwrap). Run through config/experiments/korbi/posttrain/sessfam_probe_local.yaml
+# (aux.task / aux.n), which overrides out_root and _vars.web_store. <= 30 items per family.
+_vars:
+  web_store: output/sessfam_probe/web_store/web.sqlite
+  taxonomy: config/posttrain/synthgen/items/session_facets_v1.yaml
+
+seed: 2026
+out_root: output/sessfam_probe
+concurrency: 12
+
+sources:
+  data_task: {class_name: FacetSource, family: data_task, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
+  synth_repo: {class_name: FacetSource, family: synth_repo, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
+  web_task: {class_name: FacetSource, family: web_task, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
+  api_domain: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
+  recovery: {class_name: FacetSource, family: recovery, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
+
+tasks:
+  - {name: sess_data, category: tool, part: P, source: data_task, target: 30, export: false,
+     generator: {class_name: DataTaskGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: sess_repo, category: tool, part: P, source: synth_repo, target: 30, export: false,
+     generator: {class_name: SynthRepoGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: sess_web, category: tool, part: P, source: web_task, target: 30, export: false,
+     generator: {class_name: WebTaskGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 web_store: "${_vars.web_store}"}}
+  - {name: sess_api, category: tool, part: P, source: api_domain, target: 30, export: false,
+     generator: {class_name: ApiDomainGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: sess_recovery, category: tool, part: P, source: recovery, target: 30, export: false,
+     generator: {class_name: RecoveryGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
