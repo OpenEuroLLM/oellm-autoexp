@@ -1,0 +1,67 @@
+# @package _global_
+# Student takeover generation (docs/nucleus_hybrid_posttraining/student_takeover.md §6) as a LOW-PRIORITY pool run
+# on the EXCLUDED buffer nodes of the main run's host (same safety as synthgen_mn5.yaml / capeval_mn5.yaml):
+# 3 nodes = DeepSeek-V4.1-Flash on 2 (synthgen_run.py, DP8 x EP + DSpark) + our latest export on the last one
+# (serve_vllm.sh kind oellm, DP4 x EP). One run = one plan part for one segment (<= aux.segment_s); re-enqueue the
+# same part to continue (append-only outputs, every client skips the ids it has).
+#
+#   S=/gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_takeover     # ./sync_to_marenostrum.sh takeover
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C $S/config \
+#     --config-name experiments/korbi/posttrain/takeover_mn5 aux.part=T1 --yes
+#   # one node against a running teacher (e.g. a fleet server): aux.nodes=1 aux.teacher_url=http://<head>:8200
+#   # plan only, on the login node: python scripts/posttrain/traces/takeover_run.py --plan ... --part T1 \
+#   #   --student-model ${aux.student_model} --dry-run --dry-nodes a,b,c
+#
+# A new checkpoint: export it (hf_export_mn5.yaml), set aux.student_model AND the plan's _vars.student_label
+# (takeover_run.py refuses a mismatch), use a new out_root (records are per student).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  part: T1
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_takeover
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  plan: ${aux.snapshot}/config/posttrain/synthgen/takeover_v1.yaml
+  work: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth_takeover_v1/_runs
+  student_model: /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_115000
+  teacher_url: ""           # set (with aux.nodes=1) to use a running teacher instead of serving one
+  segment_s: 18000          # clients stop 5 h after the step started (teacher load ~15-20 min included)
+  max_model_len: 65536
+  nodes: 3
+  time: "05:30:00"
+  priority: 5
+
+backend:
+  env:
+    REPO: ${aux.snapshot}
+  command: >-
+    ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/takeover_run.py --plan ${aux.plan} --part ${aux.part}
+    --student-model ${aux.student_model} --teacher-url "${aux.teacher_url}" --segment-s ${aux.segment_s}
+    --max-model-len ${aux.max_model_len} --state-dir ${aux.work}
+
+job:
+  name: takeover_${aux.part}
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 18000
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: ${aux.priority}
+  # never resumed by the pool on its own: re-enqueue the part (resumable outputs)
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
+
+stage: posttrain

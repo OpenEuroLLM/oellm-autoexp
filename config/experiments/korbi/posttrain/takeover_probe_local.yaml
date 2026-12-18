@@ -1,0 +1,58 @@
+# @package _global_
+# Live probe of the student takeover (docs/nucleus_hybrid_posttraining/student_takeover.md §8) on the WORKSTATION:
+# teacher = the DS TEST endpoint (10.6.0.30:8000, testing only, <= 16 in flight), student = Qwen3-0.6B on the local
+# GPU (hf_openai_server.py on port 8130, started by the job). No Slurm; local sandbox. Plan:
+# config/posttrain/synthgen/takeover_probe_api.yaml. Items: written prompts of the 12-17 spec probe. From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor \
+#     --config-name experiments/korbi/posttrain/takeover_probe_local --yes 'aux.tasks=to_mtif to_bridge' aux.n=16
+# Result: ${aux.out}/report.json, ${aux.out}/samples.md (takeover_report.py).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  tasks: to_mtif to_bridge to_recovery to_data
+  n: 16
+  concurrency: 8
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/takeover_probe
+  plan: ${aux.code}/config/posttrain/synthgen/takeover_probe_api.yaml
+  student_model: /mnt/data2/.cache/huggingface/hub/models--Qwen--Qwen3-0.6B/snapshots/c1899de289a04d12100db370d81485cdf75e47ca
+  ov: -o out_root=${aux.out} -o _vars.items=${aux.out}/items
+  sg: PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/synthgen.py
+  rep: PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/takeover_report.py
+
+backend:
+  command: >-
+    mkdir -p ${aux.out}/items
+    && ${aux.rep} items --records ${aux.code}/output/cool2t_spec_probe/mtif_spec/spec_mtif.jsonl
+    ${aux.code}/output/cool2t_spec_probe/nothink_spec/spec_nothink.jsonl --out ${aux.out}/items/mtif.jsonl --n 40
+    && ${aux.rep} items --records ${aux.code}/output/cool2t_spec_probe/bridge_spec/spec_bridge.jsonl
+    ${aux.code}/output/bridge_lang_probe/bridge_spec/spec_bridge.jsonl --out ${aux.out}/items/bridge.jsonl
+    && (curl -sf http://127.0.0.1:8130/v1/models >/dev/null || (HF_HUB_OFFLINE=1 nohup ${aux.py}
+    ${aux.code}/scripts/posttrain/traces/hf_openai_server.py --model ${aux.student_model} --name student --port 8130
+    --max-batch 16 > ${aux.out}/student_server.log 2>&1 &) ; for i in $(seq 1 60); do curl -sf
+    http://127.0.0.1:8130/v1/models >/dev/null && break; sleep 5; done)
+    && ${aux.sg} validate --plan ${aux.plan} ${aux.ov}
+    && for t in ${aux.tasks}; do ${aux.sg} run-task --plan ${aux.plan} ${aux.ov} --task $t --n ${aux.n}
+    --concurrency ${aux.concurrency} || exit 1; done
+    && ${aux.rep} report --records '${aux.out}/to_*/*.jsonl' --out ${aux.out}/report.json --samples ${aux.out}/samples.md
+
+job:
+  local: true
+  name: takeover_probe
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 14400
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "12:00:00"

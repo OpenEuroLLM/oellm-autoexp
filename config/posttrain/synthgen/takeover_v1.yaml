@@ -1,0 +1,69 @@
+# Student takeover, first tranche (docs/nucleus_hybrid_posttraining/student_takeover.md): our latest export (the
+# student, amb_115000) drives tool sessions / multi-turn IF / multilingual chats; at its first program-detected error
+# DeepSeek-V4.1-Flash takes over from that exact state. Only the teacher turns after the takeover are trained
+# ("train": false on the student turns; build_chat_mask_data.py). Separate from cool2t_v1.yaml: it needs a checkpoint
+# and a second server (the student), and it is re-run per checkpoint (student_label = the export).
+#
+#   python scripts/posttrain/traces/synthgen.py validate --plan config/posttrain/synthgen/takeover_v1.yaml
+#   python scripts/posttrain/traces/takeover_run.py --plan config/posttrain/synthgen/takeover_v1.yaml --part T1 \
+#       --student-model /gpfs/scratch/ehpc533/hybrid_nucleus/hf_exports/ambitious_v4b_fork_bg_fp8_115000 --dry-run
+#   pool run: config/experiments/korbi/posttrain/takeover_mn5.yaml (3 nodes: teacher 2 + student 1)
+#
+# Items (built once on MN5 from the cool2t records, student_takeover.md §6):
+#   python scripts/posttrain/traces/takeover_report.py items --out ${_vars.items}/mtif.jsonl --n 200000 \
+#     --records <synth_cool2t_v1>/mtif_spec/**/spec_mtif.jsonl <synth_cool2t_v1>/nothink_spec/**/spec_nothink.jsonl
+#   python scripts/posttrain/traces/takeover_report.py items --out ${_vars.items}/bridge.jsonl --n 200000 \
+#     --records <synth_cool2t_v1>/bridge_spec/**/spec_bridge.jsonl
+# Session families: facet items on the fly (FacetSource; the takeover seed differs from cool2t_v1's tasks).
+#
+# Targets = attempted items (records). Expected yield / cost per attempt: student_takeover.md §7 [est. until the
+# first MN5 segment]: ~110k attempts -> ~50k kept rows, ~0.25B trained tokens, ~1.1k GPU-h.
+_vars:
+  items: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_takeover
+  capeval: /gpfs/projects/ehpc533/users/korbip/data/chat_evals/capeval_v1
+  taxonomy: config/posttrain/synthgen/items/session_facets_v1.yaml
+  student: amb_student
+  student_label: ambitious_v4b_fork_bg_fp8_115000
+  sandbox: {workspace_root: /tmp/takeover_ws}
+
+seed: 2027
+derive_task_seeds: true
+out_root: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth_takeover_v1
+concurrency: 384
+
+sources:
+  mtif: {class_name: JsonlSource, paths: ["${_vars.items}/mtif.jsonl"]}
+  bridge: {class_name: JsonlSource, paths: ["${_vars.items}/bridge.jsonl"]}
+  data_task: {class_name: FacetSource, family: data_task, taxonomy: "${_vars.taxonomy}", n: 200000}
+  recovery: {class_name: FacetSource, family: recovery, taxonomy: "${_vars.taxonomy}", n: 200000}
+  api_domain: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.taxonomy}", n: 200000}
+  synth_repo: {class_name: FacetSource, family: synth_repo, taxonomy: "${_vars.taxonomy}", n: 200000}
+
+tasks:
+  # ---- B5 tool sessions (runner synth_container: sandbox; records are anneal rows)
+  - {name: to_data, category: tool, part: T1, source: data_task, target: 20000, weight: 3,
+     generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash,
+                 student: "${_vars.student}", student_label: "${_vars.student_label}",
+                 inner: {class_name: DataTaskGenerator, heldout: "${_vars.capeval}", sandbox: "${_vars.sandbox}"}}}
+  - {name: to_recovery, category: tool, part: T1, source: recovery, target: 20000, weight: 2,
+     generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash,
+                 student: "${_vars.student}", student_label: "${_vars.student_label}",
+                 inner: {class_name: RecoveryGenerator, heldout: "${_vars.capeval}", sandbox: "${_vars.sandbox}"}}}
+  - {name: to_api, category: tool, part: T1, source: api_domain, target: 15000, weight: 1.5,
+     generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash,
+                 student: "${_vars.student}", student_label: "${_vars.student_label}",
+                 inner: {class_name: ApiDomainGenerator, heldout: "${_vars.capeval}", sandbox: "${_vars.sandbox}"}}}
+  - {name: to_repo, category: tool, part: T1, source: synth_repo, target: 5000, weight: 1.5,
+     generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash,
+                 student: "${_vars.student}", student_label: "${_vars.student_label}",
+                 inner: {class_name: SynthRepoGenerator, heldout: "${_vars.capeval}", sandbox: "${_vars.sandbox}"}}}
+  # ---- B3 multi-turn IF / B6 reply language (runner synth)
+  - {name: to_mtif, category: if_multi_turn, part: T1, source: mtif, target: 30000, weight: 1,
+     generator: {class_name: TakeoverGenerator, teacher: ds41flash, student: "${_vars.student}",
+                 student_label: "${_vars.student_label}", chat_mode: keep,
+                 inner: {class_name: MtifGenerator, think_frac: 0.5, retries: 2}}}
+  - {name: to_bridge, category: multilingual, part: T1, source: bridge, target: 20000, weight: 1,
+     generator: {class_name: TakeoverGenerator, teacher: ds41flash, student: "${_vars.student}",
+                 student_label: "${_vars.student_label}", chat_mode: keep, followups: 2,
+                 inner: {class_name: BridgeGenerator, conditions: {free: 0.5, instr_en: 0.25, instr_other: 0.2,
+                                                                   nothink_flag: 0.05}, other_input: 1.0}}}

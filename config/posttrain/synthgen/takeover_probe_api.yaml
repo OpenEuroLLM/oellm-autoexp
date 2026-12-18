@@ -1,0 +1,37 @@
+# Live probe of the student takeover (docs/nucleus_hybrid_posttraining/student_takeover.md §8) on the workstation:
+# teacher = the DeepSeek-V4.1-Flash TEST endpoint (synth_v0.yaml ds41flash_api*, testing only, <= 16 in flight),
+# student = a stand-in (config/posttrain/traces/student_takeover.yaml): Qwen3-0.6B on the local GPU through
+# scripts/posttrain/traces/hf_openai_server.py (port 8130). Local sandbox. Small n. Run with
+# config/experiments/korbi/posttrain/takeover_probe_local.yaml (items from earlier spec probes, report).
+_vars:
+  items: output/takeover_probe/items
+  taxonomy: config/posttrain/synthgen/items/session_facets_v1.yaml
+  student: qwen3_06b_local
+
+seed: 2026
+out_root: output/takeover_probe
+concurrency: 8
+
+sources:
+  mtif: {class_name: JsonlSource, paths: ["${_vars.items}/mtif.jsonl"]}
+  bridge: {class_name: JsonlSource, paths: ["${_vars.items}/bridge.jsonl"]}
+  data_task: {class_name: FacetSource, family: data_task, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
+  recovery: {class_name: FacetSource, family: recovery, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
+
+tasks:
+  - {name: to_mtif, category: if, part: P, source: mtif, target: 16, export: false,
+     generator: {class_name: TakeoverGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 student: "${_vars.student}", student_label: qwen3-0.6b-standin, student_max_tokens: 2048,
+                 chat_mode: keep, inner: {class_name: MtifGenerator, think_frac: 0.5, retries: 1}}}
+  - {name: to_bridge, category: multilingual, part: P, source: bridge, target: 16, export: false,
+     generator: {class_name: TakeoverGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 student: "${_vars.student}", student_label: qwen3-0.6b-standin, student_max_tokens: 2048,
+                 followups: 2, chat_mode: keep, inner: {class_name: BridgeGenerator}}}
+  - {name: to_data, category: tool, part: P, source: data_task, target: 10, export: false,
+     generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash_api,
+                 aux_teacher: ds41flash_api_nothink, student: "${_vars.student}", student_label: qwen3-0.6b-standin,
+                 student_max_tokens: 2048, inner: {class_name: DataTaskGenerator, env: {max_tool_rounds: 12}}}}
+  - {name: to_recovery, category: tool, part: P, source: recovery, target: 10, export: false,
+     generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash_api,
+                 aux_teacher: ds41flash_api_nothink, student: "${_vars.student}", student_label: qwen3-0.6b-standin,
+                 student_max_tokens: 2048, inner: {class_name: RecoveryGenerator, fc: {max_tool_rounds: 8}}}}
