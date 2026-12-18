@@ -99,12 +99,19 @@ class TeacherMixConfig(ConfigInterface):
     both). The shard's generator runs with the part's teacher (``teacher`` and ``aux_teacher`` =
     ``<teacher>_nothink`` when the client config has it). Every record carries ``meta.teacher`` for ablations.
     Unsharded tasks keep their own ``generator.teacher``.
+
+    ``dual_share`` (default 0 = off): the share of each sharded task's items that EVERY fleet teacher generates (a
+    hash of (task, item id): the same items in every run), as for a ``both`` task; ``dual_tasks`` overrides it per
+    task. Two answers per item give the ``teachers`` preference pairs (``synthgen.pairs``, revise_and_pairs.md §3).
+    Only tasks with a source (the item id is shared); the task's records grow by ``dual_share`` x (teachers - 1).
     """
 
     fleet: dict[str, float] = field(default_factory=dict)
     shares: dict[str, float] = field(default_factory=dict)
     tasks: dict[str, dict[str, float]] = field(default_factory=dict)
     both: list[str] = field(default_factory=list)
+    dual_share: float = 0.0
+    dual_tasks: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(kw_only=True)

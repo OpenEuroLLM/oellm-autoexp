@@ -172,3 +172,39 @@ def test_premise_uses_cross_family_judge(tmp_path, fake_server):
     cc.write_text(yaml.safe_dump(cfg))
     errs = sp.validate_plan(sp.plan_from_dict(d), None)[0]
     assert any("own family" in e for e in errs)
+
+
+def test_dual_share(tmp_path):
+    """teacher_mix.dual_share (default 0): a stable hash share of each sourced task's items goes to every fleet
+    teacher (two answers per item -> teacher preference pairs); dual_tasks overrides per task; validation."""
+    plan = _plan(tmp_path)
+    base = {t.part: [it["id"] for it in sp.select_task_items(plan, t)] for t in _shards(plan, "nt")}
+    assert not any(sp.is_dual(plan, "nt", f"it{k}") for k in range(400))          # default off: unchanged
+    mix = {"fleet": {"ds41flash": 0.75, "mistral5flash": 0.25}, "tasks": {"nt": {"ds41flash": 0.5, "mistral5flash": 0.5}},
+           "both": ["both_t"], "dual_share": 0.1, "dual_tasks": {"chat": 0.0}}
+    plan2 = _plan(tmp_path, mix=mix)
+    assert sp.validate_plan(plan2, None)[0] == []
+    dual = {f"it{k}" for k in range(400) if sp.is_dual(plan2, "nt", f"it{k}")}
+    assert 20 <= len(dual) <= 60                                                    # ~10 % of 400
+    assert dual == {f"it{k}" for k in range(400) if sp.is_dual(_plan(tmp_path, mix=mix), "nt", f"it{k}")}  # stable
+    ft = sp.fleet_teachers(plan2)
+    got = {t.part: [it["id"] for it in sp.select_task_items(plan2, t)] for t in _shards(plan2, "nt")}
+    teachers_of: dict[str, set] = {}
+    for part, ids in got.items():
+        for i in ids:
+            teachers_of.setdefault(i, set()).add(ft[part])
+    assert {i for i, ts in teachers_of.items() if len(ts) == 2} == dual            # dual items: both teachers
+    assert all(len(ts) == 1 for i, ts in teachers_of.items() if i not in dual)
+    for part, ids in got.items():                                                    # the others did not move
+        assert [i for i in ids if i not in dual] == [i for i in base[part] if i not in dual]
+    head = [it["id"] for it in sp.select_task_items(plan2, plan2.tasks[0])[:300]]
+    assert sum(t.target for t in _shards(plan2, "nt")) == 300 + sum(i in dual for i in head)
+
+    def errs(m):
+        return " ".join(sp.validate_plan(_plan(tmp_path, mix=m), None)[0])
+
+    fleet = {"ds41flash": 0.75, "mistral5flash": 0.25}
+    assert "not in [0, 1]" in errs({"fleet": fleet, "dual_share": 1.5})
+    assert "not a sharded task" in errs({"fleet": fleet, "dual_tasks": {"nosuch": 0.1}})
+    assert "no shared item ids" in errs({"fleet": fleet, "dual_tasks": {"chat": 0.2}})
+    assert "need a fleet" in errs({"dual_share": 0.1})

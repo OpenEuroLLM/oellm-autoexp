@@ -325,13 +325,29 @@ def item_teacher(plan: PlanConfig, task_name: str, item_id: str) -> str:
     return list(shares)[-1]
 
 
+def dual_share(plan: PlanConfig, task_name: str) -> float:
+    """The share of a sharded task's items that every fleet teacher generates (``teacher_mix.dual_share`` /
+    ``dual_tasks``; 0 = off)."""
+    m = plan.teacher_mix
+    return float(m.dual_tasks.get(task_name, m.dual_share))
+
+
+def is_dual(plan: PlanConfig, task_name: str, item_id: str) -> bool:
+    """The item goes to every fleet teacher: a ``both`` task, or a hash of (task, item id) below the dual share."""
+    if task_name in plan.teacher_mix.both:
+        return True
+    d = dual_share(plan, task_name)
+    return d > 0 and seeds.unit(0, f"teacher_dual:{task_name}", str(item_id)) < d
+
+
 def item_shards(plan: PlanConfig, task_name: str, item_id: str) -> list[int]:
     """The shard indices an item of a sharded task goes to: one (``seeds.item_shard``) without a mix; with a mix one
-    of its teacher's shards, or one shard per fleet teacher for a task in ``teacher_mix.both``."""
+    of its teacher's shards, or one shard per fleet teacher for a task in ``teacher_mix.both`` and for the
+    ``dual_share`` of the items (:func:`is_dual`)."""
     n = int(plan.shards)
     if not mix_active(plan):
         return [seeds.item_shard(str(item_id), n)]
-    teachers = (list(plan.teacher_mix.fleet) if task_name in plan.teacher_mix.both
+    teachers = (list(plan.teacher_mix.fleet) if is_dual(plan, task_name, item_id)
                 else [item_teacher(plan, task_name, item_id)])
     out = []
     for t in teachers:
@@ -672,11 +688,11 @@ def validate_plan(plan: PlanConfig, mix_groups: str | Path | None = blocks.MIX_G
 def validate_teacher_mix(plan: PlanConfig) -> list[str]:
     """Errors of ``plan.teacher_mix`` (none without a mix)."""
     m = plan.teacher_mix
-    if not (m.fleet or m.shares or m.tasks or m.both):
+    if not (m.fleet or m.shares or m.tasks or m.both or m.dual_share or m.dual_tasks):
         return []
     errs: list[str] = []
     if not m.fleet:
-        return ["teacher_mix: shares / tasks / both need a fleet (teacher -> share of the shard parts)"]
+        return ["teacher_mix: shares / tasks / both / dual_share need a fleet (teacher -> share of the shard parts)"]
     if int(plan.shards) <= 0:
         return ["teacher_mix needs plan.shards > 0 (one server per shard part)"]
     names = _teacher_names(plan.client_config)
@@ -694,9 +710,16 @@ def validate_teacher_mix(plan: PlanConfig) -> list[str]:
             errs.append(f"teacher_mix.{where}: {bad} not in the fleet (no server would serve them)")
         if shares and not any(float(w) > 0 for w in shares.values()):
             errs.append(f"teacher_mix.{where}: all shares are 0")
-    for k in list(m.tasks) + list(m.both):
+    for k in list(m.tasks) + list(m.both) + list(m.dual_tasks):
         if k not in sharded:
             errs.append(f"teacher_mix: task {k!r} is not a sharded task of the plan")
+    for where, d in [("dual_share", m.dual_share)] + [(f"dual_tasks.{k}", v) for k, v in m.dual_tasks.items()]:
+        if not 0.0 <= float(d) <= 1.0:
+            errs.append(f"teacher_mix.{where}: {d} is not in [0, 1]")
+    sourceless = {t.name for t in plan.tasks if is_sharded(t) and not t.source}
+    for k in sorted(set(m.dual_tasks) & sourceless):
+        if float(m.dual_tasks[k]) > 0:
+            errs.append(f"teacher_mix.dual_tasks.{k}: a task without a source has no shared item ids (no pairs)")
     for t in plan.tasks:
         if is_sharded(t) and t.source and t.source in plan.sources:
             try:
