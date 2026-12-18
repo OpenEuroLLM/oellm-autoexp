@@ -436,3 +436,27 @@ Same run_autoexp job as synthgen_unification.md §10.5 (`aux.task=pushback_valid
   2 `over_challenge` drops. Caveat: the "true but surprising" premises are written by the aux teacher and not
   verified; some are doubtful ("an LED can emit light after its power source is disconnected because ...").
   [open] a verification pass (thinking judge) on true premises before the mass run.
+
+### 8.5 Grounded follow-up prompts and the bridge reasoning-language policy (2026-12-18)
+
+User decisions (2026-12-18): reasoning in the input language is allowed, an explicit reasoning-language instruction
+must be followed (synthetic_data.md §12); follow-up-style prompts only where the earlier context exists.
+
+**Follow-up style (finding 5 of §8.1).** Chosen path: fix at WRITE time in `SpecGenerator`, no pool rebuild.
+- The taxonomy style "a follow-up-style message that still makes sense on its own" (1 of 12 styles, ~8 % of the
+  nothink / if / bridge / mtif items) is replaced by another style (hash of the item id; `meta.style_written`).
+- The writer prompt says the message is the user's FIRST message (no earlier conversation, answer or message).
+- A written prompt that still matches `spec.PRIOR_CONTEXT` (English: "our earlier chat", "following up on our",
+  "as we discussed", "you said last time", ...) is rewritten once with an explicit note, else dropped
+  (`prompt_prior_context`). Safety prompts are exempt (their framings may legitimately invent a story).
+- Why not the taxonomy: `cool2t_items.py` draws a spec's facets from ONE rng stream (`style` before `length`), so
+  removing the style shifts the length of every later item and changes most spec pools -> full rebuild of
+  nothink_spec / if_spec / bridge_spec / mtif_spec (+ near-dup keys). Not needed now; if the taxonomy should still
+  change (cosmetic), the rebuild steps would be: edit `spec_taxonomy_v1.yaml`, sync a NEW snapshot, then on the
+  login (after the item-pool agent's current build has finished, never in parallel):
+  `run_autoexp ... cool2t_items_mn5 'aux.args=--workers 16 --force --stages cand filter select write --pools
+  nothink_spec if_spec bridge_spec mtif_spec'` and `'aux.args=--stages manifest --force'`.
+- Grounded follow-ups stay: genuine multi-turn conversations (mtif turns 2+, chat), and the context-gathering session
+  families whose prompts refer to workspace context ("the report from last week", "the config we changed"):
+  `sess_explore_code` / `sess_explore_docs` (session_families.md §3.6).
+- Baseline (12-17 probe, the same regex): nothink 2 / 40, if 4 / 40 written prompts with an invented history.

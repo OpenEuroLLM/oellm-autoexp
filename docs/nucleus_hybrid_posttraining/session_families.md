@@ -10,13 +10,13 @@ Markers: **[V]** measured, **[est.]** estimate, **[open]** a decision / follow-u
 
 | what | where |
 |---|---|
-| package | `oellm_autoexp/synthgen/sessfam/` (`common`, `facets`, `datatask`, `synthrepo`, `webtask`, `apidomain`, `recovery`) |
-| generators (GeneratorInterface) | `oellm_autoexp/synthgen/generators/sessfam.py`: `DataTaskGenerator`, `SynthRepoGenerator`, `WebTaskGenerator`, `ApiDomainGenerator`, `RecoveryGenerator` |
+| package | `oellm_autoexp/synthgen/sessfam/` (`common`, `facets`, `datatask`, `synthrepo`, `webtask`, `apidomain`, `recovery`, `explore`) |
+| generators (GeneratorInterface) | `oellm_autoexp/synthgen/generators/sessfam.py`: `DataTaskGenerator`, `SynthRepoGenerator`, `WebTaskGenerator`, `ApiDomainGenerator`, `RecoveryGenerator`, `ExploreCodeGenerator`, `ExploreDocsGenerator` (§3.6) |
 | item source (ItemSourceInterface) | `FacetSource` (`sessfam/facets.py`), facets `config/posttrain/synthgen/items/session_facets_v1.yaml` |
 | hook in the env loop | `traces/env_followups.run_env_session(..., wrap_toolset=)` (fault injection, MCP server in the workspace) |
 | probe | plan `config/posttrain/synthgen/sessfam_probe_api.yaml`, job `config/experiments/korbi/posttrain/sessfam_probe_local.yaml`, report `scripts/posttrain/traces/sessfam_report.py` |
 | fleet | `config/posttrain/synthgen/cool2t_v1.yaml`: tasks `sess_*` (tag `sessfam`) |
-| tests | `tests/unit/synthgen/test_sessfam.py` (13, CPU + local sandbox, fake teacher) |
+| tests | `tests/unit/synthgen/test_sessfam.py` (13), `test_sessfam_explore.py` (6) -- CPU + local sandbox, fake teacher |
 
 ---
 
@@ -137,6 +137,44 @@ FacetSource item (facets) -> DESIGN (teacher, role "designer")
 - Disjoint from the capeval planning set: own wording, teacher-designed service domains, the project-management API
   rejected by name / words.
 
+### 3.6 Context gathering in repositories and document collections (`ExploreCodeGenerator` / `ExploreDocsGenerator`, `sess_explore_code` / `sess_explore_docs`)
+
+Added 2026-12-18 (user: "One critical part is the initial search / context gathering phase in a repo (of code or
+other documents)"; "follow-up-style prompts ... if there is previous context or context to be searched in the file
+system"). The user asks about something only specific files of a LARGE workspace contain, referring to it the way a
+colleague would ("the config we changed last sprint", "the e-mail from finance about the budget"); the assistant has
+to explore before it can answer. Module `sessfam/explore.py`, facets `explore_code` / `explore_docs` in
+`session_facets_v1.yaml`.
+
+- **Workspaces.** The designer (thinking off) writes `generate.py` (stdlib, seeded) that materializes the workspace:
+  code = a repository for a project kind x stack (14 x 10: services, monorepos, ETL, infra, firmware, Go / Rust /
+  TS / Java / C / Rails / YAML+HCL ...) with source, tests, configs, docs / ADRs / CHANGELOG, CI, migrations; docs =
+  an organisation's shared folder (20 orgs x 10 collection kinds: minutes, decision logs, e-mails, reports, budget
+  CSVs, specs, procurement, maintenance logs). Size facet: >= 70-250 files (target 100-450). Answer facts go into
+  ordinary places, NOT the top-level README, next to near-miss distractors (other components' values, superseded
+  versions). Docs collections also get `library_docs` (20 / 40 / 80) REAL documents: short FinePDFs-Edu texts
+  (600-6000 tokens, ODC-By; `doc_corpus`, fetched by `explore_docs_corpus_local.yaml`) under library-like folders;
+  the designer sees two excerpts and must ask >= 1 question answered from them (an extracted needle, `no_task:library`
+  otherwise). `exclude_doc_ids` keeps held-out documents out.
+- **Questions** (2-3 turns, follow-ups in the same conversation): `message` (no file names), `facts` (1-3 short
+  strings a correct answer must contain verbatim: identifier, path, value with unit, version, name, date, amount),
+  `evidence` (the files holding them). A path is a valid fact for "where is X configured?".
+- **Validation** (sandbox): deterministic (generated twice), >= `min_files`, <= 4 MB / 400 KB per file, UTF-8, safe
+  paths; every fact verbatim (case / whitespace normalized) in an evidence file; per question >= 1 fact in <=
+  `needle_max_files` (2) files of the whole workspace (`trivial_common_facts` otherwise); no fact / evidence path /
+  file name in the message; not answered by the top-level README; weak facts (< 3 chars, bare 1-2 digit numbers,
+  yes / no) rejected; capeval held-out file + prompt signatures (`Heldout`).
+- **Session**: fs + exec tools, one user turn per question, each verified by `answer.contains` (all facts in the
+  reply). **Process checks** on the finished trace (`search_stats` / `process_problems`): a discovery call
+  (list_dir / glob / grep, or ls / find / grep / rg / os.walk in bash / python) in the first turn, else
+  `no_exploration`; every question's needle facts must have appeared in a tool result (or a read path) of this or an
+  earlier turn before the answer, else `answered_without_reading` (a correct answer that was guessed or known is
+  rejected); more than `max_calls_per_question` (40) calls in one turn = `search_budget`.
+- **Efficiency**: `meta.search` per question: calls, discovery calls, reads, `evidence_read`, results until the needle
+  appeared, tool-output characters. `samples` > 1 solves the same design several times and keeps the successful
+  sample with the fewest tool calls (then fewest completion tokens); all samples count in the cost
+  (`meta.samples`, `meta.selected`). Fleet default `samples: 1` (the probe ran 2 to measure both).
+
 ## 4. Probe against the DS test endpoint
 
 Run 2026-12-17 on the workstation through `run_autoexp` (`sessfam_probe_local.yaml`, one launch per family,
@@ -243,6 +281,13 @@ OUT=output/sessfam_probe/web_store WIKI_HF="https://huggingface.co/datasets/wiki
 # probe (workstation, DS test endpoint), one family per launch (or all: the default aux.tasks)
 PYTHONPATH=. python scripts/run_autoexp.py --no-monitor --config-name experiments/korbi/posttrain/sessfam_probe_local \
   --yes 'aux.tasks=sess_data' aux.n=30 aux.concurrency=3 job.name=sessfam_probe_sess_data
+# context-gathering families (§3.6): the local library corpus (1,500 short FinePDFs-Edu docs, ~1 min), then the probe
+PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config --config-name experiments/korbi/posttrain/explore_docs_corpus_local \
+  --yes aux.out=$PWD/output/explore_probe/corpus aux.n=1500 'aux.remote_args='
+PYTHONPATH=. python scripts/run_autoexp.py --no-monitor --config-name experiments/korbi/posttrain/sessfam_probe_local \
+  --yes 'aux.tasks=sess_explore_code sess_explore_docs' aux.n=30 aux.concurrency=3 aux.out=$PWD/output/explore_probe
+# the fleet corpus on MN5 (~50k docs, streamed through ssh, resumable; not run yet)
+PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config --config-name experiments/korbi/posttrain/explore_docs_corpus_local --yes
 # one shard of the fleet plan by hand
 python scripts/posttrain/traces/synthgen.py plan --plan config/posttrain/synthgen/cool2t_v1.yaml --part S07
 ```
@@ -269,3 +314,10 @@ python scripts/posttrain/traces/synthgen.py plan --plan config/posttrain/synthge
 7. pi harness: the validated data / repo sessions have the `tool_sessions.py` layout, so they could also run
    through `ToolPiGenerator` (a dump step for validated sessions is not built).
 8. JS / shell repositories (the task mentioned them) are not built: Python only.
+9. **[open] Context-gathering families (§3.6)**: the MN5 library corpus is not fetched yet
+   (`explore_docs_corpus_local.yaml`, default target `_items_cool2t/_work/explore_docs/longctx_docs.jsonl`; without
+   it `sess_explore_docs` designs collections without library documents and `no_task:library` never fires). The
+   capeval held-out set has no document-collection items today; if one is added, pass its document ids as
+   `exclude_doc_ids`. `samples: 1` in the fleet (the probe measured 2); raising it buys shorter searches at the cost
+   of a full extra solve.
+

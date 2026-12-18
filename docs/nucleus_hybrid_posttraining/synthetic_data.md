@@ -347,3 +347,39 @@ per kept token: 23 / 43 reasoned in the prompt's language). Export now removes n
 (`NearDupStep`, §8.2) and can judge seed-only rows for content safety (`SafetyJudgeStep`, §8.3: 1.5 % of WildChat
 seeds flagged NSFW / role-play). Fixed on the way: `safety.run` labelled non-English rows `en`; pushback valid
 corrections lost 11 / 20 to LaTeX inside JSON (now 14 / 20 kept, §8.4).
+
+## 12. Reasoning-language policy for multilingual rows (bridge), 2026-12-18
+
+User decision (2026-12-18): "we also should have reasoning in the input languages, but of course it should follow
+the language given in the instruction." Before, every bridge row demanded English reasoning (hidden "think in
+English" note, not in the row); DS ignored the note on 23 / 43 written prompts and the probe kept 40 %
+(cool2t_items.md §8.1). Now (`oellm_autoexp/traces/synth/bridge.py`, `langcheck.py`; options on
+`BridgeGenerator` and `SpecGenerator.bridge`):
+
+| condition (default share) | in the training row | reasoning must be | teacher gets |
+|---|---|---|---|
+| `free` (0.50) | no instruction | English OR the input language (a third language / CJK / Cyrillic leak is dropped) | the hidden English note on `free_hidden_note` (0.5) of them, so English reasoning stays in the mix; the note must not leak |
+| `instr_en` (0.25) | "think in English" (6 system variants on `instr_system` = 0.7, else 4 variants appended to the user message, which also name the answer language) | English | the same + one retry with a teacher-only reminder |
+| `instr_other` (0.20) | "reason in L": L = the input language (`other_input` 0.6, non-English prompts) else one of `OTHER_LANGS` (de fr es it pl nl pt sv cs ro hu fi el da) | L | as instr_en |
+| `nothink_flag` (0.05) | an instruction + "/no_think" as the system turn's last line (preset flag) | no reasoning | thinking off |
+
+- **Answer language** is always checked (= the input language): LID + script whitelist (`check_assistant`), and for
+  the languages fastText confuses (no / da, cs / sk, hr / sl / sr, mt) `langcheck.check_lang`: distinctive letters
+  + function words decide the member (`refine`); if unsure, an aux-teacher judge (thinking off, one ISO code,
+  `lang_judge: true`); without a judge an unsure answer passes at group level (`lang_check: group`), an unsure
+  instructed reasoning is dropped (`reasoning_lang_unchecked`).
+- **hr / mt / no / sk decision**: kept as input languages in every condition (markers + judge), but not drawn as an
+  instructed OTHER reasoning language (only when they are the input language). The prompt-language gate of bridge
+  items (`item_lang`) uses the group match at >= 0.3 + markers, and trusts a declared spec language when the
+  markers are unsure: all 48 written prompts of the 12-17 probe resolve to their spec language (5 were
+  `lang_unchecked` before).
+- **Meta** (row and record): `reasoning_condition`, `reasoning_lang` (detected: en / input code / "und" when < 20
+  words; None for no_think), `instructed_reasoning_lang` (None = no instruction), `instruction_placement`,
+  `hidden_note`, `lang_check`, `tries`, `thinking_level`. Every other SpecGenerator mode tags kept rows with
+  `reasoning_lang` / `instructed_reasoning_lang: None` (record only, no new drops). Evals / RL can split on them
+  (e.g. instruction compliance vs free rows).
+- **Mode flag interplay**: `build_chat_mask_data.py --mode-flag system` appends "/think" (or "/think <level>") as the
+  LAST line of the system turn, i.e. after an instruction in the system turn; `requested_mode` still reads it (unit
+  test). `nothink_flag` rows carry "/no_think" already (the builder keeps a preset flag): the flag wins over a
+  reasoning-language instruction. Instructions never contain a flag in think rows.
+- Re-probe: §12.1 / cool2t_items.md §8.5.

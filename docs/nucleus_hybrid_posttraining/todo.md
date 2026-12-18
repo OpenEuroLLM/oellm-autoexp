@@ -231,6 +231,13 @@ measured budgets; (c) as above.
     domains, recovery + planning) in `cool2t_v1.yaml` (*12-17; [session_families.md](session_families.md)*).
     [ ] open: a check of `synthgen.py run-task` in the training image (compoconf), a larger web store (en-wiki),
     design reuse (several sessions per validated design) to cut the design cost, the B5 share [you].
+  - [x] 12-18 user decisions in the generators (*[synthetic_data.md](synthetic_data.md) §12,
+    [cool2t_items.md](cool2t_items.md) §8.5, [session_families.md](session_families.md) §3.6*): bridge
+    reasoning-language policy (free / instructed, reasoning_lang meta), no invented earlier chats in spec prompts,
+    context-gathering families `sess_explore_code` / `sess_explore_docs`.
+    [ ] open: MN5 library corpus fetch for sess_explore_docs (~50k docs); targets of the explore tasks and the bridge
+    share after the 12-18 probes [you]; in-language (non-English) reasoning instructions (written by the prompt
+    writer) are not built.
   - [ ] B7 FinePDFs-Edu fetch (100k eng, ~13 h; other languages);
     B2 math prompts; a probe of the spec-prompt yields before the fleet; dedup of the written prompts at export.
   - [ ] [you] seed-only regen tasks in or out (`exclude_tags: [seed_only]`).
