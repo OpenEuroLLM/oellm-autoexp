@@ -261,6 +261,11 @@ showed (each fixed, the probe restarted; older records in `output/explore_probe/
 The process checks (`no_exploration`, `answered_without_reading`, `search_budget`) are unit-tested with the fake
 teacher only; their real rates come from this probe.
 
+First records of the restarted run (06:40, after all fixes; NOT the n = 30 result): **4 / 4 kept** (3 code with 249 /
+339 / 452 files, 1 docs with 279 files), both samples kept in all 4. Tool calls per session sample 0 vs selected:
+27 -> 15, 28 -> 27, 19 -> 18, 12 -> 9; per question 2-14 calls with 0-5 discovery calls (later questions reuse the
+first turn's exploration); every needle appeared in a tool result before the answer.
+
 ## 5. Scale: expected kept tokens and GPU-h
 
 Plan targets in `cool2t_v1.yaml` (attempted items) x the probe's per-attempt numbers; GPU-h at 423 per 1B
