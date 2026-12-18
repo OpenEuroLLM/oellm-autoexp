@@ -25,7 +25,7 @@ cross_entropy_loss_fusion: true
 
 # EMBEDDINGS
 position_embedding_type: "rope"
-rotary_base: 10000
+rotary_base: 100000
 rotary_percent: 1.0
 untie_embeddings_and_output_weights: false
 
