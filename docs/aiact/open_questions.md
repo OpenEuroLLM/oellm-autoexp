@@ -154,6 +154,10 @@ Guidelines, C(2025) 5045 (18 July 2025). "CoP" means the GPAI Code of Practice (
   - DeepSeek-V4.1-Flash (MIT) and GLM-5.3 are clean.
   - Kimi-K3.1-Pro has a display clause above 100M MAU / US$20M monthly revenue.
   - MiniMax-M3.1-Flash grants rights only "for non-commercial purposes".
+  - Mistral 5 Flash Preview (2026-12-18, second teacher + cross-family judge): no output clause; MaaS / > US$1B
+    revenue licensees need a commercial licence for "the Model or its derivative works"
+    (`teacher_mistral5flash.md` §2). Question for legal: is a model distilled from its outputs a "derivative work"
+    in the sense of that licence? Judge-only use (filter decisions, no text trained on) is the lower-risk use.
 - **Risk:** a teacher licence that propagates a non-commercial or attribution-at-scale condition to our
   model could break the FOSS conditions of Art. 53(2) (Guidelines para. 83).
 - **Recommendation:** use only MIT / Apache-style teachers without output clauses. Legal review before

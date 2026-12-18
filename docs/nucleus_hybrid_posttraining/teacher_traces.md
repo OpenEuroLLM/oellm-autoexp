@@ -28,6 +28,9 @@ Markers: **[V]** means verified (measured, or read from the source); **[est.]** 
 | MiniMax "M4" | **no weights.** `MiniMaxAI/MiniMax-M4` returns 404. Announced 2026-12-03 as API-only; weights "soon" (GitHub README, press). | – | – | (2.74T / 66B per README) | – | – | – |
 | ↳ stand-in: MiniMax M3.1 Flash | `MiniMaxAI/MiniMax-M3.1-Flash` @ `ce7f4df87d2e05262f5775f373dac4772f134041` | 252.4 GB, 74 files | `MiniMaxM3SparseForConditionalGeneration`: 60 layers, 128+1 experts (4 active), GQA + MSA block-sparse | ~428B / ~23B | MXFP8 dense, **NVFP4 experts** (QAT) | 1M | `<mm:think>`; `reasoning_effort`; `]<]minimax[>[<tool_call>` + `<invoke>` |
 
+| Mistral 5 Flash Preview (added 2026-12-18) | `mistralai/NemoChonk-Flash-422B-A24B-Preview` @ `418b84aa0a1f4c912fe220f544f515a44b259389` | 258.3 GB, 19 files (Mistral consolidated format) | 92 sublayers: 40 GDP linear attention + 12 sparse MQA, 512+1 experts (10 active), MTP depth 3, vision encoder | 422.1B / 24.1B | BF16 trunk, **MXFP4 experts** | 1M | `[THINK]`; `reasoning_effort` low/high/max (no off); `[TOOL_CALLS]name[ARGS]{json}` |
+
+- **Mistral 5 Flash** is the second generation teacher and the cross-family judge: [`teacher_mistral5flash.md`](teacher_mistral5flash.md).
 - **DeepSeek: use 1017.** It has the same config as V4.1-Flash and newer weights. Its card says "substantial improvements across reasoning, coding, agentic tasks"; the vLLM recipe makes it the default.
 - **MiniMax-H3 is not a text model.** It is a text/image → video+audio diffusers pipeline. Its licence also forbids using its outputs to improve other models.
 
@@ -39,6 +42,7 @@ Markers: **[V]** means verified (measured, or read from the source); **[est.]** 
 | GLM-5.3 | "GLM-5.3 License" (MIT-style) | Grant includes "to run, deploy, fine-tune, or otherwise modify the Software and create derivative works". Only condition: a Model-as-a-Service business above **US$10B** revenue needs Z.AI's security review. No output or naming clause. | **allowed** |
 | Kimi-K3.1-Pro | "Kimi K3.1-Pro License" (MIT-style) | §2: MaaS above US$20M revenue needs a separate agreement. §3: products with **>100M MAU or >US$20M monthly revenue** must display "Kimi K3.1-Pro". §4 exempts internal use. No distillation ban. | **allowed for us.** Open question: if a distilled model counted as a "derivative work", large downstream users would inherit §3. The licence does not say outputs create derivatives. |
 | MiniMax-M3.1-Flash (and M3) | "MINIMAX COMMUNITY LICENSE" | "Permission is hereby granted … to deal in the Software **for non-commercial purposes**". Commercial use of derivatives needs "Built with MiniMax M3" plus a notice, or written authorization above US$20M per year. There is a prohibited-use appendix (military, …). | **legal review needed.** Generating traces is non-commercial research, but whether an openly released student is a "derivative" is unclear. This is the least clean of the four. |
+| Mistral 5 Flash Preview | "Mistral 5 Ecosystem Open-Weight License" (modified MIT) | none on outputs (only the "AS IS" disclaimer names them). Condition 2: MaaS or > US$1B revenue needs a commercial licence "before using the Model or its derivative works". Attribution notice "2026 - Mistral" on copies of the Model. No AUP. | **`ok_attribution`**; open legal question whether a student is a "derivative work" (then condition 2 would reach > US$1B users of our model). [`teacher_mistral5flash.md`](teacher_mistral5flash.md) §2 |
 | MiniMax-H3 | H3 Community Licence | V.3: outputs may not "improve any other artificial intelligence model". | not allowed (and not a text model) |
 
 **Per-teacher exclusion (AI Act review, `docs/aiact/copyright_policy.md` Q12).** Every trace and SFT row carries
@@ -81,6 +85,7 @@ Node sizes: MN5 is 4×H100 64 GB = 256 GB/node; JUPITER is 4×GH200 96 GB = 384 
 |---|---|---|---|---|---|---|
 | DS-V4.1-Flash-1017 | ~315 GB (Engram's 196B on CPU) | **2** | 1 (tight), 2 comfortable | DP8 × EP (alt. TP4 × PP2) | our fork | ~2,500 |
 | MiniMax-M3.1-Flash | ~252 GB | **2** | 1 | TP4 × PP2, Marlin NVFP4 | vLLM ≥ 0.34 | ~2,000 |
+| Mistral 5 Flash Preview | 258.3 GB | **2** | 1 | TP8 (TP only validated), 3-token MTP | Mistral's vLLM fork (precompiled) | ~2,000 [est.] |
 | GLM-5.3 (FP8) | ~756 GB | **4** | 3 | TP4 × PP4 | vLLM ≥ 0.34 | ~1,200 |
 | Kimi-K3.1-Pro | ~1,561 GB | **8** | 5-6 | TP4 × PP8 | vLLM ≥ 0.35 + a Hopper MXFP4 path (untested) | ~500 |
 

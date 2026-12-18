@@ -291,3 +291,4 @@ Chat / reasoning eval harness (generative suite, JUPITER + MN5 runners, first nu
 - 2T-cooldown item pools (pre-sharded `_items_cool2t`, spec prompts, seed-only Dolci seeds, decon / held-out / MinHash filters) and the fleet plan `cool2t_v1.yaml`: [cool2t_items.md](cool2t_items.md).
 - Teacher-designed, sandbox-validated tool-session families for B5 (data tasks, synthetic repos, web + MCP, designed API domains, recovery + planning; `synthgen/sessfam`, `cool2t_v1.yaml` tag `sessfam`): [session_families.md](session_families.md).
 - cool2t written-prompt probe, export near-dup / safety-judge / train_turns steps, pushback + premise probes (12-17): [cool2t_items.md](cool2t_items.md) §8.
+- Mistral 5 Flash Preview as second teacher + cross-family judge (licence, MN5 env, plan teacher_mix, typed judge entries, CrossJudgeStep; 12-18): [teacher_mistral5flash.md](teacher_mistral5flash.md).

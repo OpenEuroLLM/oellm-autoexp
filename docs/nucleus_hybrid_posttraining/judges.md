@@ -45,6 +45,15 @@ judge that evaluates it. Otherwise the eval measures how well we exploited that 
 - **a judge family is never used to judge traces produced by the same family** (self-preference bias), so the
   J-data judge rotates.
 
+### 2.1 Cross-family judge entries (2026-12-18)
+
+DeepSeek V4.1 Flash writes most of the synthetic data, so its judge is **Mistral 5 Flash Preview** (another family,
+similar speed, 2 MN5 nodes), and Mistral-written data is judged by DeepSeek. GLM-5.3 would need 4 MN5 nodes. Typed
+endpoints and per-use entries: `config/judges/endpoints/registry.yaml` (`oellm_autoexp/judges/endpoints.py`,
+deterministic sampling, `check_cross_family`). Wired into `SafetyJudgeStep`, the premise generator, the tool goal
+judge, rubric rewards and the new `CrossJudgeStep` (answer cross-check, template `answer_crosscheck_v1`). Details
+and the judge-agreement probe: [`teacher_mistral5flash.md`](teacher_mistral5flash.md) §7-8.
+
 ## 3. Known biases and the countermeasure for each
 
 | Bias | Countermeasure |
