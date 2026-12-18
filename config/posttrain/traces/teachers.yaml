@@ -95,7 +95,47 @@ teachers:
       est_tok_s_per_node: 2500      # [est.] decode, batch ~256/node, 16B active
       licence: MIT
 
-  - name: mistral5flash                 # SECOND generation teacher + cross-family judge (2026-12-18, teacher_mistral5flash.md)
+  - name: inkling2small                 # SECOND generation teacher + cross-family judge (2026-12-18, teacher_inkling2small.md)
+    model: teacher
+    base_urls: []
+    repo: thinkingmachines/Inkling-2-Small        # NVFP4 = the native (training) precision; Apache-2.0 + Model AUP
+    revision: 885d78bfca61a7e9a498e33cfa7ad35850533b8c
+    engine: upstream vLLM 0.35.0 (Inkling2ForConditionalGeneration, native inkling renderer + parsers; Hopper runs the NVFP4 / MXFP8 experts as W4A16 / W8A16 Humming GEMMs)
+    # card / announcement: all evals at temperature 1.0, effort 0.99; no top_p / min_p advice -> 1.0 / off.
+    # reasoning_effort: a number in [0, 0.99] (renderer names: none 0, minimal 0.1, low 0.2, medium 0.7, high 0.9,
+    # xhigh 0.99; server default 0.9). Values here are OUR levels, mapped by traces/inkling.py EFFORT_MAP
+    # (low / medium / high -> Inkling low / medium / high, max -> xhigh); think-off -> none (0.0).
+    sampling: {temperature: 1.0, top_p: 1.0, max_tokens: 32768}
+    extra_body: {reasoning_effort: medium}            # 0.7 (like DS's 60/100: most of the accuracy, fewer tokens)
+    send_reasoning: true            # the renderer takes earlier reasoning back as thinking blocks (field `reasoning`)
+    message_format: inkling         # think-off / effort mapping; reasoning_content -> reasoning; OpenAI tool-call form
+    max_concurrency: 512
+    cost: 1.1                       # [est.] 17B active vs DS 16B decode, cross-node TP8, 7-token DSpark
+    serve:
+      weights: Inkling-2-Small      # NVFP4 checkpoint (393.5 GB, 43 files)
+      engine: teacher               # pool_teacher.py SETUP key -> scripts/korbi/vllm/setup_vllm_teacher.sh (wheels_vllm035)
+      spec: ""                      # DSpark is in args (pool_teacher has no 7-token preset); "--speculative-config None" turns it off
+      mn5_nodes: 2                  # 393.5 GB: 98 GB/GPU at TP4 > 64 GB; TP8 = ~49 GB/GPU
+      jupiter_nodes: 2              # TP4 on 4x GH200 96 GB: 98 GB/GPU does not fit either
+      # Layout constraints in vLLM 0.35 (models/inkling2): pipeline parallelism is refused (assert pp == 1), TP must
+      # divide the 8 KV heads (TP <= 8), and the experts are expert-parallel over the TP group (TP8 = EP8). So MN5 runs
+      # TP8 across the 2 nodes; more throughput = more 2-node servers (teacher_mix fleet parts), not a wider layout.
+      # MXFP8 (622.8 GB) cannot run on MN5 at all (8 x 64 GB = 512 GB is the widest group).
+      layout: {tensor_parallel_size: 8}
+      args: >-
+        --reasoning-parser inkling --tool-call-parser inkling --enable-auto-tool-choice
+        --speculative-config '{"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic"}'
+        --enable-batch-sharded-sampling --language-model-only
+        --max-model-len 65536 --max-num-seqs 256 --gpu-memory-utilization 0.92
+        --cpu-distributed-timeout-seconds 5400 --distributed-timeout-seconds 3600
+      env: {VLLM_ENGINE_READY_TIMEOUT_S: "3600", PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True",
+            VLLM_HANDSHAKE_TIMEOUT_MINS: "45"}
+      est_tok_s_per_node: 2000      # [est.] to be measured (teacher_bench_inkling2small_mn5.yaml)
+      licence: "Apache-2.0 (no NOTICE file) + TML Model Acceptable Use Policy (binds the weights and modified versions; no output / distillation clause) -> ok_attribution"
+
+  # NOT USED since 2026-12-18 (licence: MaaS / > US$1B revenue clause reaching "derivative works";
+  # teacher_mistral5flash.md). Kept so old runs / configs still load; replaced by inkling2small.
+  - name: mistral5flash                 # NOT USED (licence); was the second teacher (teacher_mistral5flash.md)
     model: teacher
     base_urls: []
     repo: mistralai/NemoChonk-Flash-422B-A24B-Preview      # "Mistral 5 Flash Preview", released 2026-12-17
