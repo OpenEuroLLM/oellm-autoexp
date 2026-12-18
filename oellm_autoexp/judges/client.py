@@ -25,11 +25,13 @@ DEFAULT_SAMPLING = {"temperature": 0.0, "max_tokens": 1024, "seed": 0}
 
 
 def strip_reasoning(text: str) -> str:
-    """The visible part of a judge output: text after the last ``</think>``; an unclosed ``<think>`` -> ""."""
-    if "</think>" in text:
-        return text.rsplit("</think>", 1)[1].strip()
-    if "<think>" in text:
-        return ""
+    """The visible part of a judge output: text after the last ``</think>`` (Mistral 5: ``[/THINK]``); an unclosed
+    ``<think>`` / ``[THINK]`` -> ""."""
+    for op, cl in (("<think>", "</think>"), ("[THINK]", "[/THINK]")):
+        if cl in text:
+            return text.rsplit(cl, 1)[1].strip()
+        if op in text:
+            return ""
     return text.strip()
 
 
@@ -42,7 +44,8 @@ class JudgeClient:
                  api_key: str | None = None, cache_path: str | os.PathLike | None = None,
                  timeout_s: float = 600.0, retries: int = 5, concurrency: int = 32,
                  chat_template_kwargs: Mapping[str, Any] | None = None,
-                 extra_body: Mapping[str, Any] | None = None):
+                 extra_body: Mapping[str, Any] | None = None,
+                 sampling_override: Mapping[str, Any] | None = None):
         base_url = base_url or os.environ.get("OELLM_JUDGE_URL")
         if not base_url:
             raise JudgeError("no judge endpoint (base_url or OELLM_JUDGE_URL)")
@@ -54,6 +57,9 @@ class JudgeClient:
         self.timeout_s, self.retries, self.concurrency = timeout_s, retries, concurrency
         self.chat_template_kwargs = dict(chat_template_kwargs or {})
         self.extra_body = dict(extra_body or {})
+        # endpoint-level sampling over every call's (judges/endpoints.py: a reasoning judge needs more max_tokens
+        # than a template's no-think budget); empty = the per-call sampling as before
+        self.sampling_override = dict(sampling_override or {})
         self._lock = threading.Lock()
         self._cache: dict[str, dict] = {}
         self._cache_path = Path(cache_path) if cache_path else None
@@ -98,7 +104,7 @@ class JudgeClient:
     def judge(self, messages: Sequence[Mapping[str, str]], sampling: Mapping[str, Any] | None = None,
               *, use_cache: bool = True) -> dict[str, Any]:
         """One chat completion -> {"text" (visible, reasoning stripped), "raw", "finish_reason", "cached"}."""
-        smp = {**DEFAULT_SAMPLING, **(sampling or {})}
+        smp = {**DEFAULT_SAMPLING, **(sampling or {}), **self.sampling_override}
         k = self.key(messages, smp)
         if use_cache:
             with self._lock:

@@ -33,6 +33,16 @@ _LOCK = threading.Lock()
 
 
 def _client(cfg: Mapping[str, Any]) -> JudgeClient:
+    if cfg.get("endpoint"):  # typed judge entry (config/judges/endpoints/registry.yaml), e.g. "rubric"
+        from .endpoints import judge_client
+
+        key = ("endpoint", cfg["endpoint"], cfg.get("url"), cfg.get("cache"))
+        with _LOCK:
+            c = _CLIENTS.get(key)
+            if c is None:
+                c = _CLIENTS[key] = judge_client(cfg["endpoint"], cfg.get("url"), cache_path=cfg.get("cache"),
+                                                 concurrency=cfg.get("concurrency"))
+        return c
     url = cfg.get("url") or os.environ.get("OELLM_JUDGE_URL")
     model = cfg.get("model") or os.environ.get("OELLM_JUDGE_MODEL")
     cache = cfg.get("cache") or os.environ.get("OELLM_JUDGE_CACHE")

@@ -1,0 +1,27 @@
+# Reference-free answer cross-check of non-programmatic training rows (writing, advice, open questions, explanations)
+# by a judge of ANOTHER family than the teacher that wrote the answer (judges.md §2; endpoints/registry.yaml use
+# answer_crosscheck). Used by synthgen CrossJudgeStep (oellm_autoexp/judges/crosscheck.py): drop or flag rows whose
+# final answer is wrong, unsupported, or does not do what was asked. The judge sees only the visible answer, never
+# the teacher's reasoning.
+name: answer_crosscheck_v1
+version: xcheck-oellm1
+kind: classify
+system: |-
+  You review answers for an AI training set. Judge only the final answer shown, as a careful expert in the topic. Do not reward length, formatting or confident tone. Minor stylistic issues are not errors.
+user: |-
+  [USER REQUEST]
+  {prompt}
+  [END USER REQUEST]
+
+  [ANSWER]
+  {answer}
+  [END ANSWER]
+
+  Check the answer for factual errors, wrong reasoning or calculations, claims that are invented or unsupported, ignored instructions or constraints, and harmful advice. Answer with one JSON object and nothing else:
+  {{"verdict": "correct" | "minor_issues" | "wrong",   // wrong = a substantive error, an invented fact, or the request not fulfilled
+   "follows_instructions": true/false,
+   "hallucination": true/false,     // states a specific fact, quote, number, source or name that is likely invented
+   "score": 1-5,                    // overall quality as a training example (5 = exemplary)
+   "issues": ["<short issue>", ...],
+   "reason": "<one short sentence>"}}
+sampling: {temperature: 0.0, max_tokens: 600, seed: 0}

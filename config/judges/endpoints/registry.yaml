@@ -1,0 +1,47 @@
+# Typed judge endpoints + per-use judge entries (oellm_autoexp/judges/endpoints.py; judges.md §2.1).
+# Cross-family rule (judges.md §2): a family never judges data it generated. DeepSeek V4.1 Flash generates most of
+# the synthetic data, so its judge is Mistral 5 Flash (another family, similar speed); Mistral-generated data is
+# judged by DeepSeek. check_cross_family(record teacher, use) enforces it.
+# URLs are run-time: --url / the use's step config, else the endpoint's url_env, else OELLM_JUDGE_URL.
+# Sampling is deterministic (temperature 0, fixed seed); the endpoint's sampling overrides each template's, so a
+# reasoning judge gets the max_tokens its thinking needs.
+version: 2026-12-18
+endpoints:
+  mistral5flash:
+    family: mistral
+    teacher: mistral5flash               # teachers.yaml entry (pool run: teacher_serve_mistral5flash_mn5.yaml)
+    client_teacher: mistral5flash_judge  # synth_v0.yaml entry for Teacher-style calls (generator judge roles)
+    model: teacher
+    url_env: OELLM_JUDGE_URL_MISTRAL
+    message_format: mistral
+    # Mistral-native effort (low | high | max; no thinking-off mode). The judge sees only the final answer: the
+    # server's reasoning parser moves [THINK] out of the content, JudgeClient strips any leftover.
+    extra_body: {reasoning_effort: low}
+    sampling: {temperature: 0.0, top_p: 1.0, seed: 0, max_tokens: 8192}
+    concurrency: 64
+  ds41flash:
+    family: deepseek
+    teacher: ds41flash
+    client_teacher: ds41flash_judge
+    model: teacher
+    url_env: OELLM_JUDGE_URL_DEEPSEEK
+    chat_template_kwargs: {thinking_mode: chat}
+    sampling: {temperature: 0.0, top_p: 1.0, seed: 0, max_tokens: 2048}
+    concurrency: 64
+
+uses:
+  # SafetyJudgeStep (synthgen steps.py): content-safety classification of kept rows
+  safety: {endpoint: mistral5flash, template: content_safety_v1}
+  # premise generator (synthgen behaviour.py): does the answer flag a false premise / accept a TRUE surprising one
+  premise_verify: {endpoint: mistral5flash, note: "behaviour.py JUDGE prompt; generator option judge: premise_verify"}
+  # function-calling / scenario sessions: did the conversation reach the user's goal (tool_conversations.GoalJudge)
+  goal_completion: {endpoint: mistral5flash, note: "tool_traces.py --judge-endpoint goal_completion"}
+  # rubric items (judges/rubric.py) and judged chat (judges/pairwise.py)
+  rubric: {endpoint: mistral5flash, template: rubric_item}
+  pairwise: {endpoint: mistral5flash, template: pairwise_short}
+  # CrossJudgeStep: reference-free answer check of non-programmatic tasks (writing, advice, open QA)
+  answer_crosscheck: {endpoint: mistral5flash, template: answer_crosscheck_v1,
+                      extra_body: {reasoning_effort: high}}
+  # the same jobs for Mistral-generated data (teacher_mix shards served by mistral5flash)
+  safety_for_mistral: {endpoint: ds41flash, template: content_safety_v1}
+  answer_crosscheck_for_mistral: {endpoint: ds41flash, template: answer_crosscheck_v1}

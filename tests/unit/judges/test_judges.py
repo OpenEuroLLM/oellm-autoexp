@@ -46,7 +46,7 @@ def test_all_templates_load_and_render():
     names = [p.stem for p in TEMPLATE_DIR.glob("*.yaml") if p.stem != "judges"]
     assert {"pairwise_arenahard_v2", "pairwise_short", "pointwise_10", "rubric_generate", "rubric_item",
             "rubric_batch"} <= set(names)
-    fields = {"prompt": "p {x}", "answer_a": "a", "answer_b": "b", "answer": "r", "reference_block": "",
+    fields = {"prompt": "p {x}", "answer_a": "a", "answer_b": "b", "answer": "r", "reference_block": "", "reply_block": "",
               "item": "i", "items": "1. i"}
     for n in names:
         t = load_template(n)
