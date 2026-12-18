@@ -17,7 +17,8 @@
 # Session families: facet items on the fly (FacetSource; the takeover seed differs from cool2t_v1's tasks).
 #
 # Targets = attempted items (records). Expected yield / cost per attempt: student_takeover.md §7 [est. until the
-# first MN5 segment]: ~110k attempts -> ~50k kept rows, ~0.25B trained tokens, ~1.1k GPU-h.
+# first MN5 segment]: ~110k attempts -> ~57k kept rows, ~0.12B trained tokens, ~335 GPU-h (teacher-bound: ~5-6
+# segments of 3 nodes).
 _vars:
   items: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_takeover
   capeval: /gpfs/projects/ehpc533/users/korbip/data/chat_evals/capeval_v1

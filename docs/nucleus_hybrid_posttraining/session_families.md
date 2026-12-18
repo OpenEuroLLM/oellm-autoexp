@@ -320,4 +320,8 @@ python scripts/posttrain/traces/synthgen.py plan --plan config/posttrain/synthge
    capeval held-out set has no document-collection items today; if one is added, pass its document ids as
    `exclude_doc_ids`. `samples: 1` in the fleet (the probe measured 2); raising it buys shorter searches at the cost
    of a full extra solve.
+10. **Student takeover** ([student_takeover.md](student_takeover.md)): every family can be wrapped by
+    `TakeoverGenerator` (our model as the assistant in pass 1, the teacher continues from its first error in
+    pass 2; design and user simulator memoized). Detectors per step: invalid call / schema, tool error (off for
+    recovery's injected faults), repeated call, format, length, segment verifier. Plan `takeover_v1.yaml`.
 

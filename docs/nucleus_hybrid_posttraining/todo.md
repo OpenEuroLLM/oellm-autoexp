@@ -177,6 +177,11 @@ measured budgets; (c) as above.
 - [x] **Typed generation config** [me] (done 12-16): `oellm_autoexp/synthgen` + `synthgen.py validate / plan / run-task`;
   tranche 1 as a typed plan with identical commands; pushback / premise generators + the DS probe
   ([synthgen_unification.md](synthgen_unification.md) §10). Open: the §9 decisions listed there.
+- [ ] **Student takeover** [me: done 12-18; you: go] ([student_takeover.md](student_takeover.md)): our latest export
+  drives sessions / multi-turn IF / multilingual chats, DeepSeek takes over at the first program-detected error;
+  only the teacher turns are trained (`"train": false` in build_chat_mask_data.py). `takeover_v1.yaml` T1 vs
+  amb_115000: ~110k attempts -> ~57k rows, ~0.12B trained tokens, ~335 GPU-h [est.], 3 buffer nodes
+  (`takeover_mn5.yaml`), not enqueued. [you] go, chat mode keep / replace, clean rollouts as data or stats.
 - [ ] **Decisions** [you]:
   - the low thinking level (accept ≤ 0.6× medium, hard cap, or teacher-condensed);
   - DeepSeek's telegraphic reasoning style (keep or rewrite);
