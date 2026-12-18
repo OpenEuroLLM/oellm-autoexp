@@ -210,7 +210,8 @@ def test_head_address_resolves_to_an_ip(monkeypatch):
 
 
 def test_dp_address_is_the_resolved_ip(monkeypatch):
-    monkeypatch.setattr(PT, "head_address", lambda h, resolve=None, local=None, can_bind=None: "10.9.9.9")
+    monkeypatch.setattr(PT, "head_address", lambda h, resolve=None, local=None, can_bind=None, is_head=True:
+                        "10.9.9.9")
     got = PT.parallel_argv(DP_SERVE, ["as07r5b11", "as07r5b20"], 1)
     assert got[got.index("--data-parallel-address") + 1] == "10.9.9.9"
 
@@ -272,3 +273,29 @@ def test_warm_snippet_uses_64_workers_by_default():
         PT.WARM_CACHE = False
     inner = argv[argv.index("-c") + 1]
     assert "OELLM_WARM_WORKERS:-64" in inner and "dd of=/dev/null" in inner
+
+
+def test_peer_uses_the_resolved_head_address_without_a_bind_test(monkeypatch):
+    """12-15/16: on rank 1 the bind test of the HEAD's address always failed (a node cannot bind another node's IP),
+    so the peer fell back to its own address and every 2-node DP serve timed out in the handshake."""
+    bad = lambda ip: False
+    assert PT.head_address("n1", resolve=lambda h: "10.2.107.14", local=["10.2.107.131"], can_bind=bad,
+                           is_head=False) == "10.2.107.14"
+    assert PT.head_address("n1", resolve=lambda h: (_ for _ in ()).throw(OSError("x")), local=["10.2.107.131"],
+                           can_bind=bad, is_head=False) == "n1"
+    # the head keeps its fallback for an address it does not own
+    assert PT.head_address("n1", resolve=lambda h: "10.2.107.99", local=["10.2.107.14"],
+                           can_bind=lambda ip: ip == "10.2.107.14") == "10.2.107.14"
+
+
+def test_both_ranks_pass_the_same_dp_address(monkeypatch):
+    """Head and peer must name the same rendezvous address; the peer's own interfaces are never used."""
+    monkeypatch.setattr(PT.socket, "gethostbyname", lambda h: {"as07r1b14": "10.2.107.14"}[h])
+    monkeypatch.setattr(PT, "_local_ipv4", lambda: ["10.2.107.131"])           # the peer's own address
+    monkeypatch.setattr(PT, "_can_bind", lambda ip: ip == "10.2.107.131")       # running on the peer
+    nodes = ["as07r1b14", "as07r5b03"]
+    a1 = PT.parallel_argv(DP_SERVE, nodes, 1)
+    assert a1[a1.index("--data-parallel-address") + 1] == "10.2.107.14"
+    monkeypatch.setattr(PT, "_can_bind", lambda ip: ip == "10.2.107.14")        # running on the head
+    a0 = PT.parallel_argv(DP_SERVE, nodes, 0)
+    assert a0[a0.index("--data-parallel-address") + 1] == "10.2.107.14"

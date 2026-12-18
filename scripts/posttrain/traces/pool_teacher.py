@@ -185,7 +185,7 @@ def _can_bind(ip: str) -> bool:
         sock.close()
 
 
-def head_address(host: str, resolve=None, local=None, can_bind=None) -> str:
+def head_address(host: str, resolve=None, local=None, can_bind=None, is_head: bool = True) -> str:
     """The head node's routable address for the DP rendezvous.
 
     The pool renders MASTER_ADDR through `nslookup ... | grep Address` for the same reason: a bare hostname can
@@ -197,6 +197,11 @@ def head_address(host: str, resolve=None, local=None, can_bind=None) -> str:
       - picking an arbitrary local address can be unreachable from the peer: 4 of 8 DP ranks timed out joining
         `/tcp://10.2.107.14:.../` (measured 2026-12-15), so the DNS-resolved address stays the first choice and
         is only replaced when this node cannot bind it.
+
+    The bind test and the local fallback apply on the HEAD only (``is_head``). A peer (rank > 0) can never bind the
+    head's address, so with the test it fell back to its OWN address and its headless engines waited for a
+    front-end on their own node: every 2-node DP serve from a357cb45 (12-15 08:16) on failed with "Did not receive
+    response from front-end process" (peer) / "4/8 clients joined" (head). A peer always uses the resolved address.
     """
     resolve = resolve or socket.gethostbyname
     can_bind = can_bind or _can_bind
@@ -205,6 +210,8 @@ def head_address(host: str, resolve=None, local=None, can_bind=None) -> str:
     except OSError:
         ip = ""
     usable = ip if ip and ip.count(".") == 3 else ""
+    if not is_head:
+        return usable or host
     if usable and can_bind(usable):
         return usable
     local = _local_ipv4() if local is None else list(local)
@@ -220,7 +227,7 @@ def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:
     if serve["dp"] > 1:
         argv = ["--data-parallel-size", str(serve["dp"]),
                 "--data-parallel-size-local", "4",
-                "--data-parallel-address", head_address(head),
+                "--data-parallel-address", head_address(head, is_head=rank == 0),
                 "--data-parallel-rpc-port", "13345"]
         if serve["ep"]:
             argv.append("--enable-expert-parallel")
@@ -234,7 +241,7 @@ def parallel_argv(serve: dict, nodes: list[str], rank: int) -> list[str]:
         argv.append("--enable-expert-parallel")
     if len(nodes) > 1:
         argv += ["--nnodes", str(len(nodes)), "--node-rank", str(rank), "--master-addr",
-                 head_address(head)]
+                 head_address(head, is_head=rank == 0)]
     if rank > 0:
         argv.append("--headless")
     return argv
