@@ -165,3 +165,43 @@ def test_driver_and_cli(tmp_path, capsys):
     assert not sp.out_path(plan, plan.tasks[0]).exists()
     with pytest.raises(SystemExit):
         cli.main(["merge", "--plan", str(path), "--task", "solo"])
+
+
+def test_driver_task_groups(tmp_path, capsys):
+    """Two servers of one shard part serve disjoint task groups (synthgen_run.py --tasks / --tags / --weights /
+    --group): each sees exactly the full plan's shard tasks (targets, seeds, out paths), the union is the full part."""
+    import yaml
+
+    plan = _plan(tmp_path)
+    plan.tasks[1].tags = ["spec"]
+    path = tmp_path / "plan.yaml"
+    path.write_text(yaml.safe_dump(sp.dump_plan(plan)))
+    spec = importlib.util.spec_from_file_location("synthgen_run_g", ROOT / "scripts/posttrain/traces/synthgen_run.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    _, full = m.load_plan(str(path), "S02")
+    _, g1 = m.load_plan(str(path), "S02", tasks=["nt"])
+    _, g2 = m.load_plan(str(path), "S02", tags=["spec"], weights={"chat": 7.5})
+    assert [t["name"] for t in g1] == ["nt.S02"] and [t["name"] for t in g2] == ["chat.S02"]
+    assert sorted(t["name"] for t in g1 + g2) == sorted(t["name"] for t in full)
+    by = {t["name"]: t for t in full}
+    for t in g1 + g2:
+        f = by[t["name"]]
+        assert (t["target"], sp.task_seed(plan, t["_typed"])) == (f["target"], sp.task_seed(plan, f["_typed"]))
+        assert sp.out_path(plan, t["_typed"]) == sp.out_path(plan, f["_typed"])
+    assert g2[0]["weight"] == 7.5 and g1[0]["weight"] == by["nt.S02"]["weight"]
+    assert m.split_concurrency(g2, 384) == {"chat.S02": 384}
+    with pytest.raises(SystemExit):
+        m.load_plan(str(path), "S02", tasks=["nope"])
+    with pytest.raises(SystemExit):
+        m.load_plan(str(path), "S02", tasks=["nt"], weights={"chat": 2})     # weight of a task not served
+    with pytest.raises(SystemExit):
+        m.parse_weights("chat=0")
+    assert m.parse_weights("nt=1.5, chat=2") == {"nt": 1.5, "chat": 2.0}
+    # the CLI: dry-run of one group lists only its tasks
+    assert m.main(["--plan", str(path), "--part", "S02", "--tasks", "nt", "--group", "g1", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "# nt.S02:" in out and "chat.S02" not in out
+    # a legacy plan refuses the filter
+    with pytest.raises(SystemExit):
+        m.load_plan(str(ROOT / "config/posttrain/traces/synthgen_tranche1.yaml"), "A", tasks=["nothink"])

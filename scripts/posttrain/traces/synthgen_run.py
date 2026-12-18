@@ -160,10 +160,49 @@ def start_check(mode: str, nodes: list[str], pool_dir: Path, host: str, rid: str
 
 # ------------------------------------------------------------------------------------------------ plan
 
-def load_plan(path: str, part: str) -> tuple[dict, list[dict]]:
+def _csv(text: str | None) -> list[str]:
+    return [x.strip() for x in (text or "").split(",") if x.strip()]
+
+
+def parse_weights(text: str | None) -> dict[str, float]:
+    """``--weights chat=16.5,bridge_spec=32`` -> {task: weight} (task = the plan's task name, not a shard)."""
+    out: dict[str, float] = {}
+    for kv in _csv(text):
+        k, sep, v = kv.partition("=")
+        if not sep or not k.strip():
+            raise SystemExit(f"--weights: {kv!r} is not task=weight")
+        try:
+            out[k.strip()] = float(v)
+        except ValueError:
+            raise SystemExit(f"--weights: {kv!r}: weight is not a number") from None
+        if out[k.strip()] <= 0:
+            raise SystemExit(f"--weights: {kv!r}: weight must be > 0")
+    return out
+
+
+def select_tasks(tp, tasks: list[str] = (), tags: list[str] = ()) -> list[str]:
+    """Names of the typed plan's tasks this run serves: all, or those named in ``tasks`` and / or carrying one of
+    ``tags`` (union). The plan itself is unchanged: task seeds, item shards, shard targets and out paths depend only
+    on the task (name, source, target), so a run of a subset writes exactly what the full plan would, and a later
+    run with more tasks resumes the same files (the fleet splits one shard part over several servers this way)."""
+    names = [t.name for t in tp.tasks]
+    unknown = sorted(set(tasks) - set(names))
+    if unknown:
+        raise SystemExit(f"--tasks: {unknown} not in the plan (tasks: {', '.join(names)})")
+    if not tasks and not tags:
+        return names
+    return [t.name for t in tp.tasks if t.name in set(tasks) or set(t.tags) & set(tags)]
+
+
+def load_plan(path: str, part: str, tasks: list[str] = (), tags: list[str] = (),
+              weights: dict[str, float] | None = None) -> tuple[dict, list[dict]]:
     """The plan and the tasks of ``part``. A TYPED plan (oellm_autoexp/synthgen, config/posttrain/synthgen/) is
     parsed and validated by the package; its tasks become dicts with the same keys plus ``_typed`` (the TaskConfig),
-    and out_path / task_argv / wrap delegate to it. The pre-unification format stays as it was."""
+    and out_path / task_argv / wrap delegate to it. The pre-unification format stays as it was.
+
+    Typed plans only: ``tasks`` / ``tags`` keep a subset of the plan's tasks (:func:`select_tasks`, after the whole
+    plan validated); ``weights`` overrides the concurrency weight of named tasks (driver side only: the weight
+    splits this server's concurrency and never reaches the client or the records)."""
     import yaml
 
     plan = yaml.safe_load(Path(path).read_text())
@@ -175,10 +214,19 @@ def load_plan(path: str, part: str) -> tuple[dict, list[dict]]:
         errors, _warnings = sp.validate_plan(tp, ROOT / "config/posttrain/anneal_groups_v1.yaml")
         if errors:
             raise SystemExit(f"plan {path} does not validate: {errors}")
+        keep = set(select_tasks(tp, list(tasks), list(tags)))
+        weights = dict(weights or {})
+        unknown = sorted(set(weights) - keep)
+        if unknown:
+            raise SystemExit(f"--weights: {unknown} are not tasks of this run ({', '.join(sorted(keep))})")
+        tp.tasks = [t for t in tp.tasks if t.name in keep]
         plan = {"out_root": tp.out_root, "concurrency": tp.concurrency, "_typed": tp, "_path": str(path)}
-        tasks = [{"name": t.name, "part": t.part, "target": t.target, "weight": t.weight, "runner": sp.runner_of(t),
+        tasks = [{"name": t.name, "part": t.part, "target": t.target,
+                  "weight": weights.get(t.shard_of or t.name, t.weight), "runner": sp.runner_of(t),
                   "_typed": t} for t in sp.part_tasks(tp, part)]
     else:
+        if tasks or tags or weights:
+            raise SystemExit("--tasks / --tags / --weights need a typed plan (config/posttrain/synthgen/)")
         tasks = [t for t in plan["tasks"] if str(t.get("part")) == part]
     if not tasks:
         raise SystemExit(f"no task of part {part} in {path}")
@@ -370,6 +418,7 @@ def provenance(plan_path: str, a, nodes: list[str], serve: dict) -> dict:
     except OSError:
         sha = None
     return {"plan": plan_path, "plan_sha256": sha, "part": a.part, "placement": getattr(a, "placement", None),
+            "group": getattr(a, "group", "") or None, "tasks_filter": getattr(a, "tasks", "") or None,
             "teacher": a.teacher, "weights": serve.get("weights"),
             "engine": a.engine, "spec": a.spec, "nodes": nodes, "rid": os.environ.get("AUTOEXP_RUN_ID"),
             "host": os.environ.get("AUTOEXP_POOL_HOST"), "slurm_job": os.environ.get("SLURM_JOB_ID"),
@@ -483,13 +532,20 @@ def main(argv: list[str] | None = None) -> int:
                     help="excluded_only: every node must be excluded (the main run's buffer nodes); yield_only: any "
                     "node, start only when no priority >= --yield-priority run is queued, yield as always (the fleet "
                     "beside a 128-node main run)")
+    ap.add_argument("--tasks", default="", help="typed plans: serve only these tasks (comma list of plan task names); "
+                    "seeds, items, shard targets and outputs are those of the full plan, so another run can serve the "
+                    "other tasks of the same part (the fleet's task groups)")
+    ap.add_argument("--tags", default="", help="typed plans: also serve the tasks carrying one of these tags (comma list)")
+    ap.add_argument("--weights", default="", help="typed plans: concurrency weights task=w,... (driver only)")
+    ap.add_argument("--group", default="", help="label of this run's task group: segment summaries and log tags "
+                    "get it, so two runs of the same part do not share a summary file")
     ap.add_argument("--no-guard", action="store_true", help="skip the placement guard and the yield (tests only)")
     ap.add_argument("--url", default="", help="use a running server instead of serving (client test)")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     t_start = time.time()
     os.chdir(ROOT)
-    plan, tasks = load_plan(a.plan, a.part)
+    plan, tasks = load_plan(a.plan, a.part, _csv(a.tasks), _csv(a.tags), parse_weights(a.weights))
     resolve_teacher_args(a, plan)
     a.state_dir = a.state_dir or str(Path(plan["out_root"]) / "_runs")
     nodes, rank = pt.pool_nodes()
@@ -497,6 +553,8 @@ def main(argv: list[str] | None = None) -> int:
     host = os.environ.get("AUTOEXP_POOL_HOST", "")
     rid = os.environ.get("AUTOEXP_RUN_ID", "")
     tag = f"{rid or 'norid'}_{os.environ.get('SLURM_JOB_ID', 'nojob')}.{os.environ.get('SLURM_STEP_ID', '0')}"
+    if a.group:
+        tag = f"{a.group}_{tag}"
     ctx = {"tag": tag, "segment": int(t_start) // 3600}
 
     if a.dry_run:
@@ -568,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
         rec = {"tag": tag, "start": t_start, "end": time.time(), "why": STOP_WHY, "tasks": summary,
                "provenance": provenance(a.plan, a, nodes, serve)}
         (state / "segments").mkdir(parents=True, exist_ok=True)
-        with open(state / "segments" / f"part{a.part}.jsonl", "a") as f:
+        with open(state / "segments" / f"part{a.part}{'.' + a.group if a.group else ''}.jsonl", "a") as f:
             f.write(json.dumps(rec) + "\n")
         for t in tasks:  # provenance next to each block's output
             with open(out_path(plan, t).parent / "_provenance.jsonl", "a") as f:
