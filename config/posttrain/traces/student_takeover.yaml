@@ -1,0 +1,60 @@
+# Students of the takeover generator (oellm_autoexp/synthgen/generators/takeover.py,
+# docs/nucleus_hybrid_posttraining/student_takeover.md): our model drives a session / chat, the teacher takes over
+# at its first error. Same keys as teachers.yaml (generate.TeacherConfig). The TakeoverGenerator reads this file
+# (``student_config``); the teachers stay in the plan's client config (synth_v0.yaml).
+#
+# Our model is served by our vLLM fork WITHOUT tool / reasoning parsers (scripts/posttrain/evals/serve_vllm.sh kind
+# oellm, as capeval): the client sends our format (the <tools> block inline in the system turn, the student's own
+# earlier turns verbatim) and parses <think> / <tool_call> itself. Mode: no flag and no prefill by default (the
+# template decides = the capeval "chat" condition, the deployed default); a no-think conversation sends the think-off
+# body below (our template prefills the empty think block). Sampling = capeval cap_chat.
+teachers:
+  - name: amb_student
+    model: student                   # VLLM_SERVED_NAME of takeover_run.py
+    base_urls: []                    # set at run time: $OELLM_STUDENT_URL (takeover_run.py) or student_url
+    repo: ambitious-hf-export
+    revision: ambitious_v4b_fork_bg_fp8_115000   # the export the runs serve (record it in student_label too)
+    engine: vllm fork v0.32 (oellm_ambitious), serve_vllm.sh kind oellm, no tool / reasoning parser
+    sampling: {temperature: 0.6, top_p: 0.95, top_k: 20, max_tokens: 8192}
+    extra_body: {}
+    send_reasoning: true
+    max_concurrency: 512
+    timeout_s: 1800
+  # mode-flag variant: "/think" or "/no_think" as the system turn's last line (rl --rl-vllm-mode-flag)
+  - name: amb_student_flag
+    model: student
+    base_urls: []
+    repo: ambitious-hf-export
+    revision: ambitious_v4b_fork_bg_fp8_115000
+    engine: vllm fork v0.32 (oellm_ambitious)
+    sampling: {temperature: 0.6, top_p: 0.95, top_k: 20, max_tokens: 8192}
+    extra_body: {chat_template_kwargs: {mode_flag: true}}
+    send_reasoning: true
+    max_concurrency: 512
+    timeout_s: 1800
+
+  # local stand-ins for probes (student_takeover.md §8): a small model on the workstation GPU through
+  # scripts/posttrain/traces/hf_openai_server.py (Qwen3 parses <think> / <tool_call>; the client renders them back)
+  - name: qwen3_06b_local
+    model: student
+    base_urls: [http://127.0.0.1:8130/v1]
+    repo: Qwen/Qwen3-0.6B
+    engine: hf_openai_server.py (transformers, 3090 Ti)
+    sampling: {temperature: 0.6, top_p: 0.95, max_tokens: 2048}
+    max_concurrency: 8
+    timeout_s: 900
+  # the DeepSeek test endpoint as a deliberately weak student (no thinking, high temperature); TESTING ONLY
+  - name: ds41flash_api_weak
+    model: DeepSeek-V4.1-Flash-TF
+    base_urls: [http://10.6.0.30:8000/v1]
+    repo: deepseek-ai/DeepSeek-V4.1-Flash (test endpoint)
+    engine: openai-compatible test endpoint (vllm backend)
+    sampling: {temperature: 1.4, top_p: 1.0, max_tokens: 2048}
+    extra_body: {chat_template_kwargs: {thinking: false}}
+    send_reasoning: false
+    max_concurrency: 8
+    timeout_s: 900
+
+generation:
+  # the no-think body (merged into extra_body): our template / Qwen3 prefill the empty think block
+  think_off: {chat_template_kwargs: {enable_thinking: false}}

@@ -6,7 +6,9 @@
 * :mod:`.behaviour` -- native generators of the new categories (§5.1: ``pushback``, ``premise``); their client is
   ``synthgen.py run-task``;
 * :mod:`.spec` -- ``SpecGenerator``: a prompt writer for spec items in front of nothink / bridge / mtif / safety
-  (cool2t item pools), native as well.
+  (cool2t item pools), native as well;
+* :mod:`.takeover` -- ``TakeoverGenerator``: our model (the student) drives a wrapped session family / mtif / bridge
+  conversation, the teacher takes over at the student's first error (student_takeover.md).
 
 Adding a generator: a config dataclass + a class with ``config: <Config>`` and ``@register`` in one of these
 modules (or a new one listed in :data:`MODULES`), one test with the fake teacher (§6).
@@ -24,7 +26,7 @@ from ..interface import GeneratorInterface
 
 MODULES = ("oellm_autoexp.synthgen.generators.synth", "oellm_autoexp.synthgen.generators.tool",
            "oellm_autoexp.synthgen.generators.behaviour", "oellm_autoexp.synthgen.generators.spec",
-           "oellm_autoexp.synthgen.generators.sessfam")
+           "oellm_autoexp.synthgen.generators.sessfam", "oellm_autoexp.synthgen.generators.takeover")
 RUNNERS = ("synth", "synth_container", "tool")
 SYNTH_CLI = "scripts/posttrain/traces/synth_data.py"
 TOOL_CLI = "scripts/posttrain/traces/tool_traces.py"

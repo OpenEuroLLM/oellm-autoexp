@@ -62,6 +62,10 @@ class DropReason(str, Enum):
     safety = "safety"              # complied with a harmful request / harmful content
     tool_call = "tool_call"        # hallucinated tool / argument, invalid call JSON, schema violation
     leak = "leak"                  # host details in a tool trace
+    # student takeover (student_takeover.md): the student made no error (stats, not training data), or the takeover
+    # did not give a row ("takeover:failed" / ":at_start" / ":replay_diverged" / ":never" ...; raw text in drop_raw)
+    student_clean = "student_clean"
+    takeover = "takeover"
     other = "other"
 
     @classmethod
