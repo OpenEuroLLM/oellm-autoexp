@@ -242,6 +242,25 @@ Caveats: n = 30 per family (a yield of 0.5 has a 95 % interval of about +-0.18);
 another probe and stalled for minutes at times (latency is not measured here); kept tokens include tool results
 and system prompts, which are masked in the loss (as for the existing env / pi measurements).
 
+### 4.1 Context-gathering families (`sess_explore_*`), 2026-12-18 -- probe IN PROGRESS
+
+Run: `sessfam_probe_local.yaml aux.tasks=sess_explore_code|sess_explore_docs aux.n=30 aux.concurrency=5
+aux.out=output/explore_probe` (samples 2, library corpus = 1,500 local FinePDFs-Edu docs). The DS test endpoint was
+down 03:50-04:10 and is very slow under shared load (~4-5 tokens / s per request at 06:30), so no n = 30 numbers yet;
+`sessfam_report.py` (`search` block: calls / discovery / reads per question, results until the needle, first-sample
+vs selected yield and calls) writes `output/explore_probe/report.json` when the jobs end. What the aborted early runs
+showed (each fixed, the probe restarted; older records in `output/explore_probe/_old_*`):
+- designs are large and real: 141-544 files per workspace (code 397, docs 144-307 typical);
+- `.github/CODEOWNERS` evidence was dropped by the sandbox snapshot (dot files) -> kept now;
+- facts that are file names (`status_Q2_2024.md`) -> valid facts;
+- a date in 4 of 141 documents failed the flat "<= 2 files" needle rule -> limit max(2, 3 % of the files);
+- 2 / 2 solved docs sessions failed the answer check on formatting ("3,150 GBP" vs "3150 GBP") or sentence-long
+  facts -> `explore_facts` verifier on normalized tokens, facts <= 8 words;
+- 3 docs designs ignored the library-question request after 2 repairs -> optional (`require_library_question`);
+- facts drawn at random by generate.py (dates, amounts) -> the repair turn now shows the generated evidence file.
+The process checks (`no_exploration`, `answered_without_reading`, `search_budget`) are unit-tested with the fake
+teacher only; their real rates come from this probe.
+
 ## 5. Scale: expected kept tokens and GPU-h
 
 Plan targets in `cool2t_v1.yaml` (attempted items) x the probe's per-attempt numbers; GPU-h at 423 per 1B
@@ -255,6 +274,12 @@ generated tokens (cooldown_2t_plan.md §2.3: 6.3k tok/s per 2-node server, x1.2 
 | sess_api | 800k | 1.3 | 6.0 | 2.5k | ~10^9 / 2M |
 | sess_recovery | 1.0M | 3.1 | 9.7 | 4.1k | ~10^10 / 2M |
 | **total** | **4.5M** | **30.7** | **44.1** | **18.7k** | |
+| sess_explore_code | 400k | [open] | [open] | [open] | ~10^8 / 1.5M |
+| sess_explore_docs | 400k | [open] | [open] | [open] | ~10^8 / 1.5M |
+
+The explore targets (400k each, weight 1.5) are placeholders until §4.1 ends; a rough [est.] from the sizes seen so
+far (designs ~17k completion tokens incl. repairs, sessions of 2-3 questions with 4-8 calls each) is ~2.5-3.5
+generated per kept token, ~3-5k GPU-h per 400k attempts.
 
 With the existing B5 pools (~4.7B kept at their targets, cool2t_items.md §7 item 1) B5 reaches ~35.4B of 35.9B. The cost
 is higher than the plan assumed for B5 (0.73 generated / kept): 1.44 overall, because designs are generated
