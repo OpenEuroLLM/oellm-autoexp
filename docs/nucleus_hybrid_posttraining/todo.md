@@ -28,6 +28,16 @@ checks. It replaces the scattered "open items" sections as the single list to re
   - §4.1 becomes "chat share and placement within the decay";
   - §4.2 (branch point) is obsolete.
 
+**Data-generation policy (user, 2026-12-18):**
+- Be generous with generation compute for a better and more diverse model:
+  - don't trim blocks that are over target;
+  - prefer more distinct items, several samples per item with selection, and a two-teacher mix
+    (DeepSeek-V4.1-Flash + Mistral 5 Flash).
+- Mistral 5 Flash is also the cross-family verifier and judge for DeepSeek-generated data.
+- Reasoning may be in the input language, but explicit language instructions are binding.
+- Follow-up prompts only when grounded (prior turns or files to search).
+- Repo / document context-gathering sessions are a priority.
+
 ## 0. Where we are (one paragraph per area)
 
 - **Single training phase:** this is chat data inside the anneal. The pieces are done:
