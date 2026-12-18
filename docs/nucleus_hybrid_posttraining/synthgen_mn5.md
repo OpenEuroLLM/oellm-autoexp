@@ -304,6 +304,8 @@ Pool facts (read-only, 12-18):
 - Every queued priority ≥ 100 run that cannot be placed for 120 s ends **all** fleet segments (each run yields on its
   own). While the fleet runs, only the main run should be enqueued at ≥ 100 into e264.
 
+**Enqueued 2026-12-18 13:36** from `autoexp_gen1` (SYNC_STAMP `89888f73`): 128 runs `mn5-pool-e264.0526` - `0653`, all PENDING, priority 5, 2 nodes, `USE_EXCLUDED_NODES` empty, `MAX_RUNTIME_S` 255,600. Enqueue log: `$R/monitor_logs/gen1_wave1_enqueue.log`. They start when host004 / host005 starts (12-18: pending, priority ~52k) and `max_runs_per_host` is raised.
+
 ### 8.4 Expected throughput [est.]
 
 128 servers x 6.3k tok/s (teacher_speed_mn5.md, DSpark, C = 192) = 69.7B generated per day of decode, **~58B per
