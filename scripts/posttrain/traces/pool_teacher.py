@@ -65,9 +65,10 @@ def pick_singularity(exists=None) -> str:
 SETUP = {
     "fork": "scripts/korbi/vllm/setup_vllm_uv.sh",
     "teacher": "scripts/korbi/vllm/setup_vllm_teacher.sh",
+    "mistral": "scripts/korbi/vllm/setup_vllm_mistral.sh",   # Mistral's vLLM fork (Mistral 5 Flash)
 }
 # the setup script exports these; the inner bash expands them, so they must NOT travel as argv
-PY_VAR = {"fork": "INFER_PY", "teacher": "TEACHER_PY"}
+PY_VAR = {"fork": "INFER_PY", "teacher": "TEACHER_PY", "mistral": "MISTRAL_PY"}
 
 DSPARK = {
     "method": "dspark",
@@ -76,6 +77,9 @@ DSPARK = {
     "rejection_sample_method": "block",
     "enable_adaptive_verification": True,
 }
+
+# Mistral 5 Flash: the checkpoint's own multi-token-prediction head, 3 draft tokens (the card's serve command)
+MTP3 = {"method": "mtp", "num_speculative_tokens": 3}
 
 # The Engram tables are 192 GB of pinned host memory. The 0.35 layout shards them only over the node-local DP
 # group and replicates across nodes (~189 GB on EVERY node), which exceeds the node's commit headroom. Our fork
@@ -266,12 +270,14 @@ def engine_argv(serve: dict, nodes: list[str], rank: int, engine: str, port: int
     argv = base + parallel_argv(serve, nodes, rank)
     if spec == "dspark5":
         argv += ["--speculative-config", json.dumps(DSPARK, separators=(",", ":"))]
+    elif spec == "mtp3":
+        argv += ["--speculative-config", json.dumps(MTP3, separators=(",", ":"))]
     elif spec:
         raise SystemExit(f"unknown spec {spec!r}")
     # a teacher flag (or a sweep override) replaces the base default of the same name, so vLLM never sees a
     # duplicate ("Found duplicate keys --gpu-memory-utilization")
     argv = _merge_flags(argv, _merge_flags(serve["args"], extra))
-    if engine == "teacher":
+    if engine in ("teacher", "mistral"):
         argv.append("--no-numa-bind")
     return argv
 

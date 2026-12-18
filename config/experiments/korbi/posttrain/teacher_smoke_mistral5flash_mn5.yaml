@@ -1,0 +1,58 @@
+# @package _global_
+# Mistral 5 Flash Preview on MN5 (teacher_mistral5flash.md §5): serve smoke + request checks through our client stack
+# (efforts, think-off, a tool-call round trip with our call ids, the reasoning split) + judge probe (content_safety_v1
+# and answer_crosscheck_v1 on 8 handwritten rows) + throughput bench (bench_client, concurrency 8..128), in ONE pool
+# run on 2 nodes: Mistral's vLLM fork (setup_vllm_mistral.sh), TP8 over the 2 nodes, 3-token MTP.
+# Low priority on the main run's excluded nodes behind the placement guard + yield (synthgen_run.py --wrap).
+#   python scripts/run_autoexp.py --config-ref experiments/korbi/posttrain/teacher_smoke_mistral5flash_mn5 \
+#     --pool /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_mistral/... (the pool dir of mn5_pool_e264)
+# Arms: aux.layout=tppp (TP4 x PP2, MTP off), aux.spec="" (no MTP), aux.levels="" (no bench).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/mistral5flash/smoke
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_mistral
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: ${aux.repo}/scripts/posttrain/traces/mistral_smoke.py
+  guard: ${aux.repo}/scripts/posttrain/traces/synthgen_run.py --wrap --
+  nodes: 2
+  time: "04:00:00"
+  layout: auto             # auto (TP8 over 2 nodes) | tppp (TP4 x PP2, no MTP)
+  spec: mtp3               # mtp3 | "" (no speculative decoding)
+  levels: "8,32,64,128"
+  tokens: 512
+  tag: bench_mistral5flash_${aux.layout}_${aux.spec}
+
+backend:
+  env:
+    REPO: ${aux.repo}
+  command: >-
+    ${aux.py} ${aux.guard} ${aux.py} ${aux.script} pool --work ${aux.work}/${aux.tag} --layout ${aux.layout}
+    --spec "${aux.spec}" --levels "${aux.levels}" --tokens ${aux.tokens} --tag ${aux.tag} --port ${aux.port}
+
+job:
+  name: teacher_smoke_mistral5flash
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 5400
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: 3          # low: below the eval runs (<= 5); a main run (150+) is always placed first
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
+
+stage: posttrain

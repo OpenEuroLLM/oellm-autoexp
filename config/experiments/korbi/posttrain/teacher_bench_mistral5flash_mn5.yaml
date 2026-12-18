@@ -1,0 +1,58 @@
+# @package _global_
+# Throughput bench of Mistral 5 Flash Preview alone (pool_teacher.py bench, engine mistral; the same numbers as the
+# DeepSeek benches teacher_bench_ds41flash_*_mn5.yaml). The smoke config (teacher_smoke_mistral5flash_mn5.yaml) also
+# benches; this one is for layout / flag sweeps without the checks.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  teacher: mistral5flash
+  engine: mistral
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/mistral5flash/bench
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_mistral
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: ${aux.repo}/scripts/posttrain/traces/pool_teacher.py
+  guard: ${aux.repo}/scripts/posttrain/traces/synthgen_run.py --wrap --
+  nodes: 2
+  time: "04:00:00"
+  levels: "8,32,64,128,256"
+  tokens: 512
+  spec: mtp3               # mtp3 | ""
+  layout: auto             # auto (TP8) | tppp (TP4 x PP2; pool_teacher drops the spec)
+  extra: ""                # e.g. "--max-num-seqs 512 --max-num-batched-tokens 8192"
+  tag: bench_mistral5flash_${aux.layout}_${aux.spec}
+
+backend:
+  env:
+    SPEC: ${aux.spec}
+    EXTRA_ARGS: ${aux.extra}
+    REPO: ${aux.repo}
+  command: >-
+    ${aux.py} ${aux.guard} ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine} --layout ${aux.layout}
+    --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
+
+job:
+  name: teacher_bench_mistral5flash
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 5400
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: 3
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
+
+stage: posttrain

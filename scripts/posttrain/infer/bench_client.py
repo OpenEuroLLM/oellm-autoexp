@@ -142,11 +142,13 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001
             a.model = "policy"
             print("cannot read /v1/models:", exc, file=sys.stderr)
-    tok = AutoTokenizer.from_pretrained(a.tokenizer, trust_remote_code=True)
-    prompts = [render(tok, p, a.thinking) for p in PROMPTS]
     if a.api == "chat":
-        # chat carries the text; completions carries token ids
+        # chat carries the text; completions carries token ids. The tokenizer is not needed (a Mistral-format
+        # checkpoint has only tekken.json, which AutoTokenizer cannot load).
         prompts = list(PROMPTS)
+    else:
+        tok = AutoTokenizer.from_pretrained(a.tokenizer, trust_remote_code=True)
+        prompts = [render(tok, p, a.thinking) for p in PROMPTS]
     res = {"args": vars(a), "levels": {}}
     for c in [int(x) for x in a.levels.split(",")]:
         before = spec_counters(a.url)

@@ -123,7 +123,7 @@ teachers:
       args: >-
         --tokenizer-mode mistral --config-format mistral --load-format mistral
         --reasoning-parser mistral --tool-call-parser mistral --enable-auto-tool-choice
-        --language-model-only --max-model-len 65536 --gpu-memory-utilization 0.90
+        --max-model-len 65536 --gpu-memory-utilization 0.90
         --cpu-distributed-timeout-seconds 5400 --distributed-timeout-seconds 3600
       env: {VLLM_ENGINE_READY_TIMEOUT_S: "3600", PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True",
             VLLM_HANDSHAKE_TIMEOUT_MINS: "45"}
