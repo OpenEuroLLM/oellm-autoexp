@@ -182,7 +182,7 @@ def test_bridge_instructed_conditions_and_retry():
         seen.append(msgs)
         return (de_answer, en_reason if "Important:" in msgs[0]["content"] else de_reason)
 
-    pol = {"conditions": {"instr_en": 1.0}, "instr_system": 1.0}
+    pol = {"conditions": {"instr_en": 1.0}, "instr_system": 1.0, "retries": 1}
     recs = run(GENERATORS["bridge"](Fake(stubborn_then_ok), None, [{"id": "b2", "prompt": de}], **pol))
     r = recs[0]
     assert r["keep"], r["drop"]
@@ -196,7 +196,7 @@ def test_bridge_instructed_conditions_and_retry():
     assert requested_mode(flagged) is True and flagged[0]["content"].startswith(row["messages"][0]["content"])
     # retries exhausted -> drop
     recs = run(GENERATORS["bridge"](Fake(lambda *a: (de_answer, de_reason)), None, [{"id": "b2", "prompt": de}],
-                                    **pol, retries=0))
+                                    **{**pol, "retries": 0}))
     assert not recs[0]["keep"] and "reasoning_lang:de" in recs[0]["drop"]
     # instructed other language = the input language, in the user message
     pol2 = {"conditions": {"instr_other": 1.0}, "other_input": 1.0, "instr_system": 0.0}
@@ -223,8 +223,8 @@ def test_bridge_instructed_conditions_and_retry():
     assert calls == [False] and requested_mode(row["messages"]) is False
     assert row["meta"]["reasoning_lang"] is None and row["meta"]["thinking_level"] == "no_think"
     # shares: every condition occurs, deterministic per (item, seed)
-    plans = [bridge.plan_condition(f"i{k}", "pl", 1) for k in range(400)]
-    assert plans == [bridge.plan_condition(f"i{k}", "pl", 1) for k in range(400)]
+    plans = [bridge.plan_condition(f"i{k}", "pl", 1, other_input=0.6) for k in range(400)]
+    assert plans == [bridge.plan_condition(f"i{k}", "pl", 1, other_input=0.6) for k in range(400)]
     got = {c: sum(p["condition"] == c for p in plans) for c in bridge.CONDITIONS}
     assert all(v > 0 for v in got.values()) and 150 < got["free"] < 250, got
     others = [p["instructed"] for p in plans if p["condition"] == "instr_other"]

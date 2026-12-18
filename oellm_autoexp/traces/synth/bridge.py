@@ -17,13 +17,15 @@ shares ``conditions``):
 * ``instr_en``: a visible instruction "think in English" (system turn, or appended to the user message on a
   ``1 - instr_system`` share). Reasoning must be English.
 * ``instr_other``: a visible instruction to reason in language L = the input language (``other_input`` share,
-  non-English prompts) or another language of ``other_langs``. Reasoning must be L.
+  non-English prompts) or another language of ``other_langs``. Reasoning must be L. Default ``other_input`` 1.0:
+  in the 12-18 probe DS-V4.1-Flash followed "reason in <third language>" 0 / 6 times (it reasoned in English or the
+  input language), so third-language instructions are off unless a teacher can produce them.
 * ``nothink_flag``: a reasoning-language instruction + "/no_think" as the system turn's last line (the mode flag
   of chat_template.apply_mode_flag, preset, so build_chat_mask_data keeps it): no reasoning, the answer in the
   input language -- the flag wins over the instruction.
 
-Instructed think rows that miss the language get ``retries`` more samples with a teacher-only reminder (not in the
-row). The answer language is checked for every row: LID + script whitelist, and for the languages fastText confuses
+Instructed think rows that miss the language can get ``retries`` more samples with a teacher-only reminder (not in
+the row); default 0 (the probe: 1 of ~10 retries succeeded, not worth a second full answer). The answer language is checked for every row: LID + script whitelist, and for the languages fastText confuses
 (hr / mt / no / sk and their neighbours) markers + an aux-teacher judge fallback (langcheck.py). The row (and the
 record) meta: ``reasoning_condition``, ``reasoning_lang`` (detected; "und" = too short; None for no_think),
 ``instructed_reasoning_lang`` (None in free rows), ``instruction_placement``, ``hidden_note``, ``lang_check``.
@@ -138,7 +140,7 @@ def _draw(shares: Mapping[str, float], u: float) -> str:
 
 
 def plan_condition(item_id: str, lang: str, seed: int = 0, conditions: Mapping[str, float] | None = None,
-                   other_langs: Sequence[str] = OTHER_LANGS, other_input: float = 0.6, instr_system: float = 0.7,
+                   other_langs: Sequence[str] = OTHER_LANGS, other_input: float = 1.0, instr_system: float = 0.7,
                    free_hidden_note: float = 0.5) -> dict:
     """The reasoning-language condition of one item (pure function of the arguments)."""
     rng = random.Random(stable_hash(seed, item_id, "bridge_cond"))
@@ -265,8 +267,8 @@ async def answer_bridge(teacher: Teacher, it: Mapping, u: Usage, bridge_note: bo
 async def run(teacher: Teacher, aux: Teacher, items: Sequence[Mapping], n: int | None = None, seed: int = 0,
               skip: set = frozenset(), concurrency: int = 8, on_record=None, langs: Sequence[str] = EU_LANGS,
               write_prompts: int = 0, bridge_note: bool = False, conditions: Mapping[str, float] | None = None,
-              other_langs: Sequence[str] | None = None, other_input: float = 0.6, instr_system: float = 0.7,
-              free_hidden_note: float = 0.5, retries: int = 1, lang_judge: bool = True, **_) -> list[dict]:
+              other_langs: Sequence[str] | None = None, other_input: float = 1.0, instr_system: float = 0.7,
+              free_hidden_note: float = 0.5, retries: int = 0, lang_judge: bool = True, **_) -> list[dict]:
     """``write_prompts`` > 0: that many teacher-written prompts per language (round-robin over ``langs``) on top
     of the EU items; ``n`` caps the total. ``conditions`` / ``other_langs`` / ``other_input`` / ``instr_system`` /
     ``free_hidden_note``: the reasoning-language policy (module doc); ``retries``: extra samples of an instructed

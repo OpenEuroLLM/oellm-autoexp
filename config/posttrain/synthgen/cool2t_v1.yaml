@@ -120,10 +120,16 @@ tasks:
      #   steps: [{class_name: SafetyJudgeStep, url: "http://<judge>:<port>/v1", chat_template_kwargs: {...},
      #            match: {"provenance.seed_source": [Wildchat]}, action: drop}]
   # ---- B6 bridge (human EU prompts + spec prompts in 24 EU languages)
+  # reasoning-language policy (synthetic_data.md §12): free 0.5 (input-language or English reasoning) / instructed
+  # English 0.25 / instructed input language 0.2 / instruction + /no_think 0.05; 12-18 probe (cool2t_items.md §8.5):
+  # kept 0.70 (was 0.40), 2,743 kept tok / item, 1.66 generated / kept -> 7M items ~ 19B kept = the B6 target
   - {name: bridge, category: multilingual, part: shards, source: bridge_human, target: 100000, weight: 0.5,
-     generator: {class_name: BridgeGenerator}}
-  - {name: bridge_spec, category: multilingual, part: shards, source: bridge_spec, target: 14200000, weight: 8,
-     tags: [spec], generator: {class_name: SpecGenerator, mode: bridge}}
+     generator: {class_name: BridgeGenerator, conditions: {free: 0.5, instr_en: 0.25, instr_other: 0.2,
+                                                           nothink_flag: 0.05}, other_input: 1.0, retries: 0}}
+  - {name: bridge_spec, category: multilingual, part: shards, source: bridge_spec, target: 7000000, weight: 5,
+     tags: [spec], generator: {class_name: SpecGenerator, mode: bridge,
+                               bridge: {conditions: {free: 0.5, instr_en: 0.25, instr_other: 0.2, nothink_flag: 0.05},
+                                        other_input: 1.0, retries: 0}}}
   # ---- B3 IF: human IF prompts (checked constraints), multi-turn IF and IF no-think on spec prompts
   - {name: if_human, category: if, part: shards, source: if_human, target: 100000, weight: 0.5,
      generator: {class_name: NothinkGenerator}}
