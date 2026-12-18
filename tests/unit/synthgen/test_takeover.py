@@ -391,3 +391,38 @@ def test_plan_validation(tmp_path):
     bad.tasks[0].generator.student = "nobody"
     with pytest.raises(ValueError, match="student"):
         sp.generator_of(bad.tasks[0]).validate_teachers(str(cc))
+
+
+@pytest.mark.parametrize("followup_ok", [True, False])
+def test_bridge_keep_needs_a_next_turn(tmp_path, fake_server, monkeypatch, followup_ok):
+    """keep at turn 0: the failed reply stays only when the next user turn can be written; else replace (and with no
+    student turn before it, no row: takeover:at_start). A row always has a trained teacher turn."""
+    from oellm_autoexp.traces.synth import bridge
+
+    monkeypatch.setattr(bridge, "plan_condition", lambda *a, **k: {
+        "condition": "free", "instructed": None, "placement": None, "template": None, "hidden_note": False})
+
+    def teacher(body):
+        last = str(body["messages"][-1]["content"])
+        if "Write the user's next message" in last:
+            return {"content": "Und was passiert genau bei einer Springflut an der Küste von Deutschland?"
+                    if followup_ok else "What happens at spring tide on the German coast exactly?"}
+        return {"reasoning": "Die Frage betrifft Gezeiten, ich antworte auf Deutsch.", "content": DE_2}
+
+    _t, turl = fake_server(teacher)
+    _s, surl = fake_server(lambda body: {"content": "<think>\n\n</think>\n\n" + EN})
+    p = tmp_path / "items.jsonl"
+    p.write_text(json.dumps({"id": "b0", "lang": "de", "prompt": "Wie entstehen eigentlich die Gezeiten am Meer und "
+                             "warum gibt es zweimal am Tag Ebbe und Flut?"}) + "\n")
+    plan = _plan(tmp_path, write_client_config(tmp_path / "client.yaml", turl), _student_cfg(tmp_path, surl),
+                 {"class_name": "BridgeGenerator", "lang_judge": False}, runner="synth",
+                 source={"class_name": "JsonlSource", "paths": [str(p)]}, followups=1, chat_mode="keep")
+    (r,) = sp.run_task(plan, plan.tasks[0], n=1, concurrency=1)
+    m = r["meta"]
+    assert m["first_error"]["turn"] == 0 and m["first_error"]["kind"] == "lang"
+    if followup_ok:
+        assert r["keep"] and m["takeover_mode"] == "keep" and m["n_student_turns"] == 1
+        asst = _assistants(r["rows"][0])
+        assert asst[0]["train"] is False and asst[0]["content"] == EN and asst[1]["content"] == DE_2
+    else:
+        assert not r["keep"] and r["drop"] == ["takeover:at_start"] and m["takeover_mode"] == "replace"

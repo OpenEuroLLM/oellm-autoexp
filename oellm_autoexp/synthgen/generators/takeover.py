@@ -204,6 +204,9 @@ class TakeoverGenerator(BaseGenerator):
         return list(await gather_limited([one(it) for it in todo], max(1, int(ctx.concurrency))))
 
     def record(self, it, ctx, student, row, drop, usage, **meta) -> dict:
+        if row and not drop and not any(m.get("role") == "assistant" and m.get("train") is not False
+                                        for m in row.get("messages") or []):
+            drop = ["takeover:no_teacher_turn"]          # e.g. the conversation ended before the teacher's turn
         drop = sorted(set(drop))
         keep = bool(row) and not drop
         return {"id": f"{it['id']}#{self.stem}", "item_id": str(it["id"]), "gen": self.stem, "keep": keep,
@@ -451,6 +454,8 @@ class TakeoverGenerator(BaseGenerator):
                         taken = "keep"
                         continue
                     taken = "replace"
+                    if n_student < c.min_student_turns:      # no student state before it: plain teacher data
+                        break
             # the teacher answers turn k (after a keep, from the next turn on)
             send = [{"role": m["role"], "content": m["content"]} for m in msgs]
             if taken == "keep":
@@ -492,7 +497,7 @@ class TakeoverGenerator(BaseGenerator):
         if c.takeover == "never":
             return self.record(it, ctx, student, None, ["takeover:never"], u.to_dict(), **meta, **self.rollout(msgs))
         if n_student < c.min_student_turns:
-            return self.record(it, ctx, student, None, ["takeover:at_start"], u.to_dict(), **meta)
+            return self.record(it, ctx, student, None, ["takeover:at_start"], u.to_dict(), **meta, **self.rollout(msgs))
         row = conv_row(f"{it['id']}#{self.stem}", f"synth_{self.stem}", msgs, language="en",
                        thinking_level="medium" if think else "no_think", teacher=ctx.teacher.name,
                        student_turns=n_student, **{k: v for k, v in meta.items() if k not in ("teacher",)})
@@ -525,6 +530,7 @@ class TakeoverGenerator(BaseGenerator):
             if c.takeover == "random_step" else None
         msgs = list(row_msgs)
         n_student, err, taken = 0, None, None
+        pending_q = None                 # keep mode: the next user turn, written before the failed reply is kept
 
         async def problems(rep, prompt_text, k, who, closed=True):
             has_r = bool((rep.reasoning or "").strip())
@@ -545,7 +551,8 @@ class TakeoverGenerator(BaseGenerator):
 
         for k in range(n_turns):
             if k > 0:
-                q = await self.write_followup(ctx, msgs, lang, (it["id"], k), u)
+                q = pending_q or await self.write_followup(ctx, msgs, lang, (it["id"], k), u)
+                pending_q = None
                 if q is None:
                     break
                 msgs.append(message("user", q))
@@ -568,12 +575,17 @@ class TakeoverGenerator(BaseGenerator):
                     if c.takeover == "never":
                         break
                     if c.chat_mode == "keep" and m is not None and k < n_turns - 1:
-                        m["train"] = False
-                        msgs.append(m)
-                        n_student += 1
-                        taken = "keep"
-                        continue
+                        # keep needs a next user turn: write it now; if that fails, replace instead
+                        pending_q = await self.write_followup(ctx, msgs + [m], lang, (it["id"], k + 1), u)
+                        if pending_q is not None:
+                            m["train"] = False
+                            msgs.append(m)
+                            n_student += 1
+                            taken = "keep"
+                            continue
                     taken = "replace"
+                    if n_student < c.min_student_turns:      # no student state before it: plain teacher data
+                        break
             send = hidden + [{"role": m["role"], "content": m["content"]} for m in msgs]
             if taken == "keep":
                 note = (f"(Note for you only, not part of the conversation: an earlier assistant reply in this "
@@ -617,7 +629,7 @@ class TakeoverGenerator(BaseGenerator):
         if c.takeover == "never":
             return self.record(it, ctx, student, None, ["takeover:never"], u.to_dict(), **meta, **self.rollout(msgs))
         if n_student < c.min_student_turns:
-            return self.record(it, ctx, student, None, ["takeover:at_start"], u.to_dict(), **meta)
+            return self.record(it, ctx, student, None, ["takeover:at_start"], u.to_dict(), **meta, **self.rollout(msgs))
         row = conv_row(f"{it['id']}#{self.stem}", f"synth_{self.stem}", msgs, language=lang, format="bridge",
                        teacher=ctx.teacher.name, student_turns=n_student,
                        thinking_level="medium" if think else "no_think", **meta)
