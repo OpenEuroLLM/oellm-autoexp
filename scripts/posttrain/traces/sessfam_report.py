@@ -100,6 +100,23 @@ def summarize(recs: list[dict], tok=None) -> dict:
             "kept_user_turns": q([sum(m["role"] == "user" for m in r["conversation"]) for r in kept]),
             "kept_tool_calls": q([int((r.get("stats") or {}).get("tool_calls", 0)) for r in kept]),
         }
+        searched = [r for r in rs if (r.get("meta") or {}).get("search")]
+        if searched:      # context-gathering families (sess_explore_*): search efficiency + sample selection
+            kq = [qq for r in kept for qq in r["meta"]["search"]["per_question"]]
+            smp = [r["meta"].get("samples") or [] for r in searched]
+            g["search"] = {
+                "calls_per_question": q([x["calls"] for x in kq]),
+                "discovery_per_question": q([x["discovery"] for x in kq]),
+                "reads_per_question": q([x["reads"] for x in kq]),
+                "results_to_needle": q([x["calls_to_needle"] for x in kq if x["calls_to_needle"]]),
+                "evidence_read_share": round(sum(x["evidence_read"] for x in kq) / max(1, len(kq)), 3),
+                "workspace_files": q([int((r["meta"].get("validation") or {}).get("n_files") or 0) for r in kept]),
+                "first_sample_kept": sum(bool(sm and sm[0]["keep"]) for sm in smp),
+                "any_sample_kept": sum(any(x["keep"] for x in sm) for sm in smp),
+                "first_sample_calls": q([sm[0]["calls"] for sm in smp if sm and sm[0]["keep"]]),
+                "selected_calls": q([r["meta"]["search"]["calls"] for r in kept]),
+                "sample_drops": dict(collections.Counter(d for sm in smp for x in sm for d in (x["drop"] or []))),
+            }
         out[gen] = g
     return out
 

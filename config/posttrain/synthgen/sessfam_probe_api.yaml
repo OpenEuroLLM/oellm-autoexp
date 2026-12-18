@@ -4,6 +4,8 @@
 # (aux.task / aux.n), which overrides out_root and _vars.web_store. <= 30 items per family.
 _vars:
   web_store: output/sessfam_probe/web_store/web.sqlite
+  # sess_explore_docs library: 1,500 short FinePDFs-Edu docs (explore_docs_corpus_local.yaml, local variant)
+  explore_corpus: output/explore_probe/corpus/longctx_docs.jsonl
   taxonomy: config/posttrain/synthgen/items/session_facets_v1.yaml
 
 seed: 2026
@@ -16,6 +18,8 @@ sources:
   web_task: {class_name: FacetSource, family: web_task, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
   api_domain: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
   recovery: {class_name: FacetSource, family: recovery, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
+  explore_code: {class_name: FacetSource, family: explore_code, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
+  explore_docs: {class_name: FacetSource, family: explore_docs, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2026}
 
 tasks:
   - {name: sess_data, category: tool, part: P, source: data_task, target: 30, export: false,
@@ -29,3 +33,10 @@ tasks:
      generator: {class_name: ApiDomainGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
   - {name: sess_recovery, category: tool, part: P, source: recovery, target: 30, export: false,
      generator: {class_name: RecoveryGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  # context gathering (session_families.md §3.6): samples 2 -> the probe measures single-sample yield AND selection
+  - {name: sess_explore_code, category: tool, part: P, source: explore_code, target: 30, export: false,
+     generator: {class_name: ExploreCodeGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 samples: 2}}
+  - {name: sess_explore_docs, category: tool, part: P, source: explore_docs, target: 30, export: false,
+     generator: {class_name: ExploreDocsGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 samples: 2, doc_corpus: "${_vars.explore_corpus}"}}

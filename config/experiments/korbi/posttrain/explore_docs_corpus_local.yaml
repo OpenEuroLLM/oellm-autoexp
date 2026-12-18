@@ -1,0 +1,30 @@
+# @package _global_
+# Document corpus of the sess_explore_docs family (session_families.md §3.6): SHORT FinePDFs-Edu eng_Latn documents
+# (600-6000 tokens, not truncated, mean edu >= 2; ODC-By 1.0) used as the "reference library" of the generated
+# document collections (distractors + extracted needle facts). Fetched on the WORKSTATION (MN5 has no internet) with
+# synthgen_items.py longctx (same fetcher as the longctx pool, other token range and seed). Default: streamed into
+# MN5's _items_cool2t/_work/explore_docs/longctx_docs.jsonl (nothing stored here; resumable). Local probe corpus:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config \
+#     --config-name experiments/korbi/posttrain/explore_docs_corpus_local --yes \
+#     aux.out=$PWD/output/explore_probe/corpus aux.n=1500 'aux.remote_args='
+# Fleet corpus (MN5, ~50k docs, ~4-8 h at 100-200 docs / min):
+#   ... --config-name experiments/korbi/posttrain/explore_docs_corpus_local --yes
+defaults:
+  - synthgen_items_mn5
+  - override /slurm: local
+  - _self_
+
+aux:
+  target: longctx
+  code: ${oc.env:PWD}
+  py: python
+  out: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t/_work/explore_docs
+  n: 50000
+  remote_args: --remote marenostrum_new
+  args: >-
+    ${aux.remote_args} --n ${aux.n} --seed 2027 --files 100 --rounds 200 --min-tokens 600 --max-tokens 6000
+  time: "12:00:00"
+
+job:
+  name: explore_docs_corpus
+  base_output_dir: ${oc.env:PWD}/output/explore_docs_corpus

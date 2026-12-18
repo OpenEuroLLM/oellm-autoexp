@@ -23,6 +23,8 @@ _vars:
   capeval: /gpfs/projects/ehpc533/users/korbip/data/chat_evals/capeval_v1
   web_store: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/web/simplewiki_v1/web.sqlite
   sessfam_taxonomy: config/posttrain/synthgen/items/session_facets_v1.yaml
+  # sess_explore_docs library: short FinePDFs-Edu docs (ODC-By), explore_docs_corpus_local.yaml -> MN5 [open: fetch]
+  explore_corpus: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t/_work/explore_docs/longctx_docs.jsonl
 
 seed: 2026
 derive_task_seeds: true
@@ -64,6 +66,8 @@ sources:
   sessfam_web: {class_name: FacetSource, family: web_task, taxonomy: "${_vars.sessfam_taxonomy}", n: 1000000}
   sessfam_api: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.sessfam_taxonomy}", n: 2000000}
   sessfam_recovery: {class_name: FacetSource, family: recovery, taxonomy: "${_vars.sessfam_taxonomy}", n: 2000000}
+  sessfam_explore_code: {class_name: FacetSource, family: explore_code, taxonomy: "${_vars.sessfam_taxonomy}", n: 1500000}
+  sessfam_explore_docs: {class_name: FacetSource, family: explore_docs, taxonomy: "${_vars.sessfam_taxonomy}", n: 1500000}
 
 # weight = share of a server's 384 concurrent requests, ~ the task's generated tokens (kept x generated / kept)
 tasks:
@@ -93,6 +97,15 @@ tasks:
   - {name: sess_recovery, category: tool, part: shards, source: sessfam_recovery, target: 1000000, weight: 2,
      tags: [sessfam], generator: {class_name: RecoveryGenerator, heldout: "${_vars.capeval}",
                                   sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  # context gathering in large workspaces (session_families.md §3.6; tag explore): repositories / document collections
+  # of 70-450 files, needle facts, process checks (search before answering). Targets: §5 [est. from the 12-18 probe]
+  - {name: sess_explore_code, category: tool, part: shards, source: sessfam_explore_code, target: 400000, weight: 1.5,
+     tags: [sessfam, explore], generator: {class_name: ExploreCodeGenerator, heldout: "${_vars.capeval}",
+                                           sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_explore_docs, category: tool, part: shards, source: sessfam_explore_docs, target: 400000, weight: 1.5,
+     tags: [sessfam, explore], generator: {class_name: ExploreDocsGenerator, heldout: "${_vars.capeval}",
+                                           doc_corpus: "${_vars.explore_corpus}",
+                                           sandbox: {workspace_root: /tmp/sessfam_ws}}}
   # ---- B1 chat (spec scenarios: persona x goal x topic x language x mode), no-think, identity
   - {name: chat, category: general, part: shards, source: chat_spec, target: 3000000, weight: 6, tags: [spec],
      generator: {class_name: ChatGenerator}}
