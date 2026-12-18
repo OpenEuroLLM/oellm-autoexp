@@ -8,5 +8,5 @@ intentionally unset. Set `backend.megatron.lr` there before a production run.
 ## One-node smoke run
 
 ```bash
-uv run python scripts/run_autoexp.py --config-name experiments/ditty_4b_lumi_smoke
+uv run python scripts/run_autoexp.py --config-name experiments/ditty/ditty_4b_lumi_smoke
 ```
