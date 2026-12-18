@@ -1,0 +1,89 @@
+# @package _global_
+# Wave 1 of the 2T-cooldown generation fleet: ALL of one 264-node e264 host while the main run is paused at the anneal
+# start (docs/nucleus_hybrid_posttraining/synthgen_mn5.md §8). 128 two-node DS-V4.1-Flash + DSpark servers
+# (synthgen_run.py) = 64 shard parts (S00..S63 of config/posttrain/synthgen/cool2t_v1.yaml) x 2 task groups:
+#   g1 "chat": the written-prompt / human-prompt blocks (B1 chat + no-think, B6 bridge, B3 IF, B2 levels, B7 long,
+#      B8 edgy, B9 behaviour, RL problem seeds math / if);
+#   g2 "tool": the tool / sandbox blocks (B5 tool sessions + the five session families; runner tool = the training
+#      image with the rlimit / Landlock sandbox on MN5 nodes) + mtif_spec + safety_unsafe + problem seeds code / tool
+#      (balance: ~76B vs ~80B generated tokens, synthgen_mn5.md §8.2).
+# Each server serves ONE group of ONE shard part (synthgen_run.py --tasks): the same seeds / items / shard targets /
+# out paths as the full plan, so later waves (Inkling 2 Small, sess_explore_*, regen) resume the same files.
+# Teacher: DeepSeek-V4.1-Flash only (cool2t_v1.yaml has no teacher_mix; every generator's teacher is ds41flash).
+# Weights = expected generated tokens per task (B; cool2t_items.md §8.1 / §8.5, session_families.md §5, the
+# session families x1.3 for sandbox time), so every block advances at the same relative pace.
+#
+# Placement yield_only: healthy nodes (pool_use_excluded_nodes false: the excluded nodes are the BAD ones), no start
+# while a priority >= 100 run is queued, yield (end the segment) when one waits > 120 s (a queued main run gets the
+# host within ~3 min), on host exit / signal / freeze or our own stop / preempt. Priority 5: evals / capevals first.
+# One segment = the host allocation (3-day e264 hosts; the clients stop 10 min before the allocation ends; outputs
+# append-only -> re-enqueue on the next host continues). Loading: 16 servers per wave, 15 min apart (8 waves, the
+# last starts 105 min after the assignment; a cold load reads ~510 GB, ~17 min).
+#
+#   R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_gen1
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C $S/config \
+#       --config-name experiments/korbi/posttrain/cool2t_genfleet_wave1_mn5 --yes
+#   # one group / a few shards: ... 'aux.only_groups=[g1]' 'aux.only_servers=[0,1]'
+# Progress: python scripts/posttrain/traces/synthgen.py shards --plan config/posttrain/synthgen/cool2t_v1.yaml
+defaults:
+  - synthgen_mn5
+  - _self_
+
+aux:
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_gen1
+  plan: ${aux.snapshot}/config/posttrain/synthgen/cool2t_v1.yaml
+  work: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_runs_cool2t
+  teacher: ds41flash
+  spec: dspark5
+  server: 0
+  part: "${oc.eval:'\"S%02d\" % int(${aux.server})'}"
+  # task group (sweep below): name, index, tasks, weights
+  group: g1
+  gidx: 0
+  tasks: ""
+  weights: ""
+  concurrency: 384
+  # staggered loading: server slot = 2 x server + gidx (both groups load in every wave)
+  wave_size: 16
+  stagger_s: 900
+  delay_s: "${oc.eval:'((2 * int(${aux.server}) + int(${aux.gidx})) // int(${aux.wave_size})) * int(${aux.stagger_s})'}"
+  # one segment per host allocation (the supervisor's MAX_RUNTIME_S = slurm.sbatch.time; clients stop at the
+  # allocation end - 10 min anyway)
+  segment_s: 255600
+  time: "71:00:00"
+  placement: yield_only
+  priority: 5
+  only_groups: []
+  only_servers: []
+
+backend:
+  command: sleep ${aux.delay_s} && ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --plan ${aux.plan} --part ${aux.part} --teacher ${aux.teacher} --spec ${aux.spec} --segment-s ${aux.segment_s} --state-dir ${aux.work} --placement ${aux.placement} --concurrency ${aux.concurrency} --group ${aux.group} --tasks ${aux.tasks} --weights ${aux.weights}
+
+job:
+  name: cool2t_w1_${aux.group}_${aux.part}
+  base_output_dir: ${aux.work}/pool/w1_${aux.part}_${aux.group}
+  est_step_time_s: ${aux.segment_s}
+  metadata:
+    pool_use_excluded_nodes: false
+    pool_priority: ${aux.priority}
+
+sweep:
+  type: product
+  store_sweep_json: true
+  filter: "\\${oc.eval:'(len(\\${aux.only_groups}) == 0 or \"\\${aux.group}\" in \\${aux.only_groups}) and (len(\\${aux.only_servers}) == 0 or int(\\${aux.server}) in \\${aux.only_servers})'}"
+  groups:
+    - params:
+        aux.server: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+                     28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
+                     53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+    - type: list
+      configs:
+        - aux.group: g1
+          aux.gidx: 0
+          aux.tasks: chat,nothink_spec,bridge_spec,bridge,if_human,if_spec,identity,levels,longctx,safety_edgy,pushback,premise,prob_math,prob_if
+          aux.weights: chat=16.5,nothink_spec=9.4,bridge_spec=31.9,bridge=0.5,if_human=0.5,if_spec=6.0,identity=0.3,levels=2.2,longctx=1.5,safety_edgy=7.8,pushback=0.5,premise=0.5,prob_math=0.5,prob_if=0.5
+        - aux.group: g2
+          aux.gidx: 1
+          aux.tasks: tool_env,tool_pi,tool_fc_mock,tool_fc_design,sess_data,sess_repo,sess_web,sess_api,sess_recovery,mtif_spec,safety_unsafe,prob_code,prob_tool
+          aux.weights: sess_data=19,sess_repo=15,sess_web=2.3,sess_api=7.8,sess_recovery=12.6,mtif_spec=19.9,safety_unsafe=4.1,tool_fc_design=4.3,tool_env=4,tool_pi=1.5,tool_fc_mock=0.4,prob_code=1,prob_tool=0.5
