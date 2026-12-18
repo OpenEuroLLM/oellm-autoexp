@@ -202,8 +202,8 @@ class RecoveryGenerator(SessionFamilyGenerator):
 
 @dataclass(kw_only=True)
 class ExploreGeneratorConfig(SessionFamilyConfig):
-    """Context gathering in a large workspace (sessfam/explore.py, session_families.md §3.6). ``needle_max_files``:
-    a question needs a fact that occurs in at most that many files; ``max_calls_per_question``: more tool calls in
+    """Context gathering in a large workspace (sessfam/explore.py, session_families.md §3.6). ``needle_max_files`` /
+    ``needle_max_share``: a question needs a fact in at most max(files, share x workspace files) files; ``max_calls_per_question``: more tool calls in
     one turn drop the session (``search_budget``); ``samples``: solves per validated design, the kept one with the
     fewest tool calls is selected (all count in the cost). Docs only: ``doc_corpus`` (jsonl glob, ``{"id",
     "text"}``: FinePDFs-Edu documents) for the library folders, ``corpus_max_docs`` (index size), ``doc_max_chars``,
@@ -211,6 +211,7 @@ class ExploreGeneratorConfig(SessionFamilyConfig):
 
     class_name: str = "ExploreCodeGenerator"
     needle_max_files: int = 2
+    needle_max_share: float = 0.03
     max_calls_per_question: int = 40
     samples: int = 1
     doc_corpus: str | None = None

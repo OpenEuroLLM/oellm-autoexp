@@ -14,8 +14,8 @@ Docs collections also get ``library_docs`` real documents (FinePDFs-Edu text, ``
 folders; the designer sees two excerpts and must ask at least one question from them (an EXTRACTED needle).
 
 Validation (sandbox): deterministic generation, >= ``min_files`` files (facet), size limits, every fact verbatim in
-one of its evidence files, at least one fact per question in <= ``needle_max_files`` files of the workspace (a
-needle, not common knowledge of the repo), no fact / evidence path in the message, no top-level README evidence,
+one of its evidence files, at least one fact per question in <= max(``needle_max_files``, ``needle_max_share`` x
+files) files of the workspace (a needle, not common knowledge of the repo), no fact / evidence path in the message, no top-level README evidence,
 held-out file / prompt signatures (capeval), excluded corpus doc ids.
 
 Solve: fs + exec tools, one user turn per question, each checked by ``answer.contains`` (all facts in the reply).
@@ -274,7 +274,7 @@ def occurrences(fact: str, texts: Mapping[str, str]) -> list[str]:
 
 async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, heldout: Heldout,
                    min_files: int, library: Sequence[Mapping] = (), needle_max_files: int = 2,
-                   timeout: float = 120.0) -> tuple[dict | None, str, dict]:
+                   needle_max_share: float = 0.03, timeout: float = 120.0) -> tuple[dict | None, str, dict]:
     gen = {"generate.py": design["generate"]}
     script = f"python3 -B generate.py {seed} >/dev/null && rm -f generate.py"
     r1 = await exec_files(gen, script, sandbox_cfg=sandbox_cfg, timeout=timeout, include_hidden=True)
@@ -301,6 +301,10 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
         info["few_files"] = info["log"] = f"generate.py wrote {len(files)} files, the workspace needs >= {min_files}"
         return None, "design_invalid:few_files", info
     low = {k: norm_ws(t) for k, t in texts.items()}
+    # a needle: in <= max(needle_max_files, share x files) files (a date / name in 4 of 141 documents still needs a
+    # search; the 12-18 probe dropped such designs at a flat limit of 2)
+    limit = max(int(needle_max_files), int(needle_max_share * len(files)))
+    info["needle_limit"] = limit
     segs, needles = [], []
     for q in design["questions"]:
         msg = norm_ws(q["message"])
@@ -329,8 +333,9 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
             if norm_ws(f) in msg:
                 info["trivial"] = f"{q['id']}: fact {f!r} in the message"
                 return None, "trivial_answer_in_question", info
-        if min(counts.values()) > needle_max_files:
-            info["trivial"] = f"{q['id']}: every fact occurs in > {needle_max_files} files ({counts})"
+        if min(counts.values()) > limit:
+            info["trivial"] = f"{q['id']}: every fact occurs in > {limit} files ({counts}); at least one fact must " \
+                              "be specific to the evidence files"
             return None, "trivial_common_facts", info
         for e in q["evidence"]:
             if norm_ws(e) in msg or ("/" in e and norm_ws(e.rsplit("/", 1)[-1]) in msg):
@@ -339,7 +344,7 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
         if all(e in ("README.md", "README.txt", "README") for e in q["evidence"]):
             info["trivial"] = f"{q['id']}: answered by the top-level README"
             return None, "trivial_readme", info
-        needle = [f for f, c in counts.items() if c <= needle_max_files]
+        needle = [f for f, c in counts.items() if c <= limit]
         needles.append(needle)
         segs.append({"q": q, "verifier": {"type": "answer", "contains": q["facts"], "extract": False},
                      "needles": needle, "fact_files": counts})
@@ -457,7 +462,8 @@ async def run_item(item: Mapping, ctx, cfg) -> dict:
     async def check(design):
         return await validate(design, seed, sandbox_cfg=cfg.sandbox, heldout=heldout,
                               min_files=int(f["min_files"]), library=lib,
-                              needle_max_files=int(cfg.needle_max_files))
+                              needle_max_files=int(cfg.needle_max_files),
+                              needle_max_share=float(cfg.needle_max_share))
 
     _d, v, why, info, _r = await design_loop(ctx, cfg, item, design_prompt(item, lib), parse_design, check, u)
     if v is None:
