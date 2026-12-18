@@ -259,6 +259,9 @@ class TakeoverGenerator(BaseGenerator):
         meta: dict = {"facets": it.get("facets"), "student_steps": len(r1.calls),
                       "student_drop_reasons": list(rec1.get("drop_reasons") or []),
                       "student_verify": (rec1.get("verify") or {}).get("ok")}
+        if not rec1.get("conversation") and r1.calls:   # the rollout broke (student server / episode error)
+            return self.record(it, ctx, student, None, ["takeover:student_error"], usage, error=rec1.get("error"),
+                               **meta)
         if not rec1.get("conversation"):              # design / validation failed: no student involved
             return self.record(it, ctx, student, None, [str(x) for x in rec1.get("drop_reasons") or ["no_task"]],
                                usage, stage="design", error=rec1.get("error"), **meta)
