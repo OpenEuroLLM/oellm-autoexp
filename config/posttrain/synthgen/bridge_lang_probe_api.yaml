@@ -1,4 +1,4 @@
-# Re-probe of the reasoning-language policy (synthetic_data.md §1.4) and the grounded spec prompts
+# Re-probe of the reasoning-language policy (synthetic_data.md §12) and the grounded spec prompts
 # (cool2t_items.md §8.5) against the DS TEST endpoint (synth_v0.yaml ds41flash_api*, testing only, <= 16 in flight):
 # bridge_spec with the new conditions (free / instructed English / instructed other language / no_think flag) and
 # nothink_spec (follow-up style remapped, prior-context check) on the SAME items as the 12-17 probe

@@ -1,4 +1,4 @@
-"""SpecGenerator grounding + reasoning-language options (cool2t_items.md §8.5, synthetic_data.md §1.4): the
+"""SpecGenerator grounding + reasoning-language options (cool2t_items.md §8.5, synthetic_data.md §12): the
 ungrounded follow-up style is remapped at write time, prompts that invent an earlier chat are rewritten once or
 dropped, bridge options reach bridge.run, every kept row records reasoning_lang / instructed_reasoning_lang."""
 

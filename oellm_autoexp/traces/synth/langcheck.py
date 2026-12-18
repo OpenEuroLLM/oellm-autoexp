@@ -1,4 +1,4 @@
-"""Language checks that resolve the languages fastText confuses (bridge reasoning-language policy, synthetic_data.md §1.4).
+"""Language checks that resolve the languages fastText confuses (bridge reasoning-language policy, synthetic_data.md §12).
 
 fastText lid.176 confuses close pairs on short or informal text: Norwegian is read as Danish (0.50), Croatian as
 Serbo-Croatian / Bosnian / Slovenian (0.40), Slovak as Czech (0.46), Maltese at low confidence (0.60) -- the
@@ -14,7 +14,7 @@ member it is:
    the markers are unsure. Without a judge an unsure text is ``unsure`` -- the caller decides (the bridge drops an
    instructed row as ``reasoning_lang_unchecked``, and keeps a group-level answer match).
 
-Decision (documented in synthetic_data.md §1.4): hr / mt / no / sk stay in the input languages (free and
+Decision (documented in synthetic_data.md §12): hr / mt / no / sk stay in the input languages (free and
 instructed-English rows), checked by markers + judge; they are NOT drawn as an instructed OTHER reasoning language
 unless they are the input language (``bridge.OTHER_LANGS`` holds only languages fastText separates reliably).
 """

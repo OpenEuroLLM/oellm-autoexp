@@ -110,7 +110,7 @@ class NothinkGenerator(SynthAdapter):
 
 @dataclass(kw_only=True)
 class BridgeGeneratorConfig(GeneratorConfig):
-    """Reasoning-language policy (bridge.py doc, synthetic_data.md §1.4): ``conditions`` = shares of free /
+    """Reasoning-language policy (bridge.py doc, synthetic_data.md §12): ``conditions`` = shares of free /
     instr_en / instr_other / nothink_flag; ``other_langs`` / ``other_input``: the instructed other language;
     ``instr_system``: share of instructions in the system turn (else appended to the user message);
     ``free_hidden_note``: share of free rows whose teacher gets the hidden "think in English" note; ``retries``;

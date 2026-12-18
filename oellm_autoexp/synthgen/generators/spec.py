@@ -27,7 +27,7 @@ written prompt that still matches ``PRIOR_CONTEXT`` gets one rewrite, else it is
 Follow-ups with real context come from the multi-turn modes (mtif, chat) and the workspace-grounded session
 families (sess_explore_*, session_families.md §3.6).
 
-Reasoning language (synthetic_data.md §1.4): ``bridge`` options go to ``bridge.run`` (conditions free / instructed
+Reasoning language (synthetic_data.md §12): ``bridge`` options go to ``bridge.run`` (conditions free / instructed
 English / instructed other language / no_think flag); every kept row with reasoning gets ``meta.reasoning_lang``
 (detected) and ``meta.instructed_reasoning_lang`` (None = no instruction in the conversation).
 

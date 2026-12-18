@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Per-condition report of the bridge reasoning-language policy (synthetic_data.md §1.4) + the prior-context rate of
+"""Per-condition report of the bridge reasoning-language policy (synthetic_data.md §12) + the prior-context rate of
 written spec prompts (cool2t_items.md §8.5). Reads synthgen records (SpecGenerator mode bridge / nothink); tokens
 with tokenizer-256k-agent (chars / 4 without it).
 

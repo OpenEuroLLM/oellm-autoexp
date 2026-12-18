@@ -1,5 +1,5 @@
 # @package _global_
-# Re-probe of the bridge reasoning-language policy + grounded spec prompts (synthetic_data.md §1.4, cool2t_items.md
+# Re-probe of the bridge reasoning-language policy + grounded spec prompts (synthetic_data.md §12, cool2t_items.md
 # §8.5) on the 12-17 probe's items, against the DS TEST endpoint (10.6.0.30:8000, testing only, <= 16 in flight), on
 # the WORKSTATION as a local job (no GPU, no Slurm). Plan: config/posttrain/synthgen/bridge_lang_probe_api.yaml.
 #   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor \

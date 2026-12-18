@@ -5,7 +5,7 @@ The hub's biggest ``/think`` LangOK lever (posttraining_hub_review.md §2: EN-on
 the LID confirms an EU language), spec prompts (SpecGenerator mode bridge) and, with ``write_prompts``,
 teacher-written prompts per language x seed topic x style (topics.py).
 
-**Reasoning-language policy** (user decision 2026-12-18, synthetic_data.md §1.4): reasoning in the input language
+**Reasoning-language policy** (user decision 2026-12-18, synthetic_data.md §12): reasoning in the input language
 is allowed by default; an explicit reasoning-language instruction in the conversation must be followed; the
 visible answer is always in the input language. Each item draws one condition (hash of the item id and the seed,
 shares ``conditions``):
@@ -100,6 +100,8 @@ def item_lang(p: str, declared: str | None, langs: Sequence[str]) -> str | None:
     got = {"nb": "no", "nn": "no"}.get(got, got)
     want = declared or lang or got
     members = langcheck.GROUPS.get(want)
+    if members is None and declared and got == declared and conf >= 0.3:
+        return declared         # a declared (writer-checked) language at low confidence (Irish at 0.57)
     if members is None or want not in langs or conf < 0.3:
         return None
     same_group = (got == "mt" or conf < 0.5) if want == "mt" else \
@@ -243,7 +245,7 @@ async def answer_bridge(teacher: Teacher, it: Mapping, u: Usage, bridge_note: bo
         if think:
             rp, rl, how = await reasoning_check(m["reasoning_content"] or "", lang, plan, judge, (it["id"], t), u)
             prob += rp
-            if plan["hidden_note"] or t > 0:
+            if plan["hidden_note"]:     # instructed rows: the instruction is visible, mentioning it is fine
                 prob += note_leak_problems(m["reasoning_content"] or "")
         if not any(p.startswith("reasoning_lang") for p in prob):
             break
