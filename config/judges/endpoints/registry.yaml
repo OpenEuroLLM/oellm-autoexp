@@ -28,10 +28,11 @@ endpoints:
     chat_template_kwargs: {thinking_mode: chat}
     sampling: {temperature: 0.0, top_p: 1.0, seed: 0, max_tokens: 2048}
     concurrency: 64
-  # [open] PLACEHOLDER for the second judge family (the cross-family judge of DeepSeek-written data in ReviseStep /
-  # PairExportStep, revise_and_pairs.md). Not onboarded (user 12-18: Mistral 5 Flash is not used, licence;
-  # candidate NVIDIA Nemotron-3-Ultra-550B-A55B). Set family / teacher / model when one is served; until then no URL
-  # is found (OELLM_JUDGE_URL_SECOND unset) and the steps that use it skip, logged.
+  # PLACEHOLDER for the second judge family = Inkling 2 Small (thinkingmachines/Inkling-2-Small, Apache 2.0; user
+  # decision 12-18), the cross-family critic of DeepSeek-written data in ReviseStep / PairExportStep
+  # (revise_and_pairs.md §2.5). The inkling-onboard agent adds its real endpoint; then point the uses revise_critique /
+  # revise_check / pairwise_second at it (or fill this entry) and drop the placeholder. Until then no URL is found
+  # (OELLM_JUDGE_URL_SECOND unset) and the steps that use it skip, logged.
   second_family:
     family: second_family_tbd
     model: teacher
