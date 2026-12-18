@@ -261,6 +261,8 @@ showed (each fixed, the probe restarted; older records in `output/explore_probe/
 The process checks (`no_exploration`, `answered_without_reading`, `search_budget`) are unit-tested with the fake
 teacher only; their real rates come from this probe.
 
+Update at 8 records: **7 / 8 kept** (code 5 / 6, one `design_invalid:length` = the designer hit 16k tokens; docs
+2 / 2), 137-452 files, every kept session with both samples kept, 18-27 calls per session (selected).
 First records of the restarted run (06:40, after all fixes; NOT the n = 30 result): **4 / 4 kept** (3 code with 249 /
 339 / 452 files, 1 docs with 279 files), both samples kept in all 4. Tool calls per session sample 0 vs selected:
 27 -> 15, 28 -> 27, 19 -> 18, 12 -> 9; per question 2-14 calls with 0-5 discovery calls (later questions reuse the
