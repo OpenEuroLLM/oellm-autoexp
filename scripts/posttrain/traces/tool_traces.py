@@ -95,7 +95,14 @@ async def _run(a):
                          us_cfg.get("sampling"), us_cfg.get("extra_body", ut.extra_body))
     judge = None
     jcfg = cfg.get("judge") or {}
-    if a.judge_url or jcfg.get("url"):
+    if a.judge_endpoint:  # typed cross-family judge entry (config/judges/endpoints/registry.yaml)
+        from oellm_autoexp.judges.endpoints import check_cross_family, judge_client
+        from oellm_autoexp.traces.tool_conversations import GoalJudge
+
+        check_cross_family(a.teacher, a.judge_endpoint)
+        judge = GoalJudge(judge_client(a.judge_endpoint, a.judge_url, cache_path=jcfg.get("cache")),
+                          jcfg.get("sampling"))
+    elif a.judge_url or jcfg.get("url"):
         from oellm_autoexp.judges import JudgeClient
         from oellm_autoexp.traces.tool_conversations import GoalJudge
 
@@ -322,6 +329,9 @@ def main(argv=None):
     p.add_argument("--url", action="append", help="NAME=http://host:port/v1[,more replicas]")
     p.add_argument("--judge-url", default=None)
     p.add_argument("--judge-model", default=None)
+    p.add_argument("--judge-endpoint", default=None,
+                   help="typed judge entry (use or endpoint of config/judges/endpoints/registry.yaml), e.g. "
+                   "goal_completion; --judge-url then only overrides its URL")
     p.add_argument("--concurrency", type=int, default=64)
     p.add_argument("--max-retries", type=int, default=10)
     p.add_argument("--limit", type=int, default=None)

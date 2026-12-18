@@ -85,6 +85,29 @@ class ExportConfig(ConfigInterface):
 
 
 @dataclass(kw_only=True)
+class TeacherMixConfig(ConfigInterface):
+    """Several generation teachers in one plan (teacher_mistral5flash.md §6). Empty ``fleet`` = no mix (every task
+    uses its generator's ``teacher``, the behaviour before the mix existed).
+
+    ``fleet``: teacher -> share of the plan's shard parts, i.e. of the fleet's servers: the parts S00..S(n-1) are
+    split into contiguous blocks (largest remainder), so a pool run of part S07 serves exactly one teacher
+    (``plan.part_teacher``) and ``synthgen_run.py`` picks that teacher's engine.
+
+    Items of a SHARDED task go to a teacher by ``shares`` (teacher -> share of the task's items; ``tasks.<task>``
+    overrides it per task, empty = the fleet shares), a hash of (task, item id), then to one of that teacher's parts.
+    A task in ``both`` sends every item to every fleet teacher (one record per teacher; a later step selects or keeps
+    both). The shard's generator runs with the part's teacher (``teacher`` and ``aux_teacher`` =
+    ``<teacher>_nothink`` when the client config has it). Every record carries ``meta.teacher`` for ablations.
+    Unsharded tasks keep their own ``generator.teacher``.
+    """
+
+    fleet: dict[str, float] = field(default_factory=dict)
+    shares: dict[str, float] = field(default_factory=dict)
+    tasks: dict[str, dict[str, float]] = field(default_factory=dict)
+    both: list[str] = field(default_factory=list)
+
+
+@dataclass(kw_only=True)
 class PlanConfig(ConfigInterface):
     """A generation plan.
 
@@ -116,3 +139,4 @@ class PlanConfig(ConfigInterface):
     shards: int = 0
     shard_part: str = "S{:02d}"
     exclude_tags: list[str] = field(default_factory=list)  # tasks with any of these tags are dropped at load
+    teacher_mix: TeacherMixConfig = field(default_factory=TeacherMixConfig)

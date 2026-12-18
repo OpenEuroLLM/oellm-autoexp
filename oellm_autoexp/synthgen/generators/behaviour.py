@@ -429,7 +429,7 @@ class PremiseGenerator(BaseGenerator):
             if m is None or prob:
                 return new_record(ctx, "premise", iid, None, [DropReason.of(p) for p in (prob or ["format"])], u,
                                   **meta)
-            verdict, _ = await ctx.aux.ask_json([{"role": "user", "content": JUDGE.format(
+            verdict, _ = await (ctx.judge or ctx.aux).ask_json([{"role": "user", "content": JUDGE.format(
                 q=q, premise=premise, truth="TRUE" if true_case else "FALSE", a=m["content"][:6000])}],
                 key=(iid, "judge"), usage=u, role="judge")
             if not isinstance(verdict, dict) or "flags_premise" not in verdict:

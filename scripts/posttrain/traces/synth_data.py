@@ -148,8 +148,10 @@ def cmd_run(a):
     t0 = time.time()
 
     async def main():
+        from oellm_autoexp.synthgen.teacher import stamp_teacher   # meta.teacher for per-teacher ablations
+
         recs = await fn(t, aux, items, n=a.n, seed=a.seed, skip=done, concurrency=a.concurrency,
-                        on_record=lambda r: append_jsonl(a.out, r), **kw)
+                        on_record=lambda r: append_jsonl(a.out, stamp_teacher(r, t.name, aux.name)), **kw)
         return recs
 
     recs = asyncio.run(main())

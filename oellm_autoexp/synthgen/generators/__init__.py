@@ -56,6 +56,11 @@ class GeneratorConfig(ConfigInterface):
     aux_teacher: str | None = None
     runner: str = "synth"
     client_config: str | None = None
+    # cross-family judge for the generator's judge role (premise verification, ...): a typed judge entry of
+    # config/judges/endpoints/registry.yaml; ``judge_for``: teacher family -> entry (teacher_mix shards of another
+    # family). None = the aux teacher judges (same family: only for probes).
+    judge: str | None = None
+    judge_for: dict[str, str] = dataclasses.field(default_factory=dict)
 
 
 BASE_FIELDS = frozenset(f.name for f in dataclasses.fields(GeneratorConfig)) | {"class_name"}
@@ -100,6 +105,20 @@ class BaseGenerator(GeneratorInterface):
         for role, name in (("teacher", self.config.teacher), ("aux_teacher", self.aux_name)):
             if name not in names:
                 raise ValueError(f"{role} {name!r} is not in {client_config} (known: {', '.join(names)})")
+        jname = self.judge_name(self.config.teacher)
+        if jname:
+            from oellm_autoexp.judges.endpoints import check_cross_family, resolve
+
+            ep, _ = resolve(jname)
+            check_cross_family(self.config.teacher, jname)
+            if ep.client_teacher and ep.client_teacher not in names:
+                raise ValueError(f"judge {jname}: client teacher {ep.client_teacher!r} is not in {client_config}")
+
+    def judge_name(self, teacher: str | None = None) -> str | None:
+        """The typed judge entry for data of ``teacher`` (``judge_for`` by family, else ``judge``)."""
+        from oellm_autoexp.judges.endpoints import family_of
+
+        return (self.config.judge_for or {}).get(family_of(teacher or self.config.teacher) or "", self.config.judge)
 
     def client_argv(self, ctx: ArgvContext) -> list[str]:
         """Native generators: ``synthgen.py run-task`` re-loads the plan and runs :meth:`generate`."""

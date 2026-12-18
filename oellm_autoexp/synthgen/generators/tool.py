@@ -57,13 +57,21 @@ class ToolGenerator(BaseGenerator):
                            ("tool_teacher", self.config.tool_teacher)):
             if name and names and name not in names:
                 raise ValueError(f"{role} {name!r} is not in {self.config.teachers}")
+        jname = self.judge_name(self.config.teacher)
+        if jname:  # the goal judge as a typed cross-family entry (tool_traces.py --judge-endpoint)
+            from oellm_autoexp.judges.endpoints import check_cross_family
+
+            check_cross_family(self.config.teacher, jname)
 
     def client_argv(self, ctx: ArgvContext) -> list[str]:
         c = self.config
         url = f"{ctx.url}/v1"
         argv = [TOOL_CLI, "run", "--gen", self.gen, "--items", ctx.items or "", "--out", ctx.out,
                 "--config", c.config, "--teachers", c.teachers, "--teacher", c.teacher,
-                "--url", f"{c.teacher}={url}", "--judge-url", c.judge_url or url, "--judge-model", c.judge_model,
+                "--url", f"{c.teacher}={url}",
+                *(["--judge-endpoint", self.judge_name(c.teacher)] + (["--judge-url", c.judge_url] if c.judge_url else [])
+                  if self.judge_name(c.teacher) else
+                  ["--judge-url", c.judge_url or url, "--judge-model", c.judge_model]),
                 "--concurrency", str(int(ctx.concurrency)), "--limit", str(int(ctx.remaining)),
                 "--seed", str(int(ctx.seed)), "--workspace-root", c.workspace_root or f"/tmp/synthgen_ws_{ctx.task.name}"]
         for flag, val in (("--user-teacher", c.user_teacher), ("--tool-teacher", c.tool_teacher),

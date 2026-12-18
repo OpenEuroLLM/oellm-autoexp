@@ -47,6 +47,18 @@ def make_teacher(cfg: Mapping[str, Any], name: str, url: str | None = None, seed
     raise KeyError(f"teacher {name!r} not in the client config (known: {[t.get('name') for t in cfg.get('teachers') or []]})")
 
 
+def stamp_teacher(rec: dict, teacher: str, aux: str | None = None, judge: str | None = None) -> dict:
+    """Record the generating teacher (and the aux teacher) in ``rec["meta"]`` for per-teacher ablations; a value the
+    generator set itself wins."""
+    meta = rec.setdefault("meta", {})
+    meta.setdefault("teacher", teacher)
+    if aux and aux != teacher:
+        meta.setdefault("aux_teacher", aux)
+    if judge:
+        meta.setdefault("judge", judge)
+    return rec
+
+
 def noise_config(cfg: Mapping[str, Any]) -> dict:
     """The client config's typo-noise block, empty when disabled (as ``synth_data._noise_cfg``)."""
     noise = dict(cfg.get("noise") or {})
@@ -71,3 +83,4 @@ class GenContext:
     on_record: Callable[[dict], None] | None = None
     noise: dict = dataclasses.field(default_factory=dict)
     max_completion_tokens: int = 0
+    judge: Any = None                 # cross-family judge Teacher (GeneratorConfig.judge); None = the aux judges

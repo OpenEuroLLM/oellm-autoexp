@@ -276,6 +276,111 @@ def shard_index(plan: PlanConfig, part: str) -> int | None:
         return None
 
 
+# --------------------------------------------------------------------------- teacher mix (several teachers)
+
+
+def mix_active(plan: PlanConfig) -> bool:
+    return bool(plan.teacher_mix.fleet) and int(plan.shards) > 0
+
+
+def _apportion(shares: Mapping[str, float], n: int) -> dict[str, int]:
+    """``n`` slots over the teachers by share: largest remainder, ties in mapping order."""
+    names = list(shares)
+    tot = float(sum(shares.values()))
+    raw = {t: n * float(shares[t]) / tot for t in names}
+    cnt = {t: int(raw[t]) for t in names}
+    for t in sorted(names, key=lambda t: (-(raw[t] - cnt[t]), names.index(t)))[: n - sum(cnt.values())]:
+        cnt[t] += 1
+    return cnt
+
+
+def fleet_teachers(plan: PlanConfig) -> dict[str, str]:
+    """Shard part -> the teacher its server runs (contiguous blocks by ``teacher_mix.fleet`` share); empty without
+    a mix."""
+    if not mix_active(plan):
+        return {}
+    cnt = _apportion(plan.teacher_mix.fleet, int(plan.shards))
+    order = [t for t in plan.teacher_mix.fleet for _ in range(cnt[t])]
+    return dict(zip(shard_parts(plan), order))
+
+
+def teacher_shards(plan: PlanConfig, teacher: str) -> list[int]:
+    return [k for k, t in enumerate(fleet_teachers(plan).values()) if t == teacher]
+
+
+def item_shares(plan: PlanConfig, task_name: str) -> dict[str, float]:
+    m = plan.teacher_mix
+    return dict(m.tasks.get(task_name) or m.shares or m.fleet)
+
+
+def item_teacher(plan: PlanConfig, task_name: str, item_id: str) -> str:
+    """The teacher of one item of a sharded task: a hash of (task, item id) against the task's shares."""
+    shares = {t: float(w) for t, w in item_shares(plan, task_name).items() if float(w) > 0}
+    u = seeds.unit(0, f"teacher_mix:{task_name}", str(item_id)) * sum(shares.values())
+    acc = 0.0
+    for t, w in shares.items():
+        acc += w
+        if u < acc:
+            return t
+    return list(shares)[-1]
+
+
+def item_shards(plan: PlanConfig, task_name: str, item_id: str) -> list[int]:
+    """The shard indices an item of a sharded task goes to: one (``seeds.item_shard``) without a mix; with a mix one
+    of its teacher's shards, or one shard per fleet teacher for a task in ``teacher_mix.both``."""
+    n = int(plan.shards)
+    if not mix_active(plan):
+        return [seeds.item_shard(str(item_id), n)]
+    teachers = (list(plan.teacher_mix.fleet) if task_name in plan.teacher_mix.both
+                else [item_teacher(plan, task_name, item_id)])
+    out = []
+    for t in teachers:
+        ks = teacher_shards(plan, t)
+        out.append(ks[seeds.item_shard(str(item_id), len(ks))])
+    return out
+
+
+_NAMES: dict[str, list[str]] = {}
+
+
+def _teacher_names(path: str) -> list[str]:
+    if path not in _NAMES:
+        from .teacher import teacher_names
+
+        _NAMES[path] = teacher_names(path)
+    return _NAMES[path]
+
+
+def _gen_teacher_config(plan: PlanConfig, task: TaskConfig) -> str:
+    """The file the task's teacher names refer to (tool generators: their teachers.yaml)."""
+    return getattr(task.generator, "teachers", None) or task.generator.client_config or plan.client_config
+
+
+def with_teacher(plan: PlanConfig, task: TaskConfig, teacher: str) -> TaskConfig:
+    """The task with its generator switched to ``teacher`` (aux: ``<teacher>_nothink`` when the client config has it,
+    else the teacher itself)."""
+    import dataclasses
+
+    if task.generator.teacher == teacher:
+        return task
+    names = _teacher_names(_gen_teacher_config(plan, task))
+    aux = f"{teacher}_nothink" if f"{teacher}_nothink" in names else teacher
+    gen = dataclasses.replace(task.generator, teacher=teacher, aux_teacher=aux)
+    return dataclasses.replace(task, generator=gen)
+
+
+def part_teacher(plan: PlanConfig, part: str) -> str | None:
+    """The teacher a pool run of ``part`` must serve: the fleet teacher of a shard part (mix), else the one teacher
+    all of the part's tasks name; None when the part has no task. Several teachers in one part -> ValueError."""
+    ft = fleet_teachers(plan)
+    if str(part) in ft:
+        return ft[str(part)]
+    names = {t.generator.teacher for t in part_tasks(plan, part)}
+    if len(names) > 1:
+        raise ValueError(f"part {part}: tasks name several teachers {sorted(names)} (one server per part)")
+    return next(iter(names), None)
+
+
 _SELECTION: dict[tuple, tuple] = {}
 
 
@@ -309,12 +414,22 @@ def shard_target(plan: PlanConfig, task: TaskConfig, k: int) -> int:
     ``target`` split evenly."""
     n = int(plan.shards)
     if not task.source:
+        if mix_active(plan):  # the task's target over its teachers (by share; ``both``: each teacher all of it)
+            t = fleet_teachers(plan)[shard_parts(plan)[k]]
+            if task.name in plan.teacher_mix.both:
+                tgt = int(task.target)
+            else:
+                tgt = _apportion({x: w for x, w in item_shares(plan, task.name).items() if float(w) > 0},
+                                 int(task.target)).get(t, 0)
+            ks = teacher_shards(plan, t)
+            j = ks.index(k)
+            return tgt // len(ks) + (1 if j < tgt % len(ks) else 0)
         return int(task.target) // n + (1 if k < int(task.target) % n else 0)
     pre = presharded(plan, task)
     if pre is not None:
         return pre.shard_targets(int(task.target))[k]
     head = _selection(plan, task)[: int(task.target)]
-    return sum(1 for it in head if seeds.item_shard(str(it["id"]), n) == k)
+    return sum(1 for it in head if k in item_shards(plan, task.name, str(it["id"])))
 
 
 def shard_task(plan: PlanConfig, task: TaskConfig, k: int) -> TaskConfig:
@@ -324,8 +439,11 @@ def shard_task(plan: PlanConfig, task: TaskConfig, k: int) -> TaskConfig:
     if not is_sharded(task):
         raise ValueError(f"task {task.name} is not sharded (part: {task.part})")
     part = shard_parts(plan)[k]
-    return dataclasses.replace(task, name=f"{task.name}.{part}", part=part, shard_of=task.name, shard=int(k),
-                               shards=int(plan.shards), target=shard_target(plan, task, k))
+    out = dataclasses.replace(task, name=f"{task.name}.{part}", part=part, shard_of=task.name, shard=int(k),
+                              shards=int(plan.shards), target=shard_target(plan, task, k))
+    if mix_active(plan):
+        out = with_teacher(plan, out, fleet_teachers(plan)[part])
+    return out
 
 
 def shard_status(plan: PlanConfig, task: TaskConfig) -> dict:
@@ -505,6 +623,7 @@ def validate_plan(plan: PlanConfig, mix_groups: str | Path | None = blocks.MIX_G
                 s.validate()
             except Exception as e:  # noqa: BLE001
                 errors.append(f"{where}: step {k}: {e}")
+    errors += validate_teacher_mix(plan)
     if int(plan.shards) < 0:
         errors.append(f"shards must be >= 0, got {plan.shards}")
     elif int(plan.shards) > 0:
@@ -550,6 +669,44 @@ def validate_plan(plan: PlanConfig, mix_groups: str | Path | None = blocks.MIX_G
 # --------------------------------------------------------------------------- items and commands
 
 
+def validate_teacher_mix(plan: PlanConfig) -> list[str]:
+    """Errors of ``plan.teacher_mix`` (none without a mix)."""
+    m = plan.teacher_mix
+    if not (m.fleet or m.shares or m.tasks or m.both):
+        return []
+    errs: list[str] = []
+    if not m.fleet:
+        return ["teacher_mix: shares / tasks / both need a fleet (teacher -> share of the shard parts)"]
+    if int(plan.shards) <= 0:
+        return ["teacher_mix needs plan.shards > 0 (one server per shard part)"]
+    names = _teacher_names(plan.client_config)
+    for t, w in m.fleet.items():
+        if names and t not in names:
+            errs.append(f"teacher_mix.fleet: {t!r} is not in {plan.client_config}")
+        if float(w) <= 0:
+            errs.append(f"teacher_mix.fleet: share of {t!r} must be > 0")
+    cnt = _apportion(m.fleet, int(plan.shards)) if not errs else {}
+    errs += [f"teacher_mix.fleet: {t!r} gets no shard part of {plan.shards}" for t, c in cnt.items() if c == 0]
+    sharded = {t.name for t in plan.tasks if is_sharded(t)}
+    for where, shares in [("shares", m.shares)] + [(f"tasks.{k}", v) for k, v in m.tasks.items()]:
+        bad = sorted(set(shares) - set(m.fleet))
+        if bad:
+            errs.append(f"teacher_mix.{where}: {bad} not in the fleet (no server would serve them)")
+        if shares and not any(float(w) > 0 for w in shares.values()):
+            errs.append(f"teacher_mix.{where}: all shares are 0")
+    for k in list(m.tasks) + list(m.both):
+        if k not in sharded:
+            errs.append(f"teacher_mix: task {k!r} is not a sharded task of the plan")
+    for t in plan.tasks:
+        if is_sharded(t) and t.source and t.source in plan.sources:
+            try:
+                if presharded(plan, t) is not None:
+                    errs.append(f"teacher_mix: task {t.name} reads a pre-sharded source; mix needs hash_rank selection")
+            except ValueError:
+                pass
+    return errs
+
+
 def select_task_items(plan: PlanConfig, task: TaskConfig) -> list[dict]:
     """The task's items in selection order (empty for a source-less task); a shard: the task's selection
     restricted to the items of that shard (same order)."""
@@ -560,7 +717,7 @@ def select_task_items(plan: PlanConfig, task: TaskConfig) -> list[dict]:
         if pre is not None:
             return pre.shard_items(int(task.shard), seed=_base_seed(plan, task), name=task.source)
         return [it for it in _selection(plan, task)
-                if seeds.item_shard(str(it["id"]), int(task.shards)) == int(task.shard)]
+                if int(task.shard) in item_shards(plan, task.shard_of, str(it["id"]))]
     return source(plan, task.source).items(seed=task_seed(plan, task), name=task.source)
 
 
@@ -603,7 +760,8 @@ def runner_of(task: TaskConfig) -> str:
 
 
 def run_task(plan: PlanConfig, task: TaskConfig, *, url: str | None = None, n: int | None = None,
-             concurrency: int = 8, out: str | Path | None = None, client=None, aux_client=None) -> list[dict]:
+             concurrency: int = 8, out: str | Path | None = None, client=None, aux_client=None,
+             judge_url: str | None = None, judge_client=None) -> list[dict]:
     """Generate in-process (``synthgen.py run-task``): resumable (item ids already in ``out`` are skipped),
     records appended as they end. ``client`` / ``aux_client``: test doubles of the HTTP client."""
     import asyncio
@@ -618,15 +776,28 @@ def run_task(plan: PlanConfig, task: TaskConfig, *, url: str | None = None, n: i
     seed = task_seed(plan, task)
     teacher = make_teacher(ccfg, task.generator.teacher, url, seed_salt=seed, client=client)
     aux = make_teacher(ccfg, gen.aux_name, url, seed_salt=seed, client=aux_client or client)
+    judge = None
+    jname = gen.judge_name(task.generator.teacher)
+    if jname:
+        from oellm_autoexp.judges.endpoints import check_cross_family, endpoint_url, resolve
+
+        check_cross_family(task.generator.teacher, jname)
+        ep, _ = resolve(jname)
+        judge = make_teacher(ccfg, ep.client_teacher, None if judge_client else endpoint_url(ep, judge_url),
+                             seed_salt=seed, client=judge_client)
     out = Path(out or out_path(plan, task))
     out.parent.mkdir(parents=True, exist_ok=True)
     skip = {r.item_id or r.id for r in iter_records(out)}
     items = select_task_items(plan, task)
     if task.budget.max_items:
         n = min(n or task.budget.max_items, task.budget.max_items)
+    from .teacher import stamp_teacher
+
     ctx = GenContext(teacher=teacher, aux=aux, seed=seed, task=task.name, source=task.source,
-                     concurrency=int(concurrency), n=n, skip=skip, on_record=lambda r: append_jsonl(out, r),
-                     noise=noise_config(ccfg), max_completion_tokens=task.budget.max_completion_tokens)
+                     concurrency=int(concurrency), n=n, skip=skip,
+                     on_record=lambda r: append_jsonl(out, stamp_teacher(r, teacher.name, aux.name, jname)),
+                     noise=noise_config(ccfg), max_completion_tokens=task.budget.max_completion_tokens,
+                     judge=judge)
     return asyncio.run(gen.generate(items, ctx))
 
 

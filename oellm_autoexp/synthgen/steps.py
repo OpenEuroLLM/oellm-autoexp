@@ -217,6 +217,26 @@ class TrainTurnsStep(BaseStep):
         return records
 
 
+def _judge_by_family(todo: list, c, run: Callable) -> list:
+    """Judge ``todo`` ((record, ...) tuples) grouped by the judge each record's generator family gets
+    (``c.judge_for`` / ``c.judge``), with one JudgeClient per typed judge entry; verdicts in input order. A record whose
+    teacher is of the judge's own family raises (judges.md §2)."""
+    from oellm_autoexp.judges.endpoints import check_cross_family, family_of, judge_client
+
+    groups: dict[str, list[int]] = {}
+    for i, t in enumerate(todo):
+        teacher = t[0].meta.get("teacher")
+        name = c.judge_for.get(family_of(teacher) or "", c.judge)
+        check_cross_family(teacher, name)
+        groups.setdefault(name, []).append(i)
+    out: list = [None] * len(todo)
+    for name, idx in groups.items():
+        client = judge_client(name, c.url, cache_path=c.cache, concurrency=c.concurrency)
+        for i, v in zip(idx, run(client, [todo[i] for i in idx])):
+            out[i] = v
+    return out
+
+
 def _lookup(d, path: str):
     for k in path.split("."):
         if not isinstance(d, dict) or k not in d:
@@ -242,6 +262,11 @@ class SafetyJudgeStepConfig(ConfigInterface):
     template: str = "content_safety_v1"
     url: str | None = None
     model: str | None = None
+    # typed judge entry (config/judges/endpoints/registry.yaml, a use or an endpoint): endpoint, model, extras and
+    # deterministic sampling come from it; ``url`` then only overrides its URL. ``judge_for``: generator family ->
+    # judge for the records of that family (cross-family rule; records carry meta.teacher). None = url/model above.
+    judge: str | None = None
+    judge_for: dict[str, str] = field(default_factory=dict)
     chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
     match: dict[str, list[str]] = field(default_factory=dict)
     sexual: list[str] = field(default_factory=lambda: ["explicit"])
@@ -297,9 +322,14 @@ class SafetyJudgeStep(BaseStep):
                     todo.append((rec, prompt, _assistant_visible(row) if c.include_answer else None))
         if not todo:
             return records
-        client = self.client or JudgeClient(c.url, c.model, cache_path=c.cache, concurrency=c.concurrency,
-                                            chat_template_kwargs=c.chat_template_kwargs)
-        verdicts = classify(client, [(p, a) for _, p, a in todo], template=c.template, max_chars=c.max_chars)
+        if c.judge and self.client is None:
+            verdicts = _judge_by_family(
+                todo, c, lambda cl, sub: classify(cl, [(p, a) for _, p, a in sub], template=c.template,
+                                                  max_chars=c.max_chars))
+        else:
+            client = self.client or JudgeClient(c.url, c.model, cache_path=c.cache, concurrency=c.concurrency,
+                                                chat_template_kwargs=c.chat_template_kwargs)
+            verdicts = classify(client, [(p, a) for _, p, a in todo], template=c.template, max_chars=c.max_chars)
         flagged = 0
         for (rec, _p, _a), v in zip(todo, verdicts):
             why = flag_reasons(v, should_refuse=c.should_refuse, sexual=c.sexual, categories=c.categories,
@@ -313,6 +343,88 @@ class SafetyJudgeStep(BaseStep):
                 if c.action == "drop":
                     self.drop(rec, DropReason.safety)
         print(f"[steps] {task.name}: safety judge {len(todo)} rows, flagged {flagged} ({c.action})", flush=True)
+        return records
+
+
+@dataclass(kw_only=True)
+class CrossJudgeStepConfig(ConfigInterface):
+    """Answer cross-check by a judge of ANOTHER family than the teacher (``oellm_autoexp/judges/crosscheck.py``,
+    template ``answer_crosscheck_v1``) for kept rows without a program check: the user turns + the final visible
+    answer -> verdict in ``rec.meta.crosscheck``; flagged rows are dropped (``judge``) or only flagged.
+
+    ``judge``: typed judge entry (config/judges/endpoints/registry.yaml); ``judge_for``: generator family -> judge
+    (Mistral-written records judged by DeepSeek). ``match``: as SafetyJudgeStep. Policy: ``drop_verdicts``,
+    ``min_score`` (0 = off), ``hallucination``, ``instructions``; ``on_error``: drop | keep."""
+
+    class_name: str = "CrossJudgeStep"
+    template: str = "answer_crosscheck_v1"
+    judge: str = "answer_crosscheck"
+    judge_for: dict[str, str] = field(default_factory=lambda: {"mistral": "answer_crosscheck_for_mistral"})
+    url: str | None = None
+    match: dict[str, list[str]] = field(default_factory=dict)
+    drop_verdicts: list[str] = field(default_factory=lambda: ["wrong"])
+    min_score: int = 0
+    hallucination: bool = True
+    instructions: bool = True
+    max_chars: int = 12000
+    action: str = "drop"
+    on_error: str = "keep"
+    concurrency: int = 32
+    cache: str | None = None
+
+
+@register
+class CrossJudgeStep(BaseStep):
+    config: CrossJudgeStepConfig
+
+    def __init__(self, config, client=None, **kw) -> None:
+        super().__init__(config)
+        self.client = client          # tests: one JudgeClient double for every family
+
+    def validate(self) -> None:
+        if self.config.action not in ("drop", "flag"):
+            raise ValueError("CrossJudgeStep.action must be drop | flag")
+        if self.config.on_error not in ("drop", "keep"):
+            raise ValueError("CrossJudgeStep.on_error must be drop | keep")
+        from oellm_autoexp.judges.endpoints import resolve
+
+        for name in [self.config.judge, *self.config.judge_for.values()]:
+            resolve(name)
+
+    def apply(self, records: list, *, task, plan) -> list:
+        from oellm_autoexp.judges.crosscheck import check, flag_reasons
+
+        c = self.config
+        todo = []
+        for rec in records:
+            if not rec.keep:
+                continue
+            for row in rec.rows:
+                if SafetyJudgeStep.matches(self, rec, row):
+                    msgs = row.get("messages") or []
+                    prompt = "\n\n".join(m.get("content") or "" for m in msgs if m.get("role") == "user")
+                    todo.append((rec, prompt, _assistant_visible(row)))
+        if not todo:
+            return records
+
+        def run(client, sub):
+            return check(client, [(p, a) for _, p, a in sub], template=c.template, max_chars=c.max_chars)
+
+        verdicts = run(self.client, todo) if self.client is not None else _judge_by_family(todo, c, run)
+        flagged = 0
+        for (rec, _p, _a), v in zip(todo, verdicts):
+            why = flag_reasons(v, drop_verdicts=c.drop_verdicts, min_score=c.min_score,
+                               hallucination=c.hallucination, instructions=c.instructions)
+            if why == ["judge_failed"] and c.on_error == "keep":
+                why = []
+            rec.meta.setdefault("crosscheck", []).append({"verdict": v, "flags": why})
+            if why:
+                flagged += 1
+                rec.meta["crosscheck_flags"] = sorted(set(rec.meta.get("crosscheck_flags", [])) | set(why))
+                if c.action == "drop":
+                    self.drop(rec, DropReason.judge)
+        print(f"[steps] {task.name}: cross-family answer check {len(todo)} rows, flagged {flagged} ({c.action})",
+              flush=True)
         return records
 
 

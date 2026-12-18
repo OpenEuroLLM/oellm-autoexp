@@ -77,7 +77,8 @@ def cmd_run_task(a) -> int:
         task.seed = int(a.seed)
     t0 = time.time()
     url = a.url.removesuffix("/v1") + "/v1" if a.url else None
-    recs = sp.run_task(plan, task, url=url, n=a.n, concurrency=a.concurrency, out=a.out)
+    recs = sp.run_task(plan, task, url=url, n=a.n, concurrency=a.concurrency, out=a.out,
+                       judge_url=a.judge_url or None)
     kept = sum(bool(r.get("keep")) for r in recs)
     print(json.dumps({"task": task.name, "records": len(recs), "kept": kept, "seed": sp.task_seed(plan, task),
                       "wall_s": round(time.time() - t0), "out": str(a.out or sp.out_path(plan, task))}))
@@ -220,6 +221,8 @@ def main(argv=None) -> int:
     p.add_argument("--concurrency", type=int, default=8)
     p.add_argument("--seed", type=int, default=None, help="must equal the plan's task seed unless overriding")
     p.add_argument("--out", default=None)
+    p.add_argument("--judge-url", default=None, help="the generator's cross-family judge server (default: the judge "
+                   "entry's url_env, e.g. $OELLM_JUDGE_URL_MISTRAL)")
     p.set_defaults(fn=cmd_run_task)
 
     p = sub.add_parser("steps")

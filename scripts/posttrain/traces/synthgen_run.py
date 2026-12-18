@@ -411,6 +411,40 @@ def guard_wrap(cmd: list[str], yield_priority: int = 100, yield_wait_s: float = 
     return 0 if STOP_WHY else int(proc.returncode or 0)
 
 
+DS_EXTRA = "--gpu-memory-utilization 0.96 --max-num-batched-tokens 2048 --max-num-seqs 128"
+
+
+def resolve_teacher_args(a, plan: dict, serve_block=None) -> None:
+    """Fill ``--teacher`` / ``--engine`` / ``--spec`` / ``--extra-args`` left at their defaults: the teacher of the
+    part (a typed plan's ``teacher_mix`` fleet or the tasks' generator teacher; ds41flash otherwise), then that
+    teacher's ``serve.engine`` / ``serve.spec`` (teachers.yaml). DeepSeek keeps exactly the old defaults (fork,
+    dspark5, the DSpark memory budget)."""
+    if not a.teacher:
+        if "_typed" in plan:
+            from oellm_autoexp.synthgen import plan as sp
+
+            a.teacher = sp.part_teacher(plan["_typed"], a.part) or "ds41flash"
+        else:
+            a.teacher = "ds41flash"
+    sb = serve_block if serve_block is not None else _serve_block(a.teacher)
+    if a.engine == "auto":
+        a.engine = str(sb.get("engine") or "fork")
+    if a.spec == "auto":
+        a.spec = str(sb["spec"]) if "spec" in sb else ("dspark5" if a.engine == "fork" else "")
+    if a.extra_args == "auto":
+        a.extra_args = DS_EXTRA if a.engine == "fork" else ""
+
+
+def _serve_block(teacher: str) -> dict:
+    import yaml
+
+    cfg = yaml.safe_load(pt.TEACHERS_YAML.read_text())
+    t = next((x for x in cfg["teachers"] if x["name"] == teacher), None)
+    if t is None:
+        raise SystemExit(f"teacher {teacher} not in {pt.TEACHERS_YAML}")
+    return dict(t.get("serve") or {})
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["--wrap"]:
@@ -426,12 +460,14 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--plan", required=True)
     ap.add_argument("--part", required=True)
-    ap.add_argument("--teacher", default="ds41flash")
-    ap.add_argument("--engine", default="fork", choices=sorted(pt.SETUP))
-    ap.add_argument("--spec", default="dspark5", help='"" or dspark5')
-    ap.add_argument("--extra-args", default="--gpu-memory-utilization 0.96 --max-num-batched-tokens 2048 "
-                                            "--max-num-seqs 128",
-                    help="engine flags on top of the teacher's (the DSpark memory budget of teacher_speed_mn5.md)")
+    ap.add_argument("--teacher", default="",
+                    help="default: the part's teacher (plan teacher_mix / the tasks' generator teacher), else ds41flash")
+    ap.add_argument("--engine", default="auto", choices=["auto", *sorted(pt.SETUP)],
+                    help="auto: the teacher's serve.engine (teachers.yaml), else fork")
+    ap.add_argument("--spec", default="auto", help='"", dspark5, mtp3; auto: serve.spec, else dspark5 on the fork')
+    ap.add_argument("--extra-args", default="auto",
+                    help="engine flags on top of the teacher's; auto: the DSpark memory budget of teacher_speed_mn5.md "
+                    "on the fork, none otherwise")
     ap.add_argument("--engram-across-dp", action="store_true", default=True)
     ap.add_argument("--port", type=int, default=8200)
     ap.add_argument("--concurrency", type=int, default=0, help="0 = the plan's")
@@ -454,6 +490,7 @@ def main(argv: list[str] | None = None) -> int:
     t_start = time.time()
     os.chdir(ROOT)
     plan, tasks = load_plan(a.plan, a.part)
+    resolve_teacher_args(a, plan)
     a.state_dir = a.state_dir or str(Path(plan["out_root"]) / "_runs")
     nodes, rank = pt.pool_nodes()
     pool_dir = Path(os.environ.get("AUTOEXP_POOL_DIR", ""))
@@ -487,7 +524,7 @@ def main(argv: list[str] | None = None) -> int:
     done_marker = state / "markers" / f"{tag}.done"
     serve = pt.apply_layout(pt.teacher_serve(a.teacher), "auto", len(nodes))
     extra = shlex.split(a.extra_args or "")
-    if a.engram_across_dp:
+    if a.engram_across_dp and a.engine == "fork":   # DeepSeek's Engram tables: our fork only
         extra += ["--engram-config", json.dumps(pt.ENGRAM_ACROSS_DP, separators=(",", ":"))]
     print(f"[synthgen] part {a.part} rank {rank}/{len(nodes)} nodes {nodes} placement {a.placement} "
           f"cleanup {pt.kill_stale_workers()}",
