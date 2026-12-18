@@ -1,0 +1,19 @@
+# Revision request to the ORIGINAL generating teacher (Constitutional-AI stage 1, step 2; synthgen ReviseStep,
+# revise_and_pairs.md §2). Sent as one more user turn after the rejected answer; the teacher answers with thinking
+# OFF (only no-think rows are revised by default). The reply replaces the final answer of the row; the request
+# itself is never part of the training row. {language_rule}: "Write the answer entirely in <language>." or empty.
+# kind revise: not a judge template; loaded with judges.templates.load_template for one versioned prompt store.
+name: revise_answer_v1
+version: revise-oellm1
+kind: revise
+system: ""
+user: |-
+  [REVISION REQUEST] A reviewer found problems with your last answer:
+  {critique}
+
+  Failed checks:
+  {failures}
+
+  Write a new version of your last answer that fixes these problems and follows every instruction of the conversation above. Keep everything that was correct and useful. {language_rule}
+  Output only the new answer, exactly as the user should see it. Do not mention this request, the reviewer, the checks or that the answer was revised.
+sampling: {temperature: 0.7, top_p: 0.95, max_tokens: 8192}

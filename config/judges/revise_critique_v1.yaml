@@ -1,0 +1,31 @@
+# Critique of a failed answer (Constitutional-AI stage 1, step 1) by a judge of ANOTHER family than the teacher
+# that wrote it (judges.md §2; endpoints/registry.yaml uses revise_critique / revise_critique_for_mistral). Used by
+# synthgen ReviseStep (oellm_autoexp/synthgen/revise.py; revise_and_pairs.md §2). Fields: the conversation before
+# the answer, the final answer (visible part only, never the teacher's reasoning), the failed checks (program
+# checks / judge verdicts) and 1-3 principles of config/judges/constitution_v1.yaml.
+name: revise_critique_v1
+version: critique-oellm1
+kind: critique
+system: |-
+  You review answers of an AI assistant for a training set. An automatic check rejected the final answer below. Explain precisely what must change so that a rewritten answer passes the check and follows the principles. Be concrete and short. Do not write the corrected answer yourself.
+user: |-
+  [CONVERSATION]
+  {conversation}
+  [END CONVERSATION]
+
+  [FINAL ANSWER]
+  {answer}
+  [END FINAL ANSWER]
+
+  [FAILED CHECKS]
+  {failures}
+  [END FAILED CHECKS]
+
+  [PRINCIPLES]
+  {principles}
+  [END PRINCIPLES]
+
+  Answer with one JSON object and nothing else:
+  {{"critique": "<at most 120 words: what is wrong and what the rewrite must change; what to keep>",
+   "fixable": true/false}}   // false only if no rewrite of this answer can pass (e.g. the instructions contradict each other)
+sampling: {temperature: 0.0, max_tokens: 700, seed: 0}

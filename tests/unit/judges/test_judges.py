@@ -43,14 +43,17 @@ def test_parse_rating_yes_no_json():
 
 
 def test_all_templates_load_and_render():
-    names = [p.stem for p in TEMPLATE_DIR.glob("*.yaml") if p.stem != "judges"]
+    # constitution_*.yaml: the principles of ReviseStep (synthgen/revise.py), not a prompt template
+    names = [p.stem for p in TEMPLATE_DIR.glob("*.yaml") if p.stem != "judges" and not p.stem.startswith("constitution")]
     assert {"pairwise_arenahard_v2", "pairwise_short", "pointwise_10", "rubric_generate", "rubric_item",
-            "rubric_batch"} <= set(names)
+            "rubric_batch", "revise_critique_v1", "revise_answer_v1"} <= set(names)
     fields = {"prompt": "p {x}", "answer_a": "a", "answer_b": "b", "answer": "r", "reference_block": "", "reply_block": "",
-              "item": "i", "items": "1. i"}
+              "item": "i", "items": "1. i", "conversation": "p {x}", "failures": "f", "principles": "- x",
+              "critique": "p {x}", "language_rule": ""}
     for n in names:
         t = load_template(n)
-        assert t.sampling.get("temperature") == 0.0 and t.version
+        # kind revise: a request to the generating TEACHER (sampled), not a deterministic judge prompt
+        assert (t.kind == "revise" or t.sampling.get("temperature") == 0.0) and t.version
         msgs = t.messages(**fields)
         assert msgs[-1]["role"] == "user" and "p {x}" in msgs[-1]["content"]  # braces in values survive
     with pytest.raises(KeyError):

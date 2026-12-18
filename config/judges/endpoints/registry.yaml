@@ -45,3 +45,10 @@ uses:
   # the same jobs for Mistral-generated data (teacher_mix shards served by mistral5flash)
   safety_for_mistral: {endpoint: ds41flash, template: content_safety_v1}
   answer_crosscheck_for_mistral: {endpoint: ds41flash, template: answer_crosscheck_v1}
+  # ReviseStep (synthgen revise.py, revise_and_pairs.md): critique of a failed answer before the generating teacher
+  # rewrites it; the re-check of the revision uses answer_crosscheck(_for_mistral) / the safety contrast judge
+  revise_critique: {endpoint: mistral5flash, template: revise_critique_v1}
+  revise_critique_for_mistral: {endpoint: ds41flash, template: revise_critique_v1}
+  # PairExportStep (synthgen pairs.py): two-teacher answers judged pairwise in both orders by BOTH families (each
+  # family's self-preference cancels: only pairs both judges prefer the same way in both orders are kept)
+  pairwise_for_mistral: {endpoint: ds41flash, template: pairwise_short}
