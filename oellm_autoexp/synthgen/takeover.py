@@ -247,8 +247,8 @@ class StudentClient:
 
     async def chat(self, messages, n: int = 1, sampling=None, tools=None, extra_body=None,
                    raw_texts: Sequence[str | None] = ()) -> tuple[ChatResult, StudentTurn]:
-        if self.native_tools:
-            turn = await self.generate(ours_from_openai(messages, None, raw_texts), sampling, tools=tools)
+        if self.native_tools:          # OpenAI messages with structured calls (rebuilt from the raw text) + tools=
+            turn = await self.generate(teacher_messages(messages, raw_texts, None), sampling, tools=tools)
         else:
             turn = await self.generate(ours_from_openai(messages, tools, raw_texts), sampling)
         # tool calls stay inline in the content: the runner parses them (invalid ones -> an error result)
