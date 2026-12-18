@@ -14,6 +14,8 @@ knowledge retrieval through tools, and safety following.
 Companion documents: [`synthetic_data.md`](synthetic_data.md) (the generators and the small runs),
 [`synthgen_mn5.md`](synthgen_mn5.md) (mass generation on the buffer nodes), [`tool_traces.md`](tool_traces.md)
 (tool traces), [`datasets.md`](datasets.md) §6 (the chat pool), [`todo.md`](todo.md) §1 (the blind-spot loop).
+Post-generation critique -> revise of failed answers and the preference pairs from dropped answers:
+[`revise_and_pairs.md`](revise_and_pairs.md) (`ReviseStep`, `PairExportStep`, `teacher_mix.dual_share`).
 
 ---
 

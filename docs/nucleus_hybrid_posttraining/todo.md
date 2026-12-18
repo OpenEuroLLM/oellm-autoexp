@@ -32,8 +32,10 @@ checks. It replaces the scattered "open items" sections as the single list to re
 - Be generous with generation compute for a better and more diverse model:
   - don't trim blocks that are over target;
   - prefer more distinct items, several samples per item with selection, and a two-teacher mix
-    (DeepSeek-V4.1-Flash + Mistral 5 Flash).
-- Mistral 5 Flash is also the cross-family verifier and judge for DeepSeek-generated data.
+    (DeepSeek-V4.1-Flash + **Inkling 2 Small**; Mistral 5 Flash was dropped the same day for its licence, NOT USED).
+- Inkling 2 Small is also the cross-family verifier and judge for DeepSeek-generated data (default judge entries;
+  [teacher_inkling2small.md](teacher_inkling2small.md)). Weights on MN5, env = the vLLM 0.35 teacher env; the pool
+  smoke `teacher_smoke_inkling2small_mn5` is ready, not enqueued [you: go when the e264 monitor runs].
 - Reasoning may be in the input language, but explicit language instructions are binding.
 - Follow-up prompts only when grounded (prior turns or files to search).
 - Repo / document context-gathering sessions are a priority.
@@ -150,6 +152,13 @@ measured budgets; (c) as above.
 
 ## 2. Synthetic data generation (P0 → P1)
 
+- [ ] **Wave 1 of the cooldown fleet: one whole e264 host** [me: prepared 12-18; you: OKs below]
+  ([synthgen_mn5.md](synthgen_mn5.md) §8). 128 two-node DS servers = 64 shards x 2 task groups (g1 chat / no-think /
+  bridge / IF / levels / long / edgy; g2 tool sessions + session families + mtif + unsafe), ~156B generated / ~116B
+  kept [est.], ~58B generated per day, `yield_only`, priority 5, snapshot `autoexp_gen1`. Fixed on the way: the
+  2-node DP serve failure of 12-15/16 (peer used its own address, `5d0ee0c1`) and the driver's numpy import
+  (`5e2b61f0`). [you] `pool_ctl set max_runs_per_host=140` on e264 (9 today: only 4 fleet runs would start).
+  Excluded: sess_explore_* (unprobed), seed-only regen (undecided). Later waves (Inkling, explore) resume the same files.
 - [ ] **Go for tranche 1 on the buffer nodes.** [you] ~0.5B kept tokens, ~160 GPU-h, low priority. It never sits
   on nodes the main run could use, and yields within 1-3 min to a waiting main run ([synthgen_mn5.md](synthgen_mn5.md) §1).
   - [x] Before it: build the tool and long-context item files: done 12-16 (`synthgen_items.py` + typed configs;
@@ -177,6 +186,11 @@ measured budgets; (c) as above.
 - [x] **Typed generation config** [me] (done 12-16): `oellm_autoexp/synthgen` + `synthgen.py validate / plan / run-task`;
   tranche 1 as a typed plan with identical commands; pushback / premise generators + the DS probe
   ([synthgen_unification.md](synthgen_unification.md) §10). Open: the §9 decisions listed there.
+- [x] **Critique -> revise + preference pairs** [me] (done 12-18, [revise_and_pairs.md](revise_and_pairs.md)):
+  `ReviseStep` (cross-family critique + constitution -> the generating teacher rewrites no-think answers that
+  failed IF / language / cross-check / safety checks -> same checks again) and `PairExportStep` (revision,
+  kept-vs-dropped and two-teacher pairs, not trained on); in cool2t_v1. Open [you]: cap on revised rows in the
+  mix, where the record steps run with both endpoints served, `dual_share` > 0, CrossJudgeStep placement.
 - [ ] **Student takeover** [me: done 12-18; you: go] ([student_takeover.md](student_takeover.md)): our latest export
   drives sessions / multi-turn IF / multilingual chats, DeepSeek takes over at the first program-detected error;
   only the teacher turns are trained (`"train": false` in build_chat_mask_data.py). `takeover_v1.yaml` T1 vs
@@ -332,7 +346,9 @@ measured budgets; (c) as above.
   - Nemotron v2;
   - Silo-SFT / Dolci-Instruct;
   - MiniMax licence (as a teacher and as a judge);
-  - Kimi display clause.
+  - Kimi display clause;
+  - Inkling 2 Small's Model Acceptable Use Policy on top of Apache-2.0 (low priority: binds the weights, not
+    outputs; we follow it, [teacher_inkling2small.md](teacher_inkling2small.md) §2).
 - [ ] **Identity data:** model name and knowledge cutoff.
 - [ ] **Other:** APPS as a reported eval or not (about half of the code RL tasks are dropped for overlapping its
   test set); HF gates to accept (Big-Math-RL-Verified, xLAM-60k).
