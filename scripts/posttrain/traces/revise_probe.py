@@ -145,10 +145,37 @@ def stage_replay(cfg, plan) -> dict:
             rows = [r for r in read_jsonl(orig) if str(r["id"]) in dropped]
             dst.parent.mkdir(parents=True, exist_ok=True)
             write_jsonl(dst, rows)
+        drop_endpoint_failures(sp.out_path(plan, task))
         recs = sp.run_task(plan, task, concurrency=cfg.concurrency)
         res[name] = {"dropped_items": len(dropped), "replayed_now": len(recs)}
         print(f"[revise_probe] replay {name}: {res[name]}", flush=True)
     return res
+
+
+ENDPOINT_FAILURES = ("request_error", "exception", "error", "prompt_write_failed")
+
+
+def drop_endpoint_failures(path: Path) -> int:
+    """Remove records that failed because the (shared, flaky) test endpoint did not answer, so the resumable
+    replay attempts them again (``run_task`` skips item ids already in the file)."""
+    if not path.exists():
+        return 0
+    keep, n = [], 0
+    for line in path.read_text().splitlines():
+        try:
+            d = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        raw = [str(x).split(":")[-1] if str(x).startswith("turn") else str(x).split(":")[0]
+               for x in (d.get("drop") or [])]
+        if any(x in ENDPOINT_FAILURES for x in raw):
+            n += 1
+            continue
+        keep.append(line)
+    path.write_text("".join(x + "\n" for x in keep))
+    if n:
+        print(f"[revise_probe] {path}: {n} endpoint-failure records removed (retried)", flush=True)
+    return n
 
 
 def task_records(cfg, plan, task) -> list:
