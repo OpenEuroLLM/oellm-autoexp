@@ -14,7 +14,7 @@ replay: [if_spec, mtif_spec, safety_edgy, safety_unsafe]
 crosscheck: [nothink_spec, if_spec, mtif_spec, chat, safety_edgy]
 revise_tasks: [nothink_spec, if_spec, mtif_spec, chat, safety_edgy, safety_unsafe]
 judge_url: http://10.6.0.30:8000/v1
-judge_model: DeepSeek-V4.1-Flash-TF
+served_model_teachers: [ds41flash_api, ds41flash_api_nothink]
 judge_chat_template_kwargs: {thinking: false}
 same_family_probe: true
 concurrency: 8

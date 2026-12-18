@@ -64,6 +64,9 @@ class ReviseProbeConfig(ConfigInterface):
     judge_model: str | None = None
     judge_chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
     same_family_probe: bool = False
+    # the test endpoint's served model changes (12-18: -TF -> -1214): the probe writes <out>/client_config.yaml with
+    # these client-config teachers pointed at the served model (/v1/models of judge_url); [] = the config as is
+    served_model_teachers: list[str] = field(default_factory=list)
     concurrency: int = 8
     crosscheck_step: CrossJudgeStepConfig = field(default_factory=CrossJudgeStepConfig)
     revise: ReviseStepConfig = field(default_factory=ReviseStepConfig)
@@ -84,8 +87,34 @@ def _plan(cfg: ReviseProbeConfig):
     from oellm_autoexp.synthgen import plan as sp
 
     out = Path(cfg.out)
-    data = sp.read_plan_dict(cfg.plan, [f"out_root={out}", f"_vars.items={out / 'items'}"])
+    ov = [f"out_root={out}", f"_vars.items={out / 'items'}"]
+    if cfg.served_model_teachers:
+        ov.append(f"client_config={served_client_config(cfg, sp.read_plan_dict(cfg.plan, ov))}")
+    data = sp.read_plan_dict(cfg.plan, ov)
     return sp.plan_from_dict(data)
+
+
+def served_model(url: str) -> str:
+    import urllib.request
+
+    with urllib.request.urlopen(url.rstrip("/") + "/models", timeout=60) as r:
+        return json.loads(r.read())["data"][0]["id"]
+
+
+def served_client_config(cfg: ReviseProbeConfig, plan_data: dict) -> str:
+    """<out>/client_config.yaml: the plan's client config with ``served_model_teachers`` on the served model."""
+    import yaml
+
+    data = yaml.safe_load(Path(plan_data.get("client_config") or "config/posttrain/traces/synth_v0.yaml").read_text())
+    model = served_model(cfg.judge_url)
+    for t in data.get("teachers") or []:
+        if t.get("name") in cfg.served_model_teachers:
+            t["model"] = model
+    dst = Path(cfg.out) / "client_config.yaml"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    dst.write_text(yaml.safe_dump(data, sort_keys=False))
+    print(f"[revise_probe] client config -> {dst} ({cfg.served_model_teachers} on {model})", flush=True)
+    return str(dst)
 
 
 def _src_records(cfg: ReviseProbeConfig, plan, task) -> list:
@@ -236,7 +265,12 @@ def run(cfg: ReviseProbeConfig) -> dict:
             kept0 = sum(r.keep for r in recs)
             recs = CrossJudgeStep(cfg.crosscheck_step, client=jc).apply(recs, task=task, plan=plan)
             t["crosscheck"] = {"kept_before": kept0, "flagged": sum("crosscheck_flags" in r.meta for r in recs)}
-        step = ReviseStep(cfg.revise, client=jc)
+        rcfg = cfg.revise
+        if cfg.served_model_teachers and not rcfg.client_config:
+            import dataclasses
+
+            rcfg = dataclasses.replace(rcfg, client_config=plan.client_config)
+        step = ReviseStep(rcfg, client=jc)
         recs = step.apply(recs, task=task, plan=plan)
         for r in recs:
             if "revise" in r.meta:
@@ -293,7 +327,7 @@ def examples(recs, k: int) -> list[dict]:
             continue
         orig = rv.get("original_row") or (r.rows[0] if r.rows else {})
         pm = prompt_messages(orig) if orig else []
-        last = rv.get("attempts", [{}])[-1] if not rv.get("revised") else {}
+        last = (rv.get("attempts") or [{}])[-1] if not rv.get("revised") else {}
         out.append({"id": r.id, "status": rv.get("status"), "keys": rv.get("keys"), "rounds": rv.get("rounds"),
                     "principles": rv.get("principles"),
                     "prompt": _cut(pm[-1]["content"] if pm else "", 400),
