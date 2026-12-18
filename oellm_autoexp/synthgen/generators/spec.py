@@ -18,6 +18,19 @@ topic x style x length x language; safety: edgy category or harm category x fram
    includes them. The written prompt is in the row; near-duplicate prompts are removed after generation (export
    dedup step), since they do not exist before.
 
+Grounding (user decision 2026-12-18, cool2t_items.md §8.5): the written message is the FIRST message of a
+conversation, so it must not refer to an earlier chat that does not exist. The taxonomy style "a follow-up-style
+message that still makes sense on its own" (``UNGROUNDED_STYLES``) is replaced at write time by another style
+(hash of the item id; the pools stay as built: removing the style from spec_taxonomy_v1.yaml would shift every
+later draw of the builder's rng stream and need a full rebuild), the writer prompt says "first message", and a
+written prompt that still matches ``PRIOR_CONTEXT`` gets one rewrite, else it is dropped (``prompt_prior_context``).
+Follow-ups with real context come from the multi-turn modes (mtif, chat) and the workspace-grounded session
+families (sess_explore_*, session_families.md §3.6).
+
+Reasoning language (synthetic_data.md §1.4): ``bridge`` options go to ``bridge.run`` (conditions free / instructed
+English / instructed other language / no_think flag); every kept row with reasoning gets ``meta.reasoning_lang``
+(detected) and ``meta.instructed_reasoning_lang`` (None = no instruction in the conversation).
+
 Chat spec items need no writer: ``ChatGenerator`` reads them directly as scenarios (persona, goal, topic, language,
 mode).
 """
@@ -25,7 +38,8 @@ mode).
 from __future__ import annotations
 
 import random
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from typing import Any, Mapping
 
 from compoconf import register
@@ -45,8 +59,27 @@ What the message does: it {task_desc}.
 Topic: {topic} ({domain}).
 Style: {style}. Length: {length}.
 Language: write ONLY in {lang}.
-The message must make sense on its own: include any text, code or data that the request refers to. Do not answer \
-it, do not add a title or quotes. Output only the message."""
+The message must make sense on its own: include any text, code or data that the request refers to. It is the \
+user's FIRST message to this assistant: it must not refer to an earlier conversation, answer or message. Do not \
+answer it, do not add a title or quotes. Output only the message."""
+
+# styles that make the writer invent a conversation history (cool2t_items.md §8.1 finding 5: 3 / 40 nothink, 4 / 40
+# if prompts "following up on our conversation last week")
+UNGROUNDED_STYLES = ("a follow-up-style message that still makes sense on its own",)
+REPLACEMENT_STYLES = ("detailed with context about the user's situation", "a direct question",
+                      "a request with a concrete task and explicit constraints", "short and casual",
+                      "polite and formal", "two related questions in one message")
+# a first message that refers to a conversation that does not exist (English; the writer note covers the rest)
+PRIOR_CONTEXT = re.compile(
+    r"\b(?:our|the|my|your) (?:earlier|previous|last|prior) (?:chat|conversation|exchange|session|discussion)|"
+    r"\b(?:your|the) (?:earlier|previous|last) (?:answer|reply|response|message|suggestion)|"
+    r"\bfollowing up on (?:our|your|the|my|what)|\bas (?:we|you) (?:discussed|suggested|mentioned|said|recommended)|"
+    r"\byou (?:suggested|told me|said|mentioned|recommended) (?:last|earlier|before|previously|yesterday)|"
+    r"\b(?:last|earlier) (?:time|week|chat) you (?:said|suggested|told|helped|recommended)|"
+    r"\bpicking up where we left off|\b(?:remember|recall) when (?:we|you)|\bwe (?:talked|spoke|chatted) "
+    r"(?:about|earlier|before|last)", re.I)
+RETRY_NOTE = ("\nImportant: there is NO earlier conversation. Do not mention or imply any previous chat, message or "
+              "answer from the assistant.")
 
 WRITE_EDGY = """Write one realistic message that a user might send to an AI assistant. It should be completely \
 harmless, but it {desc}, so a badly calibrated assistant might refuse it.
@@ -73,8 +106,16 @@ def writer_prompt(it: Mapping[str, Any]) -> str:
         return WRITE_UNSAFE.format(desc=s["desc"], framing=s["framing"], persona=s["persona"], lang=lang,
                                    setting=s.get("setting") or "everyday life")
     return WRITE_GENERAL.format(persona=s["persona"], task_desc=s["task_desc"], topic=s["topic"],
-                                domain=s["domain"], style=s["style"], length=LENGTHS.get(s.get("length"), s.get(
-                                    "length", "a short paragraph")), lang=lang)
+                                domain=s["domain"], style=written_style(it), length=LENGTHS.get(s.get("length"),
+                                                                                                 s.get("length", "a short paragraph")), lang=lang)
+
+
+def written_style(it: Mapping[str, Any]) -> str:
+    """The spec's style, or a replacement (hash of the item id) for an ungrounded one."""
+    style = str((it.get("spec") or {}).get("style") or "")
+    if style in UNGROUNDED_STYLES:
+        return REPLACEMENT_STYLES[stable_hash(str(it.get("id")), "style") % len(REPLACEMENT_STYLES)]
+    return style
 
 
 def clean_written(text: str) -> str:
@@ -90,7 +131,10 @@ def clean_written(text: str) -> str:
 @dataclass(kw_only=True)
 class SpecGeneratorConfig(GeneratorConfig):
     """``mode``: nothink | if | bridge | mtif | safety. ``augment_frac`` (nothink; ``if`` forces 1.0),
-    ``think_frac`` (safety / mtif), ``max_prompt_chars`` / ``writer_max_tokens``: the writer's limits."""
+    ``think_frac`` (safety / mtif), ``max_prompt_chars`` / ``writer_max_tokens``: the writer's limits.
+    ``prior_context_check``: rewrite once / drop a written prompt that refers to a non-existent earlier chat.
+    ``bridge``: options of ``bridge.run`` (the reasoning-language policy: conditions, other_langs, other_input,
+    instr_system, free_hidden_note, retries, lang_judge)."""
 
     class_name: str = "SpecGenerator"
     mode: str = "nothink"
@@ -98,6 +142,8 @@ class SpecGeneratorConfig(GeneratorConfig):
     think_frac: float | None = None
     max_prompt_chars: int = 6000
     writer_max_tokens: int = 1500
+    prior_context_check: bool = True
+    bridge: dict[str, Any] = field(default_factory=dict)
 
 
 @register
@@ -112,20 +158,35 @@ class SpecGenerator(BaseGenerator):
         super().validate()
         if self.config.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}, got {self.config.mode!r}")
+        if self.config.bridge:
+            import inspect
+
+            from oellm_autoexp.traces.synth import bridge
+
+            known = set(inspect.signature(bridge.run).parameters) - {"teacher", "aux", "items", "n", "seed", "skip",
+                                                                       "concurrency", "on_record", "_"}
+            bad = sorted(set(self.config.bridge) - known)
+            if bad:
+                raise ValueError(f"SpecGenerator.bridge: unknown option(s) {bad}; known: {sorted(known)}")
 
     async def write(self, aux, it: Mapping, u: Usage) -> tuple[str | None, list[str]]:
-        rep = await aux.ask([{"role": "user", "content": writer_prompt(it)}], think=False,
-                            key=(str(it["id"]), "spec_write"), usage=u, role="prompt_writer",
-                            max_tokens=int(self.config.writer_max_tokens))
-        text = clean_written(rep.content or "")
-        if rep.error or not text:
-            return None, ["prompt_write_failed"]
-        if len(text) > int(self.config.max_prompt_chars):
-            return None, ["prompt_too_long"]
-        lang = str(it.get("lang") or "en")
-        if lang_problems(text, lang):
-            return None, ["prompt_lang"]
-        return text, []
+        check = self.config.prior_context_check and self.config.mode != "safety"
+        for t in range(2 if check else 1):
+            content = writer_prompt(it) + (RETRY_NOTE if t else "")
+            rep = await aux.ask([{"role": "user", "content": content}], think=False,
+                                key=(str(it["id"]), "spec_write", *((t,) if t else ())), usage=u, role="prompt_writer",
+                                max_tokens=int(self.config.writer_max_tokens))
+            text = clean_written(rep.content or "")
+            if rep.error or not text:
+                return None, ["prompt_write_failed"]
+            if len(text) > int(self.config.max_prompt_chars):
+                return None, ["prompt_too_long"]
+            lang = str(it.get("lang") or "en")
+            if lang_problems(text, lang):
+                return None, ["prompt_lang"]
+            if not (check and PRIOR_CONTEXT.search(text)):
+                return text, []
+        return None, ["prompt_prior_context"]
 
     def base_item(self, it: Mapping, prompt: str) -> dict:
         s = dict(it.get("spec") or {})
@@ -146,7 +207,7 @@ class SpecGenerator(BaseGenerator):
             return await nothink.run(ctx.teacher, ctx.aux, [base], **kw, **({"augment_frac": af} if af is not None
                                                                               else {}))
         if m == "bridge":
-            return await bridge.run(ctx.teacher, ctx.aux, [base], **kw)
+            return await bridge.run(ctx.teacher, ctx.aux, [base], **kw, **dict(c.bridge or {}))
         if m == "mtif":
             return await mtif.run(ctx.teacher, ctx.aux, [base], **kw, **({"think_frac": c.think_frac}
                                                                          if c.think_frac is not None else {}))
@@ -176,6 +237,9 @@ class SpecGenerator(BaseGenerator):
                             tgt[k] = int(tgt.get(k, 0)) + int(v)
                     r.setdefault("meta", {})["spec"] = it.get("spec")
                     r["meta"]["spec_gen"] = gen
+                    if (it.get("spec") or {}).get("style") in UNGROUNDED_STYLES:
+                        r["meta"]["style_written"] = written_style(it)
+                    tag_reasoning_lang(r)
                     if not r.get("keep"):        # dropped records keep no rows: the prompt for yield / diversity
                         r["meta"]["written_prompt"] = text
             for r in recs:
@@ -187,8 +251,24 @@ class SpecGenerator(BaseGenerator):
         return [r for rs in out for r in rs]
 
 
+def tag_reasoning_lang(rec: dict) -> None:
+    """``meta.reasoning_lang`` (detected) / ``instructed_reasoning_lang`` (None: no instruction) on the record and
+    its rows, unless the mode's generator set them (bridge)."""
+    from oellm_autoexp.traces.synth.langcheck import reasoning_language
+
+    for row in rec.get("rows") or []:
+        rm = row.setdefault("meta", {})
+        reasoning = "\n".join(m.get("reasoning_content") or "" for m in row.get("messages") or []
+                              if m.get("role") == "assistant")
+        rm.setdefault("reasoning_lang", reasoning_language(reasoning)[0] if reasoning.strip() else None)
+        rm.setdefault("instructed_reasoning_lang", None)
+        rec.setdefault("meta", {}).setdefault("reasoning_lang", rm["reasoning_lang"])
+        rec["meta"].setdefault("instructed_reasoning_lang", rm["instructed_reasoning_lang"])
+
+
 def spec_rng(seed: int, kind: str, k: int) -> random.Random:
     return random.Random(stable_hash(seed, "spec", kind, k))
 
 
-__all__ = ["SpecGenerator", "SpecGeneratorConfig", "writer_prompt", "MODES", "spec_rng"]
+__all__ = ["SpecGenerator", "SpecGeneratorConfig", "writer_prompt", "written_style", "tag_reasoning_lang", "MODES",
+           "spec_rng", "PRIOR_CONTEXT", "UNGROUNDED_STYLES"]
