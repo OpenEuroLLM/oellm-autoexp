@@ -103,7 +103,8 @@ class JudgeClient:
 
     def judge(self, messages: Sequence[Mapping[str, str]], sampling: Mapping[str, Any] | None = None,
               *, use_cache: bool = True) -> dict[str, Any]:
-        """One chat completion -> {"text" (visible, reasoning stripped), "raw", "finish_reason", "cached"}."""
+        """One chat completion -> {"text" (visible, reasoning stripped), "raw", "finish_reason", "cached", "usage"
+        ({prompt_tokens, completion_tokens} of this request; {} for a cache hit)}."""
         smp = {**DEFAULT_SAMPLING, **(sampling or {}), **self.sampling_override}
         k = self.key(messages, smp)
         if use_cache:
@@ -113,7 +114,7 @@ class JudgeClient:
                 with self._lock:
                     self.stats["cache_hits"] += 1
                 return {"text": hit["text"], "raw": hit.get("raw", hit["text"]),
-                        "finish_reason": hit.get("finish_reason"), "cached": True}
+                        "finish_reason": hit.get("finish_reason"), "cached": True, "usage": {}}
         payload: dict[str, Any] = {"model": self.model, "messages": list(messages), **smp,
                                    **self.extra_body}
         if self.chat_template_kwargs:
@@ -138,7 +139,9 @@ class JudgeClient:
                             self._cache_path.parent.mkdir(parents=True, exist_ok=True)
                             with self._cache_path.open("a", encoding="utf-8") as fh:
                                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
-                return {"text": text, "raw": raw, "finish_reason": row["finish_reason"], "cached": False}
+                return {"text": text, "raw": raw, "finish_reason": row["finish_reason"], "cached": False,
+                        "usage": {"prompt_tokens": int(usage.get("prompt_tokens") or 0),
+                                  "completion_tokens": int(usage.get("completion_tokens") or 0)}}
             except urllib.error.HTTPError as e:
                 body = e.read().decode(errors="replace")[:500]
                 if 400 <= e.code < 500 and e.code != 429:
