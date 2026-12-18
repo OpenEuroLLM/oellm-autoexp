@@ -1,0 +1,60 @@
+# @package _global_
+# Re-probe of the bridge reasoning-language policy + grounded spec prompts (synthetic_data.md §1.4, cool2t_items.md
+# §8.5) on the 12-17 probe's items, against the DS TEST endpoint (10.6.0.30:8000, testing only, <= 16 in flight), on
+# the WORKSTATION as a local job (no GPU, no Slurm). Plan: config/posttrain/synthgen/bridge_lang_probe_api.yaml.
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor \
+#     --config-name experiments/korbi/posttrain/bridge_lang_probe_local --yes [aux.n=40]
+# Result: ${aux.out}/report.{md,json} (spec_probe.py analyze) + ${aux.out}/conditions.json (bridge_lang_report.py).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  n: 40
+  concurrency: 16
+  tasks: bridge_spec nothink_spec
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/bridge_lang_probe
+  src_items: ${oc.env:PWD}/output/cool2t_spec_probe/items
+  plan: ${aux.code}/config/posttrain/synthgen/bridge_lang_probe_api.yaml
+  pylibs: ${oc.env:HOME}/.cache/oellm/pylibs
+  lid_model: ${oc.env:HOME}/.cache/oellm/lid/lid.176.ftz
+  env: PYTHONPATH=${aux.pylibs}:${aux.code} OELLM_LID_MODEL=${aux.lid_model}
+  ov: -o out_root=${aux.out} -o _vars.items=${aux.out}/items
+  sg: ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/synthgen.py
+
+backend:
+  command: >-
+    mkdir -p ${aux.out}/items &&
+    cp -n ${aux.src_items}/bridge_spec.jsonl ${aux.src_items}/nothink_spec.jsonl ${aux.out}/items/ &&
+    ${aux.sg} validate --plan ${aux.plan} ${aux.ov} &&
+    for t in ${aux.tasks}; do ${aux.sg} run-task --plan ${aux.plan} ${aux.ov} --task $t --n ${aux.n}
+    --concurrency ${aux.concurrency} || exit 1; done &&
+    ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/spec_probe.py analyze --plan ${aux.plan} ${aux.ov}
+    --out ${aux.out} &&
+    ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/bridge_lang_report.py
+    --records ${aux.out}/bridge_spec/spec_bridge.jsonl --prompts ${aux.out}/nothink_spec/spec_nothink.jsonl
+    --baseline ${aux.src_items}/../bridge_spec/spec_bridge.jsonl
+    --prompts-baseline ${aux.src_items}/../nothink_spec/spec_nothink.jsonl ${aux.src_items}/../if_spec/spec_if.jsonl
+    --out ${aux.out}/conditions.json
+
+job:
+  local: true
+  name: bridge_lang_probe
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 7200
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "04:00:00"
+
+stage: posttrain
