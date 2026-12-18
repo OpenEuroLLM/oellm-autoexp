@@ -1,0 +1,23 @@
+# Probe of the critique -> revise step + preference pairs (revise_and_pairs.md §6) on the 12-17 spec probe
+# (cool2t_items.md §8.1): typed config of scripts/posttrain/traces/revise_probe.py (ReviseProbeConfig, strict).
+# Teacher AND judge = the DS TEST endpoint (synth_v0.yaml ds41flash_api*, 10.6.0.30:8000, testing only, <= 16 in
+# flight): DeepSeek judges DeepSeek data, which the production steps refuse (judges.md §2). same_family_probe: true
+# lets the probe pass its judge client directly (the steps' test hook); production checks unchanged.
+# Run: config/experiments/korbi/posttrain/revise_probe_local.yaml.
+plan: config/posttrain/synthgen/cool2t_spec_probe_api.yaml
+src_out: output/cool2t_spec_probe
+out: output/revise_probe
+share_tasks: [nothink_spec, if_spec, bridge_spec, mtif_spec, safety_edgy, safety_unsafe, chat]
+# the dropped items of these tasks are generated again so the records carry their rejected rows
+replay: [if_spec, mtif_spec, safety_edgy, safety_unsafe]
+# kept no-think rows of these tasks are cross-checked first (judge drops become revisable)
+crosscheck: [nothink_spec, if_spec, mtif_spec, chat, safety_edgy]
+revise_tasks: [nothink_spec, if_spec, mtif_spec, chat, safety_edgy, safety_unsafe]
+judge_url: http://10.6.0.30:8000/v1
+judge_chat_template_kwargs: {thinking: false}
+same_family_probe: true
+concurrency: 8
+crosscheck_step: {class_name: CrossJudgeStep, match: {thinking_level: [no_think]}, action: drop, on_error: keep}
+revise: {class_name: ReviseStep, max_rounds: 2, principles: 2, concurrency: 8}
+pairs: {class_name: PairExportStep, sources: [revision, attempts]}
+examples: 6

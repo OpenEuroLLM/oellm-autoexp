@@ -1,0 +1,45 @@
+# @package _global_
+# Probe of the critique -> revise step + preference pairs (revise_and_pairs.md §6) on the 12-17 spec probe's records
+# (output/cool2t_spec_probe), against the DS TEST endpoint (10.6.0.30:8000, testing only, <= 16 in flight), on the
+# WORKSTATION as a local job (no GPU, no Slurm). Script: scripts/posttrain/traces/revise_probe.py, typed config:
+# config/posttrain/synthgen/revise_probe_api.yaml. From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor \
+#     --config-name experiments/korbi/posttrain/revise_probe_local --yes
+# Result: ${aux.out}/report.{md,json}, pairs in ${aux.out}/_export/revise_probe/pairs/<task>.jsonl.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/revise_probe
+  config: ${aux.code}/config/posttrain/synthgen/revise_probe_api.yaml
+  pylibs: ${oc.env:HOME}/.cache/oellm/pylibs
+  lid_model: ${oc.env:HOME}/.cache/oellm/lid/lid.176.ftz
+  env: PYTHONPATH=${aux.pylibs}:${aux.code} OELLM_LID_MODEL=${aux.lid_model}
+
+backend:
+  command: >-
+    cd ${aux.code} && mkdir -p ${aux.out} &&
+    ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/revise_probe.py --config ${aux.config}
+
+job:
+  local: true
+  name: revise_probe
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "04:00:00"
+
+stage: posttrain
