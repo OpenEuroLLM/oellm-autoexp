@@ -180,6 +180,13 @@ def test_explore_validation_drops(tmp_path):
     bad = {**d, "generate": d["generate"].replace("rng = random.Random(int(sys.argv[1]))",
                                                   "import time; rng = random.Random(time.time_ns())")}
     assert run(bad)[1] == "design_invalid:nondeterministic"
+    # dot dirs are part of real repos (.github/CODEOWNERS): kept in the workspace, usable as evidence
+    dot = {"generate": d["generate"] + 'os.makedirs(".github", exist_ok=True)\nopen(".github/CODEOWNERS", "w").write('
+                                       '"/services/billing/ @team-payments-7\\n")\n',
+           "questions": [{"id": "q1", "message": "Who has to review changes to the billing service?",
+                          "facts": ["@team-payments-7"], "evidence": [".github/CODEOWNERS"]}, QUESTIONS[1]]}
+    v, why, info = run(dot)
+    assert v is not None and ".github/CODEOWNERS" in v["files"], (why, info)
     hd = Heldout(prompts={QUESTIONS[0]["message"].casefold()})
     assert asyncio.run(ex.validate(d, 5, sandbox_cfg=SB, heldout=hd, min_files=60))[1] == "hidden_heldout"
     assert ex.parse_design("no files")[1] == "design_invalid:files"

@@ -126,9 +126,10 @@ class ExecOut:
 
 
 async def exec_files(files: Mapping[str, str], script: str, *, sandbox_cfg: Mapping | None = None,
-                     timeout: float = 60.0, snapshot: bool = True, max_file_bytes: int = 4 << 20) -> ExecOut:
+                     timeout: float = 60.0, snapshot: bool = True, max_file_bytes: int = 4 << 20,
+                     include_hidden: bool = False) -> ExecOut:
     """Write ``files`` into a fresh workspace, run ``script`` (bash) in the sandbox, snapshot, clean up. Teacher
-    code only ever runs here (never in-process)."""
+    code only ever runs here (never in-process). ``include_hidden``: dot files / dirs in the snapshot too."""
     from oellm_autoexp.rl.sandbox import Workspace, shared_sandbox
 
     cfg = dict(sandbox_cfg or {})
@@ -140,7 +141,7 @@ async def exec_files(files: Mapping[str, str], script: str, *, sandbox_cfg: Mapp
         res = await sb.run_bash(script, ws, timeout=timeout)
         snap: dict = {}
         if snapshot:
-            for p in ws.iter_files():
+            for p in ws.iter_files(include_hidden=include_hidden):
                 rel = p.relative_to(ws.root).as_posix()
                 if rel.startswith(".tmp/") or "__pycache__" in rel or not p.is_file() or p.is_symlink():
                     continue

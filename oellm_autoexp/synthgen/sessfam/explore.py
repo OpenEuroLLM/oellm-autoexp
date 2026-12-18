@@ -40,7 +40,7 @@ from typing import Any, Mapping, Sequence
 from oellm_autoexp.traces.schema import stable_hash
 
 from .common import (SYSTEM_VARIANTS, Heldout, drop_record, exec_files, finish, merge_usage, norm_ws, parse_files,
-                     parse_json_tag, pick, safe_relpath, solve_session, usage_tool_format)
+                     parse_json_tag, pick, solve_session, usage_tool_format)
 
 GEN_CODE = "sess_explore_code"
 GEN_DOCS = "sess_explore_docs"
@@ -160,6 +160,15 @@ def norm_path(p: str) -> str:
     return p.lstrip("/")
 
 
+def ws_relpath(p: str) -> bool:
+    """A safe workspace path; dot files / dirs (.github/CODEOWNERS, .env.example) are allowed here, except the
+    sandbox's own (.tmp, .sandbox) and .git."""
+    if not p or p.startswith(("/", "~")) or "\\" in p:
+        return False
+    parts = Path(p).parts
+    return all(x not in ("..", ".", "", ".tmp", ".sandbox", ".git", "__pycache__") for x in parts)
+
+
 def weak_fact(f: str) -> bool:
     s = f.strip()
     return len(s) < 3 or bool(re.fullmatch(r"[-+]?\d{1,2}", s)) or s.casefold() in {
@@ -268,7 +277,7 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
                    timeout: float = 120.0) -> tuple[dict | None, str, dict]:
     gen = {"generate.py": design["generate"]}
     script = f"python3 -B generate.py {seed} >/dev/null && rm -f generate.py"
-    r1 = await exec_files(gen, script, sandbox_cfg=sandbox_cfg, timeout=timeout)
+    r1 = await exec_files(gen, script, sandbox_cfg=sandbox_cfg, timeout=timeout, include_hidden=True)
     info: dict = {"gen_rc": r1.returncode}
     if not r1.ok:
         info["stderr"] = r1.stderr[-600:]
@@ -277,9 +286,9 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
     if any(v is None or len(v) > MAX_FILE for v in files.values()) or sum(len(v) for v in files.values()) > MAX_TOTAL:
         info["bytes"] = sum(len(v or b"") for v in files.values())
         return None, "design_invalid:size", info
-    if not all(safe_relpath(k) for k in files):
+    if not all(ws_relpath(k) for k in files):
         return None, "design_invalid:paths", info
-    r2 = await exec_files(gen, script, sandbox_cfg=sandbox_cfg, timeout=timeout)
+    r2 = await exec_files(gen, script, sandbox_cfg=sandbox_cfg, timeout=timeout, include_hidden=True)
     if {k: v for k, v in r2.files.items() if k != "generate.py"} != files:
         return None, "design_invalid:nondeterministic", info
     for d in library:
