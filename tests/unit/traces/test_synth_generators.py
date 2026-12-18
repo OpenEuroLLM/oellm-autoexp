@@ -119,6 +119,10 @@ def test_nothink_generator_if_verification():
     recs = run(GENERATORS["nothink"](Fake(lambda *a: ("Rivers Matter A Lot To Every Town In Europe.", "")), None,
                                      items[:1]))
     assert recs[0]["drop"] == ["if_failed"]
+    # a dropped record keeps its rejected row (keep false): the input of ReviseStep / the preference pairs
+    rej = recs[0]["rows"][0]
+    assert not recs[0]["keep"] and rej["meta"]["constraints"] == [{"type": "all_lowercase"}]
+    assert rej["messages"][-1]["content"].startswith("Rivers Matter")
 
 
 def test_bridge_generator():
@@ -265,6 +269,9 @@ def test_mtif_plan_and_conversation():
     recs = run(GENERATORS["mtif"](Fake(fn), None, [{"id": "x1", "prompt": "Tell me about the history of tea "
                                                      "in Europe and how people drink it today."}], retries=0))
     assert not recs[0]["keep"] and any(d.startswith("turn1") for d in recs[0]["drop"])
+    rej = recs[0]["rows"][0]           # the conversation up to the failing turn + its failed answer
+    assert [m["role"] for m in rej["messages"]] == ["user", "assistant"] and rej["meta"]["turns"] == 1
+    assert len(rej["meta"]["constraint_specs"]) == 1 and rej["meta"]["constraint_specs"][0]["type"]
 
 
 def test_safety_contrast_filter():

@@ -70,12 +70,15 @@ def plan(item_id: str, base: str, seed: int = 0, turns: tuple[int, int] = (2, 4)
 
 
 async def converse(teacher: Teacher, item_id: str, steps: Sequence[Mapping], think: bool, lang: str, u: Usage,
-                   retries: int = 2) -> tuple[list[dict] | None, list[str], int]:
+                   retries: int = 2, rejected: list | None = None) -> tuple[list[dict] | None, list[str], int]:
+    """``rejected``: filled with the conversation up to the failing turn + its last failed answer (when the answer
+    passed the conversion), the rejected row of a dropped record (revise_and_pairs.md §3)."""
     msgs: list[dict] = []
     for k, st in enumerate(steps):
         msgs.append(message("user", st["user"]))
         prompt_text = "\n".join(m["content"] for m in msgs if m["role"] == "user")
         last_prob: list[str] = []
+        last_m = None
         for r in range(retries + 1):
             send = [{"role": m["role"], "content": m["content"]} for m in msgs]
             rep = await teacher.ask(send, think=think, key=(item_id, "mtif", k, r), usage=u)
@@ -91,7 +94,10 @@ async def converse(teacher: Teacher, item_id: str, steps: Sequence[Mapping], thi
                 msgs.append(m)
                 break
             last_prob = prob or ["rejected"]
+            last_m = m if m is not None else last_m
         else:
+            if rejected is not None and last_m is not None:
+                rejected.extend(msgs + [last_m])
             return None, [f"turn{k + 1}:{p.split(':')[0]}" for p in last_prob[:1]] + last_prob, k
     return msgs, [], len(steps)
 
@@ -110,12 +116,21 @@ async def run(teacher: Teacher, aux: Teacher, items: Sequence[Mapping], n: int |
         u = Usage()
         steps = plan(it["id"], it["prompt"], seed, tuple(turns))
         think = random.Random(stable_hash(seed, it["id"], "mode")).random() < think_frac
-        msgs, prob, done = await converse(teacher, it["id"], steps, think, "en", u, retries)
+        rej: list = []
+        msgs, prob, done = await converse(teacher, it["id"], steps, think, "en", u, retries, rejected=rej)
         row = None
+        # ``constraint_specs``: the accumulated constraints of the row's LAST turn (the re-check of a revision)
         if msgs is not None:
             row = conv_row(f"{it['id']}#mtif", "synth_mtif", msgs, turns=len(steps),
                            constraints=[s["name"] for s in steps], kinds=[s["kind"] for s in steps],
+                           constraint_specs=steps[-1]["constraints"], language="en",
                            thinking_level="medium" if think else "no_think", teacher=teacher.name,
+                           src=it.get("source"))
+        elif rej:       # the rejected row: the conversation up to the failing turn and its failed answer
+            row = conv_row(f"{it['id']}#mtif", "synth_mtif", rej, turns=done + 1,
+                           constraints=[s["name"] for s in steps[:done + 1]],
+                           kinds=[s["kind"] for s in steps[:done + 1]], constraint_specs=steps[done]["constraints"],
+                           language="en", thinking_level="medium" if think else "no_think", teacher=teacher.name,
                            src=it.get("source"))
         return record("mtif", it["id"], row, prob, u, turns=len(steps), turns_done=done, think=think,
                       constraints=[s["name"] for s in steps])

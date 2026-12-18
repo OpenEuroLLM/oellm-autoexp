@@ -196,11 +196,14 @@ def assistant_turn(rep: Reply, prompt_text: str = "", think: bool = True, stats:
 def record(gen: str, rid: str, rows: Sequence[dict] | dict | None, drop: Sequence[str], usage: Usage,
            **meta) -> dict:
     """One attempted item -> record. ``rows``: the conversation row(s) it yields (several for the level
-    generator); dropped records keep no rows but keep their usage (it counts in the cost)."""
+    generator). A dropped record keeps the rows it built (``keep: false``: the REJECTED rows, the same schema as a
+    record a post-generation step dropped) and its usage (it counts in the cost). Every consumer reads rows of kept
+    records only (export, stats, mask build); the rejected rows feed ``synthgen.revise.ReviseStep`` and the
+    preference pairs (``synthgen.pairs``, revise_and_pairs.md §3)."""
     drop = sorted(set(drop))
     rows = [rows] if isinstance(rows, dict) else list(rows or [])
     keep = (bool(rows) or meta.get("task") is not None) and not drop   # problem synthesis: RL task, maybe no row
-    return {"id": rid, "gen": gen, "keep": keep, "drop": drop, "rows": rows if keep else [],
+    return {"id": rid, "gen": gen, "keep": keep, "drop": drop, "rows": rows,
             "usage": usage.to_dict(), "meta": meta}
 
 
