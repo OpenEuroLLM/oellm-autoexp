@@ -155,7 +155,7 @@ def render_check(model: str) -> dict:
         try:
             jids = tok.apply_chat_template(jmsgs, tools=tools, tokenize=True, add_generation_prompt=False,
                                            reasoning_effort=inkling.effort_value(eff))
-            if isinstance(jids, dict):
+            if hasattr(jids, "keys"):          # transformers 5 returns a BatchEncoding (not a dict subclass)
                 jids = jids["input_ids"]
             jinja = {"same_ids": list(jids) == list(ids), "n": len(jids)}
         except Exception as e:  # noqa: BLE001 - recorded, the native renderer is what the server uses
