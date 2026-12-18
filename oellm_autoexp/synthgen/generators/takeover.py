@@ -466,8 +466,10 @@ class TakeoverGenerator(BaseGenerator):
                     ok_m = m
                     break
                 last = prob or ["rejected"]
+                last_text = ((rep.reasoning or "")[-600:] + "\n---\n" + (rep.content or "")[:600]) if rep else ""
             if ok_m is None:
-                return self.record(it, ctx, student, None, ["takeover:failed"], u.to_dict(), turns=len(steps),
+                return self.record(it, ctx, student, None, ["takeover:failed"], u.to_dict(), teacher_last=last_text,
+                                   turns=len(steps),
                                    think=think, student_clean=False, first_error=err, teacher_problems=last[:4],
                                    n_student_turns=n_student, takeover_mode=taken, **self.rollout(msgs))
             msgs.append(ok_m)
@@ -589,8 +591,10 @@ class TakeoverGenerator(BaseGenerator):
                     ok_m = m
                     break
                 last = prob or ["rejected"]
+                last_text = ((rep.reasoning or "")[-600:] + "\n---\n" + (rep.content or "")[:600]) if rep else ""
             if ok_m is None:
-                return self.record(it, ctx, student, None, ["takeover:failed"], u.to_dict(), lang=lang,
+                return self.record(it, ctx, student, None, ["takeover:failed"], u.to_dict(), teacher_last=last_text,
+                                   lang=lang,
                                    first_error=err, student_clean=False, teacher_problems=last[:4],
                                    n_student_turns=n_student, takeover_mode=taken,
                                    reasoning_condition=plan["condition"], **self.rollout(msgs))
