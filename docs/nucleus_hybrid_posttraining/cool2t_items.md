@@ -467,3 +467,21 @@ must be followed (synthetic_data.md §12); follow-up-style prompts only where th
   families whose prompts refer to workspace context ("the report from last week", "the config we changed"):
   `sess_explore_code` / `sess_explore_docs` (session_families.md §3.6).
 - Baseline (12-17 probe, the same regex): nothink 2 / 40, if 4 / 40 written prompts with an invented history.
+
+**Re-probe 2026-12-18** (`bridge_lang_probe_local.yaml`, same items as §8.1, DS test endpoint; outputs
+`output/bridge_lang_probe/{report.md,conditions.json}`):
+
+| task | n | kept rate | kept tok / item | generated / kept | invented earlier chat (written prompts) |
+|---|---:|---:|---:|---:|---|
+| nothink_spec | 40 | 1.00 (12-17: 1.00) | 1,005 (863) | 0.94 (0.93) | **0 / 40** (12-17: 2 / 40 by this regex, 3 / 40 by spec_probe's looser one); 5 styles remapped, 0 rewrites needed |
+| bridge_spec | 40 | **0.70** (0.40) | **2,743** (1,704) | **1.66** (2.16) | 0 / 40 |
+
+Bridge per condition: synthetic_data.md §12.1 (free 21 / 21 kept, instructed English 4 / 7, instructed input
+language 2 / 3, instructed third language 0 / 6 -> disabled by default, /no_think 1 / 1). The written-prompt
+writer dropped 2 / 40 (1 `prompt_lang`, 1 Irish `lang_unchecked`, fixed since).
+
+**Bridge plan target**: at 2,743 kept tokens per item the old 14.2M items would give ~39B kept, twice the B6 target
+(18.6B) -> `cool2t_v1.yaml` bridge_spec 14.2M -> **7.0M** items (weight 8 -> 5), the policy written out explicitly.
+B6 GPU-h at the plan's rule (423 GPU-h per 1B generated): 18.6 x 1.66 x 423 = **~13.1k** (12-17 estimate 17.0k; plan
+9.4k); with the new defaults (no third-language instructions, no retries; est. kept ~0.79, ~1.5 generated / kept)
+~11.8k [est.]. Total over the cool2t fleet: ~62k instead of ~66k (§8.1).

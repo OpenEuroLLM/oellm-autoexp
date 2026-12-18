@@ -383,3 +383,28 @@ English" note, not in the row); DS ignored the note on 23 / 43 written prompts a
   test). `nothink_flag` rows carry "/no_think" already (the builder keeps a preset flag): the flag wins over a
   reasoning-language instruction. Instructions never contain a flag in think rows.
 - Re-probe: §12.1 / cool2t_items.md §8.5.
+
+### 12.1 Re-probe (2026-12-18, DS test endpoint, n = 40 bridge_spec items of the 12-17 probe)
+
+Run: `config/experiments/korbi/posttrain/bridge_lang_probe_local.yaml` (plan `bridge_lang_probe_api.yaml`, report
+`scripts/posttrain/traces/bridge_lang_report.py` -> `output/bridge_lang_probe/conditions.json`). Policy at the time of
+the run: the shares above, `other_input` 0.6, `retries` 1. Tokens: tokenizer-256k-agent.
+
+| condition | attempted | kept | kept rate | reasoning of the kept | generated / kept |
+|---|---:|---:|---:|---|---:|
+| free + hidden note | 9 | 9 | 1.00 | en 6, input 3 | 1.02 |
+| free, no note | 12 | 12 | 1.00 | input 7, en 5 | 1.11 |
+| instructed English | 7 | 4 | 0.57 | en 4 (3 drops: reasoning et / el / es) | 1.92 |
+| instructed = input language | 3 | 2 | 0.67 | input 2 | (n = 3) |
+| instructed = third language | 6 | 0 | 0.00 | 4x English, cs, hu reasoning | - |
+| instruction + /no_think | 1 | 1 | 1.00 | none | 1.06 |
+| **all (incl. 2 writer drops)** | **40** | **28** | **0.70** (12-17: 0.40) | en 15, input 12, none 1 | **1.66** (2.16) |
+
+Kept tokens per item 2,743 (12-17: 1,704), per kept row 3,919. Findings: (1) without an instruction DS reasons in
+the input language about half the time, even with the hidden English note (3 / 9) -- both are kept now; (2) a
+VISIBLE "think in English" is ignored on 3 / 7; (3) DS never reasons in a third language on request (0 / 6) ->
+`other_input` default 1.0; (4) the teacher-only retry reminder helped 1 of ~10 retries -> `retries` default 0.
+With the new defaults the expected kept rate is ~0.79 of the attempted items [est. from the per-condition rates,
+not re-probed]. The remaining `lang_unchecked` (an Irish prompt at fastText 0.57) is fixed (declared, writer-checked
+languages accepted at >= 0.3). Instructed rows are the expensive part (~1.9-2x generated / kept); they are the rows
+that teach compliance, so they stay at 45 %.
