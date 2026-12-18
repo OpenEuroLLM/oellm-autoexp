@@ -274,8 +274,8 @@ generated tokens (cooldown_2t_plan.md §2.3: 6.3k tok/s per 2-node server, x1.2 
 | sess_api | 800k | 1.3 | 6.0 | 2.5k | ~10^9 / 2M |
 | sess_recovery | 1.0M | 3.1 | 9.7 | 4.1k | ~10^10 / 2M |
 | **total** | **4.5M** | **30.7** | **44.1** | **18.7k** | |
-| sess_explore_code | 400k | [open] | [open] | [open] | ~10^8 / 1.5M |
-| sess_explore_docs | 400k | [open] | [open] | [open] | ~10^8 / 1.5M |
+| sess_explore_code | 400k | [open] | [open] | [open] | >> 10^9 / 1.5M |
+| sess_explore_docs | 400k | [open] | [open] | [open] | >> 10^9 / 1.5M |
 
 The explore targets (400k each, weight 1.5) are placeholders until §4.1 ends; a rough [est.] from the sizes seen so
 far (designs ~17k completion tokens incl. repairs, sessions of 2-3 questions with 4-8 calls each) is ~2.5-3.5
