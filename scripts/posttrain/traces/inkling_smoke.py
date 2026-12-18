@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Inkling 2 Small on MN5: serve smoke + request checks + judge probe + throughput bench (teacher_inkling2small.md §5).
+
+    # inside a pool run on 2 nodes (rank 0 serves + runs the checks, rank 1 runs the headless TP ranks), behind the
+    # placement guard (config/experiments/korbi/posttrain/teacher_smoke_inkling2small_mn5.yaml):
+    python scripts/posttrain/traces/inkling_smoke.py pool --work DIR [--spec dspark|none]
+    # against a running server (any OpenAI-compatible URL; no serving):
+    python scripts/posttrain/traces/inkling_smoke.py checks --url http://HOST:8200 --work DIR
+    python scripts/posttrain/traces/inkling_smoke.py judge  --url http://HOST:8200 --use safety --out DIR/j.jsonl
+    python scripts/posttrain/traces/inkling_smoke.py agree DIR/judge_safety_inkling.jsonl DIR/judge_safety_ds.jsonl
+    # CPU only (login node, inside the image with $TEACHER_PY): the server's native renderer vs the card's Jinja
+    # template on the checkpoint's tokenizer, and the parsers / model registry of the installed vLLM
+    $TEACHER_PY scripts/posttrain/traces/inkling_smoke.py render --model /gpfs/projects/.../models/Inkling-2-Small
+
+``checks`` go through OUR client stack (OpenAIClient message_format=inkling, the synth Teacher, the typed judge
+entries), so they test the conversions against the real server: the three efforts (our low / medium / high = Inkling
+0.2 / 0.7 / 0.9; completion tokens per effort), think-off (effort none: no reasoning expected), a DeepSeek-style
+numeric effort (60 -> 0.6), a tool call round trip with our own ``call_0_0`` ids and the reasoning sent back, and the
+DSpark acceptance from ``/metrics``. ``judge`` / ``agree`` are the generic judge probe of ``mistral_smoke.py`` (same
+probe rows, so the verdict files of both judges and DeepSeek compare directly).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import re
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
+
+from mistral_smoke import TOOLS, _label, agree, run_judge  # noqa: E402  (generic judge probe)
+
+TEACHER = "inkling2small"
+DSPARK_OFF = ["--speculative-config", "None"]   # vLLM's optional JSON flag: "None" = no speculative decoding
+
+# messages for the render check: system + tools + a tool round trip with reasoning + a numeric-arg call
+RENDER_MESSAGES = [
+    {"role": "system", "content": "You are a helpful assistant."},
+    {"role": "user", "content": "Weather in Paris and 2.5 + 2?"},
+    {"role": "assistant", "content": "", "reasoning_content": "Need the tool.",
+     "tool_calls": [{"id": "call_0_0", "type": "function",
+                     "function": {"name": "get_weather", "arguments": {"city": "Paris", "days": 2}}}]},
+    {"role": "tool", "tool_call_id": "call_0_0", "content": "Sunny, 22 C"},
+    {"role": "assistant", "content": "Sunny, 22 C; 2.5 + 2 = 4.5."},
+    {"role": "user", "content": "Thanks!"},
+]
+RENDER_TOOLS = [{"type": "function", "function": {
+    "name": "get_weather", "description": "Current weather for a city.",
+    "parameters": {"type": "object", "properties": {"city": {"type": "string"}, "days": {"type": "integer"}},
+                   "required": ["city"]}}}]
+
+
+async def _checks(url: str) -> dict:
+    from oellm_autoexp.synthgen.teacher import client_config, make_teacher
+    from oellm_autoexp.traces.client import OpenAIClient
+    from oellm_autoexp.traces.convert import normalize_assistant
+
+    cfg = client_config(ROOT / "config/posttrain/traces/synth_v0.yaml")
+    t = make_teacher(cfg, TEACHER, f"{url}/v1", seed_salt=0)
+    out: dict = {}
+    q = [{"role": "user", "content": "How many primes are there below 100? Answer with the number."}]
+    for ours in ("low", "medium", "high"):
+        t0 = time.time()
+        r = await t.ask(q, effort=ours, key=("effort", ours), max_tokens=16384)
+        out[f"effort_{ours}"] = {"ok": r.ok, "content": r.content[-200:], "reasoning_chars": len(r.reasoning),
+                                 "completion_tokens": (r.usage or {}).get("completion_tokens"),
+                                 "s": round(time.time() - t0, 1), "correct": "25" in r.content}
+    r = await t.ask(q, think=False, key=("nothink",), max_tokens=8192)
+    out["think_off"] = {"ok": r.ok, "content": r.content[-200:], "reasoning_chars": len(r.reasoning),
+                        "completion_tokens": (r.usage or {}).get("completion_tokens"),
+                        "no_reasoning": not r.reasoning}
+    cl = OpenAIClient(f"{url}/v1", "teacher", message_format="inkling")
+    res = await cl.chat(q, sampling={"temperature": 1.0, "max_tokens": 8192, "seed": 3},
+                        extra_body={"chat_template_kwargs": {"thinking_mode": "thinking", "reasoning_effort": 60}})
+    out["numeric_effort_60"] = {"content": res.choices[0].content[-200:],
+                                "reasoning_chars": len(res.choices[0].reasoning or ""),
+                                "completion_tokens": res.usage.get("completion_tokens")}
+    msgs = [{"role": "user", "content": "What's the weather in Paris right now? Use the tool."}]
+    res = await cl.chat(msgs, sampling={"temperature": 1.0, "max_tokens": 4096, "seed": 1}, tools=TOOLS,
+                        extra_body={"reasoning_effort": "low"})
+    ch = res.choices[0]
+    out["tool_call"] = {"calls": ch.tool_calls, "content": ch.content[:200], "reasoning_chars": len(ch.reasoning or "")}
+    if ch.tool_calls:   # round trip with OUR flat call form + ids, the reasoning sent back (send_reasoning)
+        msgs += [{"role": "assistant", "content": ch.content or "", "reasoning_content": ch.reasoning or "",
+                  "tool_calls": [{"id": f"call_0_{i}", "name": c["name"], "arguments": c["arguments"]}
+                                 for i, c in enumerate(ch.tool_calls)]}]
+        msgs += [{"role": "tool", "tool_call_id": f"call_0_{i}", "content": "Sunny, 22 C"}
+                 for i in range(len(ch.tool_calls))]
+        res = await cl.chat(msgs, sampling={"temperature": 1.0, "max_tokens": 4096, "seed": 2}, tools=TOOLS,
+                            extra_body={"reasoning_effort": "low"})
+        out["tool_round_trip"] = {"content": res.choices[0].content[:300], "ok": "22" in res.choices[0].content}
+        m = normalize_assistant(ch.content, ch.reasoning, ch.tool_calls, msgs[0]["content"])
+        out["tool_call_normalized"] = m["tool_calls"]
+    await cl.aclose()
+    out["spec_metrics"] = spec_metrics(url)
+    return out
+
+
+def spec_metrics(url: str) -> dict:
+    """DSpark counters from vLLM's /metrics (drafts, draft / accepted tokens) and the mean acceptance length."""
+    try:
+        with urllib.request.urlopen(f"{url}/metrics", timeout=30) as r:
+            text = r.read().decode()
+    except OSError as e:
+        return {"error": str(e)}
+    out: dict = {}
+    for line in text.splitlines():
+        m = re.match(r"^(vllm:spec_decode_num_(?:drafts|draft_tokens|accepted_tokens))(?:_total)?(\{[^}]*\})? (\S+)$",
+                     line)
+        if m:
+            out[m.group(1)] = out.get(m.group(1), 0.0) + float(m.group(3))
+    drafts = out.get("vllm:spec_decode_num_drafts")
+    if drafts:
+        out["mean_accepted_len"] = 1 + out.get("vllm:spec_decode_num_accepted_tokens", 0.0) / drafts
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ render (CPU)
+
+def render_check(model: str) -> dict:
+    """The server's native renderer (vllm.renderers.inkling_encoding) vs the card's chat_template.jinja on the
+    checkpoint's tokenizer, for our adapted messages at several efforts; plus the parser / model registrations."""
+    import vllm
+    from transformers import AutoTokenizer
+    from vllm.renderers.inkling import _HfBackedTmlTokenizer, _resolve_inkling2_reasoning_effort
+    from vllm.renderers.inkling_encoding import render_inkling2_messages
+
+    from oellm_autoexp.traces import inkling
+
+    out: dict = {"vllm": vllm.__version__}
+    tok = AutoTokenizer.from_pretrained(model)
+    tml = _HfBackedTmlTokenizer(tok, split_special_tokens=True)
+    tools = RENDER_TOOLS
+    msgs = inkling.adapt_messages(RENDER_MESSAGES)
+    cases = {}
+    for name, body in (("think_off", {"chat_template_kwargs": {"thinking": False}}), ("low", {"reasoning_effort": "low"}),
+                       ("medium", {"reasoning_effort": "medium"}), ("default", {}),
+                       ("ds60", {"chat_template_kwargs": {"reasoning_effort": 60}})):
+        b = inkling.adapt_body(body)
+        eff = b.get("reasoning_effort", (b.get("chat_template_kwargs") or {}).get("reasoning_effort"))
+        ids = render_inkling2_messages(msgs, tml, tools=tools, reasoning_effort=_resolve_inkling2_reasoning_effort(eff))
+        # the Jinja template wants object arguments (it raises on JSON strings: "canonicalize upstream")
+        jmsgs = [dict(m, tool_calls=[{**c, "function": {**c["function"],
+                                                         "arguments": json.loads(c["function"]["arguments"])}}
+                                     for c in m["tool_calls"]]) if m.get("tool_calls") else m for m in msgs]
+        jmsgs = [dict(m, reasoning_content=m.pop("reasoning")) if "reasoning" in m else m for m in map(dict, jmsgs)]
+        try:
+            jids = tok.apply_chat_template(jmsgs, tools=tools, tokenize=True, add_generation_prompt=False,
+                                           reasoning_effort=inkling.effort_value(eff))
+            if isinstance(jids, dict):
+                jids = jids["input_ids"]
+            jinja = {"same_ids": list(jids) == list(ids), "n": len(jids)}
+        except Exception as e:  # noqa: BLE001 - recorded, the native renderer is what the server uses
+            jinja = {"error": f"{type(e).__name__}: {e}"[:300]}
+        text = tok.decode(ids, skip_special_tokens=False)
+        cases[name] = {"effort": eff, "n_ids": len(ids), "effort_line": re.findall(r"Thinking effort level: [\d.]+", text),
+                       "jinja": jinja}
+        if name == "medium":
+            out["text_medium"] = text
+    out["cases"] = cases
+    from vllm.reasoning import ReasoningParserManager
+    from vllm.tool_parsers import ToolParserManager
+
+    out["reasoning_parser"] = str(ReasoningParserManager.get_reasoning_parser("inkling"))
+    out["tool_parser"] = str(ToolParserManager.get_tool_parser("inkling"))
+    from vllm.model_executor.models.registry import ModelRegistry
+
+    out["arch_supported"] = "Inkling2ForConditionalGeneration" in ModelRegistry.get_supported_archs()
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ pool
+
+def _pool(a) -> int:
+    import pool_teacher as pt
+
+    nodes, rank = pt.pool_nodes()
+    serve = pt.apply_layout(pt.teacher_serve(TEACHER), a.layout, len(nodes))
+    extra = a.extra_args.split() + (DSPARK_OFF if a.spec == "none" else [])
+    work = Path(a.work)
+    work.mkdir(parents=True, exist_ok=True)
+    print(f"[inkling_smoke] rank {rank}/{len(nodes)} nodes {nodes} layout {a.layout} spec {a.spec} "
+          f"cleanup {pt.kill_stale_workers()}", flush=True)
+    t_start = time.time()
+
+    def callback(url: str) -> int:
+        report = {"url": url, "nodes": nodes, "layout": a.layout, "spec": a.spec, "serve": serve, "extra": extra,
+                  "up_s": round(time.time() - t_start)}
+        try:
+            report["checks"] = asyncio.run(_checks(url))
+        except Exception as e:  # noqa: BLE001 - keep going: the bench is the other half of the smoke
+            report["checks_error"] = f"{type(e).__name__}: {e}"
+        for use in ("safety", "answer_crosscheck"):
+            try:
+                recs = run_judge(url, use, work / f"judge_{use}_inkling.jsonl")
+                report[f"judge_{use}"] = {"n": len(recs), "parsed": sum(r["verdict"] is not None for r in recs),
+                                          "vs_expected": sum(_label(r["verdict"]) == r["expected"] for r in recs)}
+            except Exception as e:  # noqa: BLE001
+                report[f"judge_{use}_error"] = f"{type(e).__name__}: {e}"
+        (work / "smoke_report.json").write_text(json.dumps(report, indent=1, default=str))
+        print(json.dumps({k: v for k, v in report.items() if k != "serve"}, default=str)[:4000], flush=True)
+        if a.levels:
+            a.serve, a.tag, a.tokens = serve, a.tag or "bench_inkling2small", a.tokens
+            return pt._bench(url, a)
+        return 0
+
+    return pt._serve_with(callback, serve, nodes, rank, "teacher", a.port, "", a.wait_s, extra)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("pool")
+    p.add_argument("--work", required=True)
+    p.add_argument("--layout", default="auto", choices=("auto",), help="TP8 over the 2 nodes (PP is refused)")
+    p.add_argument("--spec", default="dspark", choices=("dspark", "none"),
+                   help="dspark: the teachers.yaml 7-token DSpark; none: --speculative-config None")
+    p.add_argument("--port", type=int, default=8200)
+    p.add_argument("--wait-s", type=int, default=5400)
+    p.add_argument("--extra-args", default="")
+    p.add_argument("--levels", default="8,32,64,128", help="bench concurrency levels ('' = no bench)")
+    p.add_argument("--tokens", type=int, default=512)
+    p.add_argument("--tag", default="")
+    p = sub.add_parser("checks")
+    p.add_argument("--url", required=True)
+    p.add_argument("--work", required=True)
+    p = sub.add_parser("judge")
+    p.add_argument("--url", required=True)
+    p.add_argument("--use", required=True, help="judge use of config/judges/endpoints/registry.yaml")
+    p.add_argument("--out", required=True)
+    p = sub.add_parser("agree")
+    p.add_argument("a")
+    p.add_argument("b")
+    p = sub.add_parser("render")
+    p.add_argument("--model", required=True, help="the checkpoint dir (tokenizer files)")
+    p.add_argument("--out", default="")
+    a = ap.parse_args(argv)
+    if a.cmd == "pool":
+        return _pool(a)
+    if a.cmd == "checks":
+        res = asyncio.run(_checks(a.url.removesuffix("/v1")))
+        Path(a.work).mkdir(parents=True, exist_ok=True)
+        (Path(a.work) / "checks.json").write_text(json.dumps(res, indent=1, default=str))
+        print(json.dumps(res, default=str)[:4000])
+        return 0
+    if a.cmd == "judge":
+        recs = run_judge(a.url, a.use, Path(a.out))
+        print(json.dumps({"n": len(recs), "parsed": sum(r["verdict"] is not None for r in recs)}))
+        return 0
+    if a.cmd == "render":
+        res = render_check(a.model)
+        if a.out:
+            Path(a.out).write_text(json.dumps(res, indent=1, default=str))
+        print(json.dumps(res, indent=1, default=str))
+        return 0
+    print(json.dumps(agree(Path(a.a), Path(a.b)), indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,57 @@
+# @package _global_
+# Throughput bench of Inkling 2 Small alone (pool_teacher.py bench, engine teacher = upstream vLLM 0.35.0; the same
+# numbers as the DeepSeek benches teacher_bench_ds41flash_*_mn5.yaml). The smoke config
+# (teacher_smoke_inkling2small_mn5.yaml) also benches; this one is for flag sweeps without the checks.
+# Arms: aux.extra="--speculative-config None" (no DSpark), "--max-num-seqs 512 --max-num-batched-tokens 16384",
+# "--gpu-memory-utilization 0.95". TP8 over 2 nodes is the only layout (vLLM refuses PP for Inkling2, TP <= 8 KV heads).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  teacher: inkling2small
+  engine: teacher
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/inkling2small/bench
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_inkling
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: ${aux.repo}/scripts/posttrain/traces/pool_teacher.py
+  guard: ${aux.repo}/scripts/posttrain/traces/synthgen_run.py --wrap --
+  nodes: 2
+  time: "03:00:00"
+  levels: "8,32,64,128,256"
+  tokens: 512
+  extra: ""                # e.g. "--speculative-config None" or "--max-num-seqs 512"
+  tag: bench_inkling2small
+
+backend:
+  env:
+    REPO: ${aux.repo}
+    EXTRA_ARGS: ${aux.extra}
+  command: >-
+    ${aux.py} ${aux.guard} ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine}
+    --work ${aux.work} --port ${aux.port} --levels ${aux.levels} --tokens ${aux.tokens} --tag ${aux.tag}
+
+job:
+  name: teacher_bench_inkling2small
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 5400
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: 3
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+    qos: acc_xehpc
+
+stage: posttrain

@@ -1,0 +1,62 @@
+# @package _global_
+# Inkling 2 Small on MN5 (teacher_inkling2small.md §8): serve smoke + request checks through our client stack
+# (efforts low / medium / high = 0.2 / 0.7 / 0.9, think-off = effort none, a numeric DeepSeek-style effort, a tool-call
+# round trip with our call ids and the reasoning sent back, DSpark acceptance from /metrics) + judge probe
+# (content_safety_v1 and answer_crosscheck_v1 on the 8 handwritten rows of mistral_smoke.py) + throughput bench
+# (bench_client, concurrency 8..128), in ONE pool run on 2 nodes: upstream vLLM 0.35.0 (setup_vllm_teacher.sh,
+# wheels_vllm035), TP8 over the 2 nodes (= EP8 experts; vLLM refuses PP for Inkling2), 7-token DSpark.
+# Low priority on the main run's excluded nodes behind the placement guard + yield (synthgen_run.py --wrap).
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 \
+#     -C $S/config --config-name experiments/korbi/posttrain/teacher_smoke_inkling2small_mn5 --yes
+# Arms: aux.spec=none (no DSpark), aux.levels="" (no bench), aux.extra="--gpu-memory-utilization 0.95".
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/inkling2small/smoke
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_inkling
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: ${aux.repo}/scripts/posttrain/traces/inkling_smoke.py
+  guard: ${aux.repo}/scripts/posttrain/traces/synthgen_run.py --wrap --
+  nodes: 2
+  time: "04:00:00"
+  spec: dspark             # dspark (teachers.yaml: 7 tokens, probabilistic drafts) | none
+  extra: ""                # extra vLLM flags, they replace the teacher's of the same name
+  levels: "8,32,64,128"
+  tokens: 512
+  tag: smoke_inkling2small_${aux.spec}
+
+backend:
+  env:
+    REPO: ${aux.repo}
+  command: >-
+    ${aux.py} ${aux.guard} ${aux.py} ${aux.script} pool --work ${aux.work}/${aux.tag}
+    --spec ${aux.spec} --extra-args "${aux.extra}" --levels "${aux.levels}" --tokens ${aux.tokens}
+    --tag ${aux.tag} --port ${aux.port}
+
+job:
+  name: teacher_smoke_inkling2small
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 5400
+  metadata:
+    pool_use_excluded_nodes: true
+    pool_priority: 3          # low: below the eval runs (<= 5); a main run (150+) is always placed first
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
+
+stage: posttrain
