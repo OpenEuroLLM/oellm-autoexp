@@ -56,7 +56,9 @@ class TakeoverGeneratorConfig(GeneratorConfig):
     replay of pass 2 saw other tool output than pass 1. Chat: ``chat_mode`` keep | replace, ``followups`` (bridge).
     ``judge_turns``: the cross-family judge (``judge``) locates an error in clean chat rollouts (off by default).
     ``store_rollout``: records without a row (clean / never / failed takeover) keep the student rollout in
-    ``meta.rollout`` (eval and error statistics)."""
+    ``meta.rollout`` (eval and error statistics). ``skip_facets``: session items whose facet has one of these values
+    are not attempted (e.g. ``{plan: [plan_execute, plan_repair]}``: recovery's one-turn plan variants leave no
+    student state before the error)."""
 
     class_name: str = "TakeoverGenerator"
     inner: GeneratorInterface.cfgtype = field(default_factory=dict)
@@ -80,6 +82,7 @@ class TakeoverGeneratorConfig(GeneratorConfig):
     followups: int = 2
     judge_turns: bool = False
     store_rollout: bool = True
+    skip_facets: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _inner_kind(inner) -> str:
@@ -179,7 +182,9 @@ class TakeoverGenerator(BaseGenerator):
 
         student = self.make_student(int(ctx.seed))
         if self.kind == "session":
-            todo = [it for it in items if str(it["id"]) not in ctx.skip]
+            skip = self.config.skip_facets
+            todo = [it for it in items if str(it["id"]) not in ctx.skip and not any(
+                (it.get("facets") or {}).get(k) in v for k, v in skip.items())]
             if ctx.n is not None:
                 todo = todo[: int(ctx.n)]
             fn = self.session_item

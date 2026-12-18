@@ -34,4 +34,5 @@ tasks:
   - {name: to_recovery, category: tool, part: P, source: recovery, target: 10, export: false,
      generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash_api,
                  aux_teacher: ds41flash_api_nothink, student: "${_vars.student}", student_label: qwen3-0.6b-standin,
-                 student_max_tokens: 2048, inner: {class_name: RecoveryGenerator, fc: {max_tool_rounds: 8}}}}
+                 student_max_tokens: 2048, skip_facets: {plan: [plan_execute, plan_repair]},
+                 inner: {class_name: RecoveryGenerator, fc: {max_tool_rounds: 8}}}}

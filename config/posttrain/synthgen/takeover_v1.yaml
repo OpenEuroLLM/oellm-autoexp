@@ -49,6 +49,7 @@ tasks:
   - {name: to_recovery, category: tool, part: T1, source: recovery, target: 20000, weight: 2,
      generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash,
                  student: "${_vars.student}", student_label: "${_vars.student_label}",
+                 skip_facets: {plan: [plan_execute, plan_repair]},
                  inner: {class_name: RecoveryGenerator, heldout: "${_vars.capeval}", sandbox: "${_vars.sandbox}"}}}
   - {name: to_api, category: tool, part: T1, source: api_domain, target: 15000, weight: 1.5,
      generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash,
