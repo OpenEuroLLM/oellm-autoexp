@@ -171,6 +171,8 @@ def test_explore_validation_drops(tmp_path):
         return {**d, "questions": [{**QUESTIONS[0], **q}, QUESTIONS[1]]}
 
     assert run(with_q(facts=["webhook_retry_limit: 8"]))[1] == "no_agreement:fact_not_in_evidence"
+    assert run(with_q(facts=["settings.yaml", "webhook_retry_limit: 7"]))[0] is not None    # a file name as a fact
+    assert run(with_q(facts=["webhook_retry_limit: 7", "ADR 7"]))[1] == "no_agreement:fact_not_in_evidence"
     assert run(with_q(facts=["webhook_retry_limit", "timeout"]))[1] == "trivial_common_facts"
     assert run(with_q(facts=["7"]))[1] == "design_invalid:weak_fact"
     assert run(with_q(message="What is webhook_retry_limit: 7 about?"))[1] == "trivial_answer_in_question"

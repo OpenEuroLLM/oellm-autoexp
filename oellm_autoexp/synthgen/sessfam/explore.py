@@ -314,8 +314,11 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
         counts = {}
         for f in q["facts"]:
             occ = occurrences(f, low)
-            if norm_path(f) in q["evidence"]:          # "where is X configured?" -> the path itself is a fact
-                occ = sorted(set(occ) | {norm_path(f)})
+            fp = norm_path(f)
+            # "where is X configured?" -> the path (or the file name) itself is a fact
+            named = [e for e in q["evidence"] if e == fp or e.endswith("/" + fp)]
+            if named:
+                occ = sorted(set(occ) | set(named) | {k for k in files if k == fp or k.endswith("/" + fp)})
             if not set(occ) & set(q["evidence"]):
                 info["fact_not_in_evidence"] = f
                 return None, "no_agreement:fact_not_in_evidence", info
