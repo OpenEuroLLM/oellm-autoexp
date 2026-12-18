@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 
 # Mock all transformer_engine submodules before any imports
 te_mock = MagicMock()
+te_mock.__version__ = "0.0.0"
 sys.modules["transformer_engine"] = te_mock
 sys.modules["transformer_engine.pytorch"] = MagicMock()
 sys.modules["transformer_engine.pytorch.router"] = MagicMock()
@@ -108,6 +109,7 @@ def _type_name(value: Any, *, default: str = "None") -> str:
 def _type_repr(meta: MegatronArgMetadata, default: Any) -> tuple[str, set[str]]:
     imports: set[str] = set()
     base_type = meta.arg_type
+    is_optional = default is None
     if meta.default is not None and default is None:
         default = meta.default
     if base_type is None and default is not None:
@@ -154,7 +156,7 @@ def _type_repr(meta: MegatronArgMetadata, default: Any) -> tuple[str, set[str]]:
         imports.add("Any")
         type_repr = "Any"
 
-    if default is None:
+    if is_optional:
         allow_none = False
         if meta.choices:
             allow_none = any(option is None for option in meta.choices)
@@ -199,15 +201,17 @@ def generate_dataclass(
     fields: list[str] = []
     needs_field = False
     typing_imports: set[str] = set()
+    seen: set[str] = set()
 
     for action in parser._actions:  # noqa: SLF001
         name = getattr(action, "dest", None)
-        if not name or name == "help" or name in excluded:
+        if not name or name == "help" or name in excluded or name in seen:
             continue
         if name not in metadata or name not in defaults:
             continue
         if keyword.iskeyword(name):
             continue  # pragma: no cover - not expected currently
+        seen.add(name)
         meta = metadata[name]
         default = defaults[name]
 
