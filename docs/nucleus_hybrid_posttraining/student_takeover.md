@@ -1,6 +1,6 @@
 # Student takeover: teacher continuations from our model's own mistakes
 
-Status 2026-12-18: implemented, CPU-tested, probed locally with a stand-in student. Nothing is enqueued on MN5.
+Status 2026-12-18: implemented, CPU-tested, chat probed live with a stand-in student (sessions: CPU tests only, §8). Nothing is enqueued on MN5.
 Marks: [V] verified here, [est.] estimate, [open] needs a decision or a run.
 
 ## 1. Why
@@ -95,7 +95,7 @@ Program checks first. Each error has a step and a mode: `keep` = the wrong step 
 
 - `attempts: 2`: when the first takeover fails, the second one replaces the whole failing user turn (its first step).
 - A takeover with fewer than `min_student_turns` (1) student turns before it is not run (`takeover:at_start`): that would be plain teacher data.
-- **Judge** (optional, off: `judge_turns: true` + `judge`): the cross-family judge (config/judges/endpoints/registry.yaml) locates the first bad assistant turn of a chat rollout the programs found clean. Today it is recorded (`meta.judge_first_bad`); it does not yet trigger a takeover [open].
+- **Judge** (optional, off: `judge_turns: true` + `judge`, a typed entry of config/judges/endpoints/registry.yaml; Mistral-5-Flash is not used, user 12-18): the judge locates the first bad assistant turn of a chat rollout the programs found clean. Today it is recorded (`meta.judge_first_bad`); it does not yet trigger a takeover [open].
 
 **The teacher row is checked like the family's own data.**
 - Pass 2's drop reasons are recomputed without the ones the student prefix causes: invalid calls, tool errors, repeated calls, format.
@@ -130,8 +130,8 @@ A teacher turn that mentions another assistant, the note or a takeover is droppe
 |---|---|
 | `amb_student` | our export behind our vLLM fork, served name `student`, capeval cap_chat sampling (T 0.6, top_p 0.95, top_k 20), 8k tokens per turn, no mode flag |
 | `amb_student_flag` | the same with `chat_template_kwargs.mode_flag: true` ("/think" / "/no_think" as the system turn's last line, as `--rl-vllm-mode-flag`) |
-| `qwen3_06b_local` | probe stand-in: Qwen3-0.6B through `hf_openai_server.py` on the workstation GPU |
-| `ds41flash_api_weak` | probe stand-in: the DS test endpoint, no thinking, T 1.4 |
+| `qwen3_06b_local` | probe stand-in: Qwen3-0.6B through `hf_openai_server.py` on the workstation GPU (chat only: it does not call tools) |
+| `ds41flash_api_weak` | probe stand-in: the DS test endpoint, no thinking, T 1.4; with `student_native_tools: true` (tools as `tools=`, its parser's calls re-inlined) |
 
 `generation.think_off` = `{chat_template_kwargs: {enable_thinking: false}}`. Notes on the template (`oellm_autoexp/hf_export/chat_template_oellm.jinja`):
 - history keeps its reasoning;
@@ -196,7 +196,53 @@ Volume and cost per attempt [est.]:
 
 ## 8. Probe (workstation, 2026-12-18)
 
-Running (results follow in the next commit).
+Teacher: the DeepSeek-V4.1-Flash test endpoint (shared with other probes; it stalled and went down several times
+during this probe). Student stand-ins (`student_takeover.yaml`): Qwen3-0.6B on the workstation GPU
+(`hf_openai_server.py`) for chat; the DS endpoint without thinking at T 1.4 (`ds41flash_api_weak`) for sessions.
+Items: written prompts of the 12-17 spec probe. These first-error rates are the stand-in's, NOT our model's (§7
+has the capeval-based expectation for amb_115000). Report: `output/takeover_probe/report.json`, `samples.md`.
+
+| task | n | student clean | first-error rate | first error (kind: count; turn) | takeover tried / kept | teacher completion tok / kept row |
+|---|---:|---:|---:|---|---:|---:|
+| to_mtif (Qwen3-0.6B) | 16 | 5 | 0.69 | if_failed 10, lang 1; turn 0: 2, 1: 7, 2: 1, 3: 1 | 11 / 7 (0.64) | 2.5k (student 1.7k) |
+| to_bridge (Qwen3-0.6B) | 16 | 9 | 0.44 | lang 4, reasoning_lang 2, repeated_text 1; turn 0: 4, 1: 3 | 7 / 2 (0.29) | 2.3k |
+
+[V] What the kept rows look like:
+- mtif: 4 replace (the teacher rewrites the failed turn), 3 keep. Per kept row 1.3 untrained student turns and 1.4
+  trained teacher turns. Example (keep, error at turn 2 `end_phrase`): three student turns with `"train": false`,
+  then the teacher's turn 4 satisfies all four accumulated constraints (no commas, 3 highlights, the end phrase).
+- bridge: the student answers turn 2 in English after a correct Irish turn 1; the teacher answers turn 3 in Irish.
+
+Why takeovers failed [V]:
+- mtif 4: the teacher missed a constraint twice (all_lowercase, num_words), one note leak (caught by the check),
+  one endpoint error.
+- bridge 5: three endpoint errors; two instructed reasoning languages the teacher did not follow (instructed
+  Estonian reasoning -> English; instructed English -> Slovenian), as in the bridge probe (synthetic_data.md §12).
+
+Sessions [V, partial]:
+- Qwen3-0.6B never called a tool: 4 / 4 data items were answered at step 0 without a call (also with `tools=` in
+  the request, `student_native_tools`). A wrong first answer leaves no student state, so these are
+  `takeover:at_start` (no teacher cost). The session tasks of the probe therefore use the DS weak stand-in.
+- Recovery: 5 / 7 items were the one-turn plan variants (plan_execute / plan_repair): no state before the error.
+  `skip_facets: {plan: [plan_execute, plan_repair]}` now skips them (takeover_v1 too).
+- The DS-weak session run was blocked by the endpoint (requests timed out after 120 s from 06:30); no session
+  takeover row from a live teacher yet [open]. The session path is covered by the CPU tests (invalid call keep,
+  verify-failed replace, clean, never, memoized design, replay without divergence, resumption).
+
+Bugs the probe found (fixed, tests added):
+- bridge keep at turn 0 when the follow-up writer then fails left a row ending on an untrained student turn ->
+  keep now writes the next user turn first (else replace), and a row needs a trained teacher turn
+  (`takeover:no_teacher_turn`);
+- no teacher call when the student has no turn before the error (`min_student_turns`);
+- a pass-1 rollout that broke after the student was called is `takeover:student_error`, not a design drop.
+
+What this says for the MN5 run:
+- Weak students fail at step 0 often. For our model capeval shows the opposite pattern (single-call BFCL 82, Multi-IF
+  turn 1 55 %, failures pile up later), so most takeovers should have a student prefix [est.]. The `at_start` share
+  of the first segment decides whether `min_student_turns: 0` (teacher rows on the prompts the student fails) is
+  worth adding [open].
+- The teacher's own constraint / language misses cost 30-40 % of the chat takeovers; `retries: 2` (mtif) is set in
+  takeover_v1, bridge has 0 [open: 1].
 
 ## 9. How to run
 
@@ -224,5 +270,6 @@ PYTHONPATH=. python scripts/run_autoexp.py --no-monitor --pool /gpfs/scratch/ehp
 - **[you] Clean rollouts.** Stats only (default), or keep them fully trained (`keep_clean`, RFT-like self-distillation on verified rollouts)?
 - **[you] Mix weight.** Takeover rows are a targeted correction set. They also teach that a context may contain the model's own earlier mistakes. Proposal: inside B5 / B3 / B6 at their natural size (~0.12B), not upweighted until a micro-anneal shows the effect.
 - **[open] Megatron SFT path** ignores `"train": false` (only the masked anneal path applies it).
-- **[open] The judge** only records `judge_first_bad`; a judge-triggered takeover needs a judge endpoint in the run.
+- **[open] The judge** only records `judge_first_bad`; a judge-triggered takeover needs a judge endpoint in the run (any typed registry entry; default off; not Mistral-5-Flash).
+- **[open] Live session takeover with a real teacher** is not yet observed (the test endpoint went down); the first MN5 segment is the first live check (`takeover: never` on a few hundred items first is cheap).
 - **[open] Per checkpoint.** Re-run on each new export (student_label + out_root); the first-error rate per kind is a cheap progress metric (`takeover: never`).
