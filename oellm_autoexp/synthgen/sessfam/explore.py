@@ -298,7 +298,7 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
         return None, "design_invalid:binary", info
     info["n_files"] = len(files)
     if len(files) < min_files:
-        info["few_files"] = f"{len(files)} files, need >= {min_files}"
+        info["few_files"] = info["log"] = f"generate.py wrote {len(files)} files, the workspace needs >= {min_files}"
         return None, "design_invalid:few_files", info
     low = {k: norm_ws(t) for k, t in texts.items()}
     segs, needles = [], []
@@ -306,10 +306,12 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
         msg = norm_ws(q["message"])
         if any(weak_fact(f) for f in q["facts"]):
             info["weak"] = q["facts"]
+            info["log"] = f"{q['id']}: facts must be >= 3 characters, not bare 1-2 digit numbers or yes / no: {q['facts']}"
             return None, "design_invalid:weak_fact", info
         missing = [e for e in q["evidence"] if e not in files]
         if missing:
             info["missing_evidence"] = missing[:5]
+            info["log"] = f"{q['id']}: evidence paths that generate.py does not write: {missing[:5]}"
             return None, "no_agreement:evidence_missing", info
         counts = {}
         for f in q["facts"]:
@@ -321,6 +323,7 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
                 occ = sorted(set(occ) | set(named) | {k for k in files if k == fp or k.endswith("/" + fp)})
             if not set(occ) & set(q["evidence"]):
                 info["fact_not_in_evidence"] = f
+                info["log"] = f"{q['id']}: fact {f!r} does not occur verbatim in its evidence files {q['evidence']}"
                 return None, "no_agreement:fact_not_in_evidence", info
             counts[f] = len(occ)
             if norm_ws(f) in msg:
@@ -341,6 +344,9 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
         segs.append({"q": q, "verifier": {"type": "answer", "contains": q["facts"], "extract": False},
                      "needles": needle, "fact_files": counts})
     if library and not any(set(q["evidence"]) & {d["path"] for d in library} for q in design["questions"]):
+        info["log"] = ("no question is answered from the reference documents shown (" +
+                       ", ".join(d["path"] for d in library[:2]) + "); at least one question must use a fact copied "
+                       "verbatim from one of these excerpts, with that path as evidence")
         return None, "no_task:library", info
     hit = heldout.hits(files={k: v for k, v in files.items() if not any(k == d["path"] for d in library)},
                        prompts=[q["message"] for q in design["questions"]])
