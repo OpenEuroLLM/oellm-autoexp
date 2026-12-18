@@ -1,5 +1,12 @@
 # Mistral 5 Flash Preview: second teacher and cross-family judge
 
+> **NOT USED (licence), superseded by [`teacher_inkling2small.md`](teacher_inkling2small.md).** The user dropped
+> Mistral 5 Flash on 2026-12-18 because of the licence's US$1B revenue / "derivative works" clause (§2). The code paths
+> (`traces/mistral.py`, `message_format: mistral`, `setup_vllm_mistral.sh`, `wheels_mistral`, the `mistral5flash*`
+> entries and pool configs) are kept but are no defaults; Inkling 2 Small is the second teacher and the default
+> cross-family judge. The weights stay on MN5 (`models/NemoChonk-Flash-422B-A24B-Preview`, 258 GB) until the user
+> decides.
+
 Written 2026-12-18. Track: onboard `mistralai/NemoChonk-Flash-422B-A24B-Preview` ("Mistral 5 Flash Preview",
 released 2026-12-17) as a **second generation teacher** next to DeepSeek V4.1 Flash, and as the **cross-family
 judge** for DeepSeek-generated data. Snapshot: `autoexp_mistral`.

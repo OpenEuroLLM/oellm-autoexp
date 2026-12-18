@@ -32,7 +32,8 @@ shows which generators each rule allows.
 | DeepSeek-R1 / R1-0528 / V3-0324 (MIT) | OpenAI (GPT-3.5/4/4o/4.1: ToS "must not develop competing models") → `needs_legal` |
 | Qwen3 family, QwQ-32B, Qwen2.5-14B/32B (Apache-2.0) | Anthropic |
 | Mixtral / Mistral (Apache-2.0) | Gemma (the terms count distillation as a Model Derivative) |
-| Mistral 5 Flash Preview ("Mistral 5 Ecosystem Open-Weight License": no output clause; MaaS / > US$1B clause on the model and its derivative works) → `ok_attribution`, legal check of the "derivative" reading pending (`teacher_mistral5flash.md` §2) | |
+| Inkling 2 Small (Apache-2.0 + a Model Acceptable Use Policy; no output clause) → `ok_attribution`; rows stay labelled as model-generated, no harmful completions from it (`teacher_inkling2small.md` §2) | |
+| Mistral 5 Flash Preview: **NOT USED** since 2026-12-18 (user decision, licence: MaaS / > US$1B clause on the model and its derivative works; `teacher_mistral5flash.md` §2) | |
 | Llama only as a filter or judge, never as trained text | Llama 3.x (outputs force "Llama" into the model name) |
 | | DeepSeek-V2 "DeepSeek License" (RAIL-style use restrictions pass on to derivatives) |
 | | MiniMax (non-commercial) |

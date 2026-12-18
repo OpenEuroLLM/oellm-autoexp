@@ -63,7 +63,16 @@ and tool parser names are not set here; take them from each model's vLLM recipe 
 - the multi-node MP launch on MN5 (InfiniBand, `NCCL_SOCKET_IFNAME`);
 - the Kimi MXFP4 path on H100.
 
-## Mistral 5 Flash Preview (third runtime, 2026-12-18)
+## Inkling 2 Small (the 0.35 teacher env, 2026-12-18)
+
+Inkling 2 Small needs no runtime of its own: upstream vLLM **0.35.0** (released 12-08) already has
+`Inkling2ForConditionalGeneration`, the sm90 (Hopper) expert / attention kernels, the `inkling` renderer and parsers and
+DSpark, so it runs from this env (`wheels_vllm035`, `setup_vllm_teacher.sh`, `$TEACHER_PY`;
+`pool_teacher.py --engine teacher`). Serve flags in `teachers.yaml` `inkling2small.serve` (TP8 over 2 MN5 nodes, 7-token
+DSpark in `args`). Smoke + bench pool configs: `teacher_smoke_inkling2small_mn5.yaml`,
+`teacher_bench_inkling2small_mn5.yaml`. Details: [`teacher_inkling2small.md`](teacher_inkling2small.md).
+
+## Mistral 5 Flash Preview (third runtime, 2026-12-18; NOT USED: licence)
 
 Mistral's vLLM fork has its own env: `source scripts/korbi/vllm/setup_vllm_mistral.sh` → `$MISTRAL_PY`, from
 `$OELLM_HYBRID_ENV/wheels_mistral` (209 wheels: the `wheels_vllm035` set hard-linked + the precompiled fork wheel

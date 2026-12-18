@@ -47,12 +47,16 @@ judge that evaluates it. Otherwise the eval measures how well we exploited that 
 
 ### 2.1 Cross-family judge entries (2026-12-18)
 
-DeepSeek V4.1 Flash writes most of the synthetic data, so its judge is **Mistral 5 Flash Preview** (another family,
-similar speed, 2 MN5 nodes), and Mistral-written data is judged by DeepSeek. GLM-5.3 would need 4 MN5 nodes. Typed
+DeepSeek V4.1 Flash writes most of the synthetic data, so its judge is **Inkling 2 Small** (Thinking Machines, Apache-2.0;
+another family, 17B active, 2 MN5 nodes; [`teacher_inkling2small.md`](teacher_inkling2small.md) §7), and Inkling-written
+data is judged by DeepSeek. Inkling is also the second family of ReviseStep / PairExportStep (`revise_critique`,
+`revise_check`, `pairwise_second`). It replaced Mistral 5 Flash Preview the same day (licence; its entries stay
+loadable, NOT USED). GLM-5.3 would need 4 MN5 nodes. Typed
 endpoints and per-use entries: `config/judges/endpoints/registry.yaml` (`oellm_autoexp/judges/endpoints.py`,
 deterministic sampling, `check_cross_family`). Wired into `SafetyJudgeStep`, the premise generator, the tool goal
 judge, rubric rewards and the new `CrossJudgeStep` (answer cross-check, template `answer_crosscheck_v1`). Details
-and the judge-agreement probe: [`teacher_mistral5flash.md`](teacher_mistral5flash.md) §7-8.
+and the judge-agreement probe: [`teacher_inkling2small.md`](teacher_inkling2small.md) §7-8 (the plumbing:
+[`teacher_mistral5flash.md`](teacher_mistral5flash.md) §7).
 
 ## 3. Known biases and the countermeasure for each
 
