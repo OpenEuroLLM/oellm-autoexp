@@ -1,0 +1,54 @@
+#!/bin/bash
+#SBATCH --account=project_465002530 --partition=dev-g --nodes=1 --gpus-per-node=8 --ntasks=1 --cpus-per-task=56 --mem=0 --time=02:00:00 --job-name=pk_serve -o /scratch/project_465002530/poppelko_serve/logs/serve_%x_%j.out
+# One vLLM server per LUMI-G node (8 MI250X GCDs, TP8) for a teacher model.
+#   sbatch -J ds41 serve_lumi.sh ds41 [extra vllm args]      DeepSeek-V4.1-Flash-1214
+#   sbatch -J m5f  serve_lumi.sh m5f  [extra vllm args]      Mistral 5 Flash Preview (NemoChonk-Flash-422B-A24B)
+# SMOKE=1: run smoke_client.py against the server, then exit.
+set -uo pipefail
+B=/scratch/project_465002530/poppelko_serve
+V=$B/env/vllm_m5; SIF=$B/sif/rocm-dev-7.2.4.sif
+WHICH=${1:?ds41|m5f}; shift || true
+PORT=${PORT:-8400}
+case $WHICH in
+ds41)
+  M=$B/models/DeepSeek-V4.1-Flash-1214
+  ARGS=(--tokenizer-mode deepseek_v41 --reasoning-parser deepseek_v41 --tool-call-parser deepseek_v41
+        --enable-auto-tool-choice --language-model-only --kv-cache-dtype fp8
+        --engram-config '{"cpu_offload":true}' --max-model-len ${MAXLEN:-32768}
+        --enable-expert-parallel) ;;
+m5f)
+  M=$B/models/NemoChonk-Flash-422B-A24B-Preview
+  ARGS=(--tokenizer-mode mistral --config-format mistral --load-format mistral
+        --reasoning-parser mistral --tool-call-parser mistral --enable-auto-tool-choice
+        --kv-cache-dtype bfloat16 --limit-mm-per-prompt '{"image":0}' --max-model-len ${MAXLEN:-32768}) ;;
+*) echo "unknown model $WHICH"; exit 2 ;;
+esac
+EAGER=${EAGER:-1}; [ "$EAGER" = 1 ] && ARGS+=(--enforce-eager)
+mkdir -p $B/cache/$SLURM_JOB_ID
+export SINGULARITYENV_PREPEND_PATH=$V/bin
+ENVV=(VLLM_ROCM_USE_AITER=0 HF_HOME=$B/cache/hf TRITON_CACHE_DIR=$B/cache/triton VLLM_CACHE_ROOT=$B/cache/vllm
+      HSA_NO_SCRATCH_RECLAIM=1 VLLM_ENGINE_READY_TIMEOUT_S=3600 VLLM_HANDSHAKE_TIMEOUT_MINS=45
+      PYTORCH_HIP_ALLOC_CONF=expandable_segments:True NCCL_SOCKET_IFNAME=hsn0,hsn1,hsn2,hsn3
+      OMP_NUM_THREADS=4 TOKENIZERS_PARALLELISM=false)
+# squashfs images of env / python / src (mk_sqfs.sh), mounted over their real paths: Python imports
+# from Lustre take ~15 min per job otherwise. SQFS=0 uses the plain Lustre trees (after source edits).
+P=/pfs/lustrep3/scratch/project_465002530/poppelko_serve
+BINDS=(-B /pfs,/scratch,/appl,/var/spool/slurmd)
+if [ "${SQFS:-1}" = 1 ] && [ -f $B/sif/src_vllm_m5.sqfs ]; then
+  BINDS+=(-B $B/sif/env_vllm_m5.sqfs:$P/env/vllm_m5:image-src=/ -B $B/sif/python.sqfs:$P/python:image-src=/
+          -B $B/sif/src_vllm_m5.sqfs:$P/src/vllm-m5:image-src=/)
+fi
+echo "node $(hostname) model $M args ${ARGS[*]} $* binds ${BINDS[*]}"; date
+singularity exec "${BINDS[@]}" $SIF env "${ENVV[@]}" \
+  $V/bin/python -m vllm.entrypoints.cli.main serve $M --served-model-name teacher \
+  --tensor-parallel-size 8 --port $PORT --gpu-memory-utilization ${UTIL:-0.92} \
+  --max-num-seqs ${MAXSEQS:-128} --no-enable-prefix-caching --safetensors-load-strategy ${LOAD_STRATEGY:-prefetch} "${ARGS[@]}" "$@" &
+SRV=$!
+if [ "${SMOKE:-0}" = 1 ]; then
+  until curl -s localhost:$PORT/v1/models >/dev/null; do sleep 15; kill -0 $SRV 2>/dev/null || { echo "server died"; exit 1; }; done
+  date; echo SERVER_UP
+  singularity exec -B /pfs,/scratch $SIF $V/bin/python $B/smoke_client.py --url http://localhost:$PORT --which $WHICH ${CLIENT_ARGS:-}
+  kill $SRV; wait $SRV
+else
+  wait $SRV
+fi
