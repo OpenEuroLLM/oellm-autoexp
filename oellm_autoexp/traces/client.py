@@ -18,6 +18,7 @@ threads (no third-party dependency).
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import dataclasses
 import json
 import random
@@ -183,6 +184,7 @@ class OpenAIClient:
             if attempt < self.max_retries:
                 await asyncio.sleep(delay * (0.5 + random.random()))
                 delay = min(delay * 2, 60.0)
+        mark_transport_failure()
         raise RuntimeError(f"request failed after {self.max_retries + 1} attempts: {err!r}")
 
     async def aclose(self):
@@ -224,6 +226,41 @@ class OpenAIClient:
 TRANSPORT_FAILED = "request failed after"   # OpenAIClient.post / JudgeClient: every retry of the request failed
 
 
+class _Taint:
+    """Transport failures seen while one item was generated (a ContextVar per item task; nested scopes count
+    towards their parents, so a failure deep inside an item's fan-out taints the item)."""
+
+    __slots__ = ("failed", "parent")
+
+    def __init__(self, parent: "_Taint | None" = None) -> None:
+        self.failed = 0
+        self.parent = parent
+
+
+_TAINT: "contextvars.ContextVar[_Taint | None]" = contextvars.ContextVar("oellm_transport_taint", default=None)
+
+
+def item_scope() -> _Taint:
+    """Open a transport-failure scope for the current task (one item). Generators turn a failed request into a
+    drop (``Reply.error`` -> ``design_invalid:request``, ``request_error``, ...), so the record alone does not show
+    that the SERVER failed; the scope does."""
+    t = _Taint(_TAINT.get())
+    _TAINT.set(t)
+    return t
+
+
+def mark_transport_failure() -> None:
+    m = _TAINT.get()
+    while m is not None:
+        m.failed += 1
+        m = m.parent
+
+
+def transport_tainted() -> bool:
+    m = _TAINT.get()
+    return bool(m is not None and m.failed)
+
+
 def is_transport_failure(rec: Mapping[str, Any]) -> bool:
     """An error record whose cause is the SERVER (no reply after all retries: refused, reset, timeout, 5xx), not
     the item. Such a record must not be persisted: the resume skips every id in the output, so a dead or
@@ -253,7 +290,9 @@ class TransportGuard:
         self.dropped = 0
 
     def __call__(self, rec: Mapping[str, Any]) -> None:
-        if is_transport_failure(rec):
+        # an error record of a dead server, or a DROPPED record of an item during which a request got no reply
+        # (a kept record is written: the item succeeded despite a retried request)
+        if is_transport_failure(rec) or (not rec.get("keep") and transport_tainted()):
             self.consecutive += 1
             self.dropped += 1
             if self.max_consecutive > 0 and self.consecutive >= self.max_consecutive:

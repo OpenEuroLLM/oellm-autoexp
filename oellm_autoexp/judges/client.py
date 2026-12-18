@@ -151,6 +151,9 @@ class JudgeClient:
                     KeyError, IndexError) as e:
                 err = e
             time.sleep(min(30.0, 1.0 * 2 ** attempt))
+        from oellm_autoexp.traces.client import mark_transport_failure
+
+        mark_transport_failure()
         raise JudgeError(f"judge request failed after {self.retries} attempts: {err}")
 
     def map(self, requests: Sequence[tuple[Sequence[Mapping[str, str]], Mapping[str, Any] | None]],

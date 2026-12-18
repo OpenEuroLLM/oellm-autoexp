@@ -24,7 +24,7 @@ import json
 import re
 from typing import Any, Mapping, Sequence
 
-from ..client import OpenAIClient
+from ..client import OpenAIClient, item_scope
 from ..convert import Rejected, normalize_assistant, split_inline_reasoning
 from ..lid import detect
 from ..schema import stable_hash
@@ -168,6 +168,7 @@ async def gather_limited(coros, limit: int):
 
     async def one(c):
         async with sem:
+            item_scope()          # per coroutine (= item): transport failures taint its record (TransportGuard)
             return await c
 
     return await asyncio.gather(*(one(c) for c in coros))

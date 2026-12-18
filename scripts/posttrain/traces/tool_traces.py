@@ -207,7 +207,7 @@ async def _run(a):
     else:
         raise SystemExit(f"unknown --gen {a.gen}")
 
-    from oellm_autoexp.traces.client import TransportGuard
+    from oellm_autoexp.traces.client import TransportGuard, item_scope
 
     def _write(rec):
         out.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -218,6 +218,7 @@ async def _run(a):
     async def guarded(it):
         nonlocal n_done, n_keep
         async with sem:
+            item_scope()      # this item's transport failures taint its record (TransportGuard)
             try:
                 rec = await one(it)
             except Exception as exc:  # recorded; --retry-errors re-runs it

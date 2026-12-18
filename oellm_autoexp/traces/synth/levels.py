@@ -211,7 +211,10 @@ async def run(teacher: Teacher, aux: Teacher, items: Sequence[Mapping], n: int |
     todo = [it for it in items if it["id"] not in skip and (it.get("verifier") or {}).get("type") == "math"]
     todo = todo[: n or None]
     out = []
+    from ..client import item_scope
+
     for k in range(0, len(todo), max(1, concurrency)):        # chunks so records stream to disk
+        item_scope()   # a transport failure in the chunk taints its dropped records (TransportGuard)
         recs = await generate(teacher, todo[k:k + concurrency], arms, concurrency=concurrency, **kw)
         for r in recs:
             if on_record:
