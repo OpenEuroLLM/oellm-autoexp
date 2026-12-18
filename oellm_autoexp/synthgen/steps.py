@@ -434,9 +434,11 @@ class CrossJudgeStep(BaseStep):
 @dataclass(kw_only=True)
 class RecordStepsStepConfig(ConfigInterface):
     """Apply each task's ``steps`` (records scope) -> ``<out_root>/<task>/<stem>.steps.jsonl`` (v1 records);
-    later steps read that file. Tasks without steps keep their raw output."""
+    later steps read that file. Tasks without steps keep their raw output. ``chunk`` > 0: stream the records in
+    chunks of that many (bounded memory; same output), 0 = all in memory."""
 
     class_name: str = "RecordStepsStep"
+    chunk: int = 0
 
 
 @register
@@ -450,13 +452,38 @@ class RecordStepsStep(BaseStep):
 
         if not task.steps:
             return
-        recs = run_record_steps(ctx.plan, task)
         dst = out_path(ctx.plan, task).with_suffix(".steps.jsonl")
-        if not ctx.dry_run:
-            write_records(dst, recs)
+        if int(self.config.chunk) > 0:
+            kept, n = self._run_chunked(ctx, task, dst)
+        else:
+            recs = run_record_steps(ctx.plan, task)
+            if not ctx.dry_run:
+                write_records(dst, recs)
+            kept, n = sum(r.keep for r in recs), len(recs)
         ctx.records[task.name] = dst
         ctx.report.setdefault("tasks", {}).setdefault(task.name, {})["record_steps"] = {
-            "steps": [type(s).__name__ for s in task.steps], "kept": sum(r.keep for r in recs), "records": len(recs)}
+            "steps": [type(s).__name__ for s in task.steps], "kept": kept, "records": n}
+
+    def _run_chunked(self, ctx: ExportContext, task, dst: Path) -> tuple[int, int]:
+        from oellm_autoexp.traces.schema import dumps
+
+        from .plan import iter_record_steps
+
+        kept = n = 0
+        tmp = dst.with_name(dst.name + ".tmp")
+        f = None if ctx.dry_run else tmp.open("w", encoding="utf-8")
+        try:
+            for r in iter_record_steps(ctx.plan, task, int(self.config.chunk)):
+                n += 1
+                kept += bool(r.keep)
+                if f is not None:
+                    f.write(dumps(r.to_dict()) + "\n")
+        finally:
+            if f is not None:
+                f.close()
+        if not ctx.dry_run:
+            tmp.replace(dst)
+        return kept, n
 
 
 def _cli(task) -> str:

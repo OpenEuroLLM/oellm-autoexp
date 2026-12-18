@@ -317,3 +317,22 @@ def test_pair_export_in_pipeline_config(tmp_path):
     with pytest.raises(Exception):
         sp.plan_from_dict({"out_root": "x", "tasks": [], "export": {"steps": [
             {"class_name": "PairExportStep", "sources": ["nosuch"], "bogus": 1}]}})
+
+
+def test_record_steps_chunked_same_output(tmp_path):
+    """RecordStepsStep chunk > 0 streams the records (bounded memory for the 10^7-record spec tasks with ReviseStep):
+    the same .steps.jsonl and counts as the all-in-memory path."""
+    from oellm_autoexp.synthgen.steps import ExportContext, RecordStepsStep, RecordStepsStepConfig
+
+    plan = _plan(tmp_path, steps=[{"class_name": "FilterStep"}, {"class_name": "ReviseStep"}])
+    loop = " ".join(["The quick brown fox jumps over the lazy dog near the river bank today while the sun shines"] * 4)
+    recs = [rec(f"k{i}", row(P_IF, loop if i % 3 == 0 else f"fine answer number {i}."), keep=True) for i in range(10)]
+    src = sp.out_path(plan, plan.tasks[0])
+    src.parent.mkdir(parents=True)
+    write_records(src, recs)
+    outs = {}
+    for chunk in (0, 3):
+        ctx = ExportContext(plan=plan, parts=["A"], name="x", state=tmp_path / "state", chat_root=str(tmp_path))
+        RecordStepsStep(RecordStepsStepConfig(chunk=chunk)).run(ctx, task=plan.tasks[0])
+        outs[chunk] = (ctx.records["t"].read_text(), ctx.report["tasks"]["t"]["record_steps"])
+    assert outs[0] == outs[3] and outs[3][1]["kept"] == 6 and outs[3][1]["records"] == 10

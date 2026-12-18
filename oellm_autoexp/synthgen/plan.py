@@ -834,6 +834,29 @@ def run_record_steps(plan: PlanConfig, task: TaskConfig) -> list:
     return records
 
 
+def iter_record_steps(plan: PlanConfig, task: TaskConfig, chunk: int):
+    """:func:`run_record_steps` in chunks of ``chunk`` records (bounded memory for 10^6-10^7-record tasks): every
+    records-scope step works per record, so the result is the same; the step objects (judge clients, caches) are
+    built once and reused over the chunks."""
+    from .record import iter_records
+
+    steps = [cfg.instantiate(StepInterface) for cfg in task.steps]
+    buf: list = []
+
+    def flush(recs):
+        for st in steps:
+            recs = st.apply(recs, task=task, plan=plan)
+        return recs
+
+    for r in iter_records(out_path(plan, task)):
+        buf.append(r)
+        if len(buf) >= int(chunk):
+            yield from flush(buf)
+            buf = []
+    if buf:
+        yield from flush(buf)
+
+
 # --------------------------------------------------------------------------- coverage (§9.6: advisory)
 
 

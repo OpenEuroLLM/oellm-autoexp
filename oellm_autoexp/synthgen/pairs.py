@@ -108,12 +108,19 @@ class PairExportStep(BaseStep):
 
     # ------------------------------------------------------------------ candidates
 
-    def collect(self, records: list[Record], task: str, block: str | None) -> tuple[list[dict], list[dict], dict]:
-        """(pairs without a judge, teacher pairs to judge, skip counts)."""
+    def collect(self, records, task: str, block: str | None, dup: set | None = None,
+                summary: dict | None = None, sink=None) -> tuple[list[dict], list[dict], dict]:
+        """(pairs without a judge, teacher pairs to judge, skip counts) in ONE pass over ``records`` (an iterable);
+        ``dup``: hashes of the item ids with several records (:func:`dup_items`; None = group every record), the only
+        records held in memory; ``summary``: :func:`revise_summary` accumulator filled on the way; ``sink``: called
+        with each judge-free pair instead of collecting it (the export streams them to the file)."""
         c = self.config
         skip: dict[str, int] = {}
         ready: list[dict] = []
         judge: list[dict] = []
+        emit = sink or ready.append
+        groups: dict[str, list[tuple[Record, dict]]] = {}
+        grouping = bool({"attempts", "teachers"} & set(c.sources))
 
         def base(item_id, rec, row, source, k) -> dict:
             think = is_think_row(row)
@@ -121,28 +128,25 @@ class PairExportStep(BaseStep):
                     "prompt": prompt_messages(row), "source": source, "lang": row_lang(rec, row),
                     "mode": "think" if think else "no_think"}
 
-        if "revision" in c.sources:
-            for rec in records:
-                rv = rec.meta.get("revise") or {}
-                if not (rec.keep and rv.get("revised") and rv.get("original_row") and rec.rows):
-                    continue
+        for rec in records:
+            if summary is not None:
+                _summarize(summary, rec)
+            rv = rec.meta.get("revise") or {}
+            if "revision" in c.sources and rec.keep and rv.get("revised") and rv.get("original_row") and rec.rows:
                 orig, new = rv["original_row"], rec.rows[0]
                 fo, fn = final_assistant(orig), final_assistant(new)
                 if fo is None or fn is None:
                     skip["revision_no_answer"] = skip.get("revision_no_answer", 0) + 1
-                    continue
-                p = base(rec.item_id or rec.id, rec, new, "revision", 0)
-                p.update({"chosen": _msg(fn, p["mode"] == "think"), "rejected": _msg(fo, p["mode"] == "think"),
-                          "reasons": list(rv.get("keys") or []),
-                          "verdicts": {"recheck": rv.get("check"), "critiques": rv.get("critiques")},
-                          "teachers": {"chosen": rv.get("teacher"), "rejected": rv.get("teacher")},
-                          "judge": rv.get("judge"), "revised": True})
-                ready.append(p)
-
-        if not ({"attempts", "teachers"} & set(c.sources)):
-            return ready, judge, skip
-        groups: dict[str, list[tuple[Record, dict]]] = {}
-        for rec in records:
+                else:
+                    p = base(rec.item_id or rec.id, rec, new, "revision", 0)
+                    p.update({"chosen": _msg(fn, p["mode"] == "think"), "rejected": _msg(fo, p["mode"] == "think"),
+                              "reasons": list(rv.get("keys") or []),
+                              "verdicts": {"recheck": rv.get("check"), "critiques": rv.get("critiques")},
+                              "teachers": {"chosen": rv.get("teacher"), "rejected": rv.get("teacher")},
+                              "judge": rv.get("judge"), "revised": True})
+                    emit(p)
+            if not grouping or (dup is not None and _ihash(rec.item_id or rec.id) not in dup):
+                continue
             if len(rec.rows) != 1 or final_assistant(rec.rows[0]) is None:
                 continue
             if not rec.keep:
@@ -172,7 +176,7 @@ class PairExportStep(BaseStep):
                                       x: r.meta.get(x) for x in ("crosscheck", "verdict", "safety_judge") if x in r.meta}},
                                   "teachers": {"chosen": _teacher(kr, kw), "rejected": _teacher(r, w)},
                                   "judge": None, "revised": bool((kr.meta.get("revise") or {}).get("revised"))})
-                        ready.append(p)
+                        emit(p)
                 if "teachers" in c.sources:
                     seen: set[tuple[str, str]] = set()
                     for i, (r1, w1) in enumerate(kept):
@@ -263,40 +267,56 @@ class PairExportStep(BaseStep):
     # ------------------------------------------------------------------ run
 
     def run(self, ctx: ExportContext, *, task) -> None:
-        from .record import read_records
+        from .record import iter_records
 
         c = self.config
-        recs = read_records(ctx.records[task.name])
+        path = ctx.records[task.name]
         block = block_name(ctx.plan, task)
-        ready, cands, skip = self.collect(recs, task.name, block)
+        summary = new_summary()
+        dup = dup_items(iter_records(path)) if {"attempts", "teachers"} & set(c.sources) else set()
         out_dir = ctx.export_dir / "pairs"
-        cache = Path(c.cache) if c.cache else out_dir / f"{task.name}.judge_cache.jsonl"
-        stats: dict[str, Any] = {"revision": 0, "attempts": 0, "teachers": 0, "teachers_candidates": len(cands),
-                                 "skipped": skip}
-        if cands and not ctx.dry_run:
-            miss = self.available()
-            if miss:
-                if c.on_unavailable == "error":
-                    raise RuntimeError(f"PairExportStep {task.name}: {miss}")
-                stats["teachers_skipped"] = miss
-                print(f"[export] {task.name}: teacher pairs SKIPPED ({miss})", flush=True)
-            else:
-                ready += self.judge_teachers(cands, cache, skip)
-        for p in ready:
-            stats[p["source"]] += 1
         dst = out_dir / f"{task.name}.jsonl"
+        tmp = dst.with_name(dst.name + ".tmp")
+        cache = Path(c.cache) if c.cache else out_dir / f"{task.name}.judge_cache.jsonl"
+        stats: dict[str, Any] = {"revision": 0, "attempts": 0, "teachers": 0}
+        f = None
         if not ctx.dry_run:
             out_dir.mkdir(parents=True, exist_ok=True)
-            tmp = dst.with_name(dst.name + ".tmp")
-            with tmp.open("w", encoding="utf-8") as f:
-                for p in ready:
-                    f.write(json.dumps(p, ensure_ascii=False) + "\n")
+            f = tmp.open("w", encoding="utf-8")
+
+        def write(p: dict) -> None:
+            stats[p["source"]] += 1
+            if f is not None:
+                f.write(json.dumps(p, ensure_ascii=False) + "\n")
+
+        try:
+            _ready, cands, skip = self.collect(iter_records(path), task.name, block, dup=dup, summary=summary,
+                                               sink=write)
+            stats.update({"teachers_candidates": len(cands), "skipped": skip})
+            if cands and not ctx.dry_run:
+                self._judged(task, cands, cache, skip, stats, write)
+        finally:
+            if f is not None:
+                f.close()
+        if not ctx.dry_run:
             tmp.replace(dst)
         stats["file"] = str(dst)
         t = ctx.report.setdefault("tasks", {}).setdefault(task.name, {})
         t["pairs"] = stats
-        t["revise"] = revise_summary(recs)
+        t["revise"] = summary
         print(f"[export] {task.name}: pairs {json.dumps({k: v for k, v in stats.items() if k != 'file'})}", flush=True)
+
+    def _judged(self, task, cands: list[dict], cache: Path | None, skip: dict, stats: dict, write) -> None:
+        """The two-teacher candidates through the pairwise judges (skipped, logged, when a judge is not served)."""
+        miss = self.available()
+        if miss:
+            if self.config.on_unavailable == "error":
+                raise RuntimeError(f"PairExportStep {task.name}: {miss}")
+            stats["teachers_skipped"] = miss
+            print(f"[export] {task.name}: teacher pairs SKIPPED ({miss})", flush=True)
+            return
+        for p in self.judge_teachers(cands, cache, skip):
+            write(p)
 
 
 def _render_prompt(msgs: list[dict], max_chars: int) -> str:
@@ -308,24 +328,47 @@ def _render_prompt(msgs: list[dict], max_chars: int) -> str:
     return render_conversation(msgs, max_chars)
 
 
-def revise_summary(recs: list[Record]) -> dict:
-    """What ReviseStep did to a task's records: revisable / revised / failed by status, rounds, tokens per role."""
-    out: dict[str, Any] = {"records": len(recs), "kept": sum(r.keep for r in recs), "attempted": 0, "revised": 0,
-                           "status": {}, "tokens": {}}
+def _ihash(item_id: str) -> int:
+    return int.from_bytes(hashlib.blake2b(str(item_id).encode(), digest_size=8).digest(), "little")
+
+
+def dup_items(records) -> set[int]:
+    """Hashes of the item ids that occur in more than one record (8 bytes per item id: bounded memory)."""
+    seen: set[int] = set()
+    dup: set[int] = set()
+    for r in records:
+        h = _ihash(r.item_id or r.id)
+        (dup if h in seen else seen).add(h)
+    return dup
+
+
+def new_summary() -> dict:
+    return {"records": 0, "kept": 0, "attempted": 0, "revised": 0, "status": {}, "tokens": {}}
+
+
+def _summarize(out: dict, r: Record) -> None:
+    out["records"] += 1
+    out["kept"] += bool(r.keep)
+    rv = r.meta.get("revise")
+    if not rv:
+        return
+    out["attempted"] += 1
+    out["revised"] += bool(rv.get("revised"))
+    out["status"][rv.get("status")] = out["status"].get(rv.get("status"), 0) + 1
+    for role in ("revise_critique", "revise", "revise_check"):
+        d = r.usage.get(role)
+        if d:
+            t = out["tokens"].setdefault(role, {"prompt": 0, "completion": 0})
+            t["prompt"] += int(d.get("prompt", 0))
+            t["completion"] += int(d.get("completion", 0))
+
+
+def revise_summary(recs) -> dict:
+    """What ReviseStep did to a task's records: attempted / revised, status counts, tokens per role."""
+    out = new_summary()
     for r in recs:
-        rv = r.meta.get("revise")
-        if not rv:
-            continue
-        out["attempted"] += 1
-        out["revised"] += bool(rv.get("revised"))
-        out["status"][rv.get("status")] = out["status"].get(rv.get("status"), 0) + 1
-        for role in ("revise_critique", "revise", "revise_check"):
-            d = r.usage.get(role)
-            if d:
-                t = out["tokens"].setdefault(role, {"prompt": 0, "completion": 0})
-                t["prompt"] += int(d.get("prompt", 0))
-                t["completion"] += int(d.get("completion", 0))
+        _summarize(out, r)
     return out
 
 
-__all__ = ["PairExportStep", "PairExportStepConfig", "SOURCES", "EXCLUDE", "revise_summary"]
+__all__ = ["PairExportStep", "PairExportStepConfig", "SOURCES", "EXCLUDE", "revise_summary", "dup_items"]

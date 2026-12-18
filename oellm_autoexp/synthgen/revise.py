@@ -392,8 +392,11 @@ class ReviseStep(BaseStep):
         super().__init__(config)
         self.client = client                  # tests / probes: one JudgeClient double for every judge call
         self.teachers = dict(teachers or {})  # tests / probes: teacher name -> Teacher-like (async ask)
-        self.stats: dict = {}
-        self._clients: dict[str, Any] = {}
+        # cumulative over the applies of one step object (RecordStepsStep chunk > 0 applies it per chunk)
+        self.stats: dict = {"dropped": 0, "revisable": 0, "not_revisable": {}, "revised": 0, "failed": {},
+                            "tokens": {}}
+        self._clients: dict[str, Any] = {}    # judge clients (threads, loop-free): reused over record chunks
+        self._own: set[str] = set()            # teachers built here: their HTTP client lives in one event loop
 
     def validate(self) -> None:
         c = self.config
@@ -515,6 +518,7 @@ class ReviseStep(BaseStep):
 
             seed = task_seed(plan, task)
         self.teachers[name] = make_teacher(cfg, name, url, seed_salt=seed)
+        self._own.add(name)
         return self.teachers[name]
 
     def available(self, jobs: Sequence[_Job], plan, task) -> str:
@@ -558,13 +562,15 @@ class ReviseStep(BaseStep):
             job, reason = self.candidate(rec)
             if job is None:
                 why[reason] = why.get(reason, 0) + 1
-            elif c.max_records and len(jobs) >= c.max_records:
+            elif c.max_records and self.stats["revisable"] + len(jobs) >= c.max_records:
                 why["max_records"] = why.get("max_records", 0) + 1
             else:
                 jobs.append(job)
         dropped = sum(not r.keep for r in records)
-        self.stats = {"dropped": dropped, "revisable": len(jobs), "not_revisable": why, "revised": 0, "failed": {},
-                      "tokens": {}}
+        self.stats["dropped"] += dropped
+        self.stats["revisable"] += len(jobs)
+        for k, v in why.items():
+            self.stats["not_revisable"][k] = self.stats["not_revisable"].get(k, 0) + v
         name = getattr(task, "name", "?")
         if not jobs:
             print(f"[steps] {name}: revise: 0 / {dropped} dropped records revisable {why}", flush=True)
@@ -641,13 +647,14 @@ class ReviseStep(BaseStep):
             for j in jobs:
                 j.done = j.done or "failed"
         finally:
-            for t in self.teachers.values():
-                cl = getattr(getattr(t, "client", None), "aclose", None)
+            for name in sorted(self._own):    # built in this loop: closed and rebuilt by the next chunk's apply
+                cl = getattr(getattr(self.teachers.pop(name, None), "client", None), "aclose", None)
                 if cl is not None:
                     try:
                         await cl()
-                    except Exception:  # noqa: BLE001 - closing a test double / a dead connection
+                    except Exception:  # noqa: BLE001 - a dead connection
                         pass
+            self._own.clear()
 
     async def _critique(self, jobs: list[_Job], tpl) -> None:
         from oellm_autoexp.judges.content_safety import parse_json_object
