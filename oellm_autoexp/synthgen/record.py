@@ -6,6 +6,11 @@ One record per attempted item, kept or dropped (docs/nucleus_hybrid_posttraining
 
 Drop reasons are an enum, so statistics, gates and the export can be programmatic instead of string matching.
 An unknown legacy reason maps to ``DropReason.other`` and keeps its raw text in ``meta["drop_raw"]``.
+
+``rows`` of a DROPPED record (``keep: false``) are its rejected rows: what a post-generation step dropped, and since
+2026-12-18 what the ``traces/synth`` generators built before a check failed (``common.record``). Consumers train on
+kept records only; ``synthgen.revise.ReviseStep`` revises rejected rows and ``synthgen.pairs`` turns them into
+preference pairs (revise_and_pairs.md). Older records simply have none.
 """
 
 from __future__ import annotations

@@ -23,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def ensure_registrations() -> None:
-    from . import sources, steps  # noqa: F401
+    from . import pairs, revise, sources, steps  # noqa: F401
     from .generators import ensure_registrations as gens
 
     gens()
