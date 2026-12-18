@@ -197,6 +197,58 @@ class RecoveryGenerator(SessionFamilyGenerator):
         return recovery
 
 
+# ------------------------------------------------------------------------------------------------ family 6 / 7
+
+
+@dataclass(kw_only=True)
+class ExploreGeneratorConfig(SessionFamilyConfig):
+    """Context gathering in a large workspace (sessfam/explore.py, session_families.md §3.6). ``needle_max_files``:
+    a question needs a fact that occurs in at most that many files; ``max_calls_per_question``: more tool calls in
+    one turn drop the session (``search_budget``); ``samples``: solves per validated design, the kept one with the
+    fewest tool calls is selected (all count in the cost). Docs only: ``doc_corpus`` (jsonl glob, ``{"id",
+    "text"}``: FinePDFs-Edu documents) for the library folders, ``corpus_max_docs`` (index size), ``doc_max_chars``,
+    ``exclude_doc_ids`` (jsonl / txt glob of corpus ids that must not appear, e.g. held-out eval documents)."""
+
+    class_name: str = "ExploreCodeGenerator"
+    needle_max_files: int = 2
+    max_calls_per_question: int = 40
+    samples: int = 1
+    doc_corpus: str | None = None
+    corpus_max_docs: int = 200000
+    doc_max_chars: int = 12000
+    exclude_doc_ids: str | None = None
+
+
+@register
+class ExploreCodeGenerator(SessionFamilyGenerator):
+    config: ExploreGeneratorConfig
+
+    def module(self):
+        from ..sessfam import explore
+
+        return explore
+
+
+@dataclass(kw_only=True)
+class ExploreDocsGeneratorConfig(ExploreGeneratorConfig):
+    class_name: str = "ExploreDocsGenerator"
+
+
+@register
+class ExploreDocsGenerator(SessionFamilyGenerator):
+    config: ExploreDocsGeneratorConfig
+
+    @property
+    def stem(self) -> str:
+        return self.module().GEN_DOCS
+
+    def module(self):
+        from ..sessfam import explore
+
+        return explore
+
+
 SESSION_GENERATORS = {c.__name__: c for c in (DataTaskGenerator, SynthRepoGenerator, WebTaskGenerator,
-                                               ApiDomainGenerator, RecoveryGenerator)}
+                                               ApiDomainGenerator, RecoveryGenerator, ExploreCodeGenerator,
+                                               ExploreDocsGenerator)}
 _ = dataclasses

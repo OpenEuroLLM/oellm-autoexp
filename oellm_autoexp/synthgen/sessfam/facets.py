@@ -28,7 +28,7 @@ from .. import seeds
 from ..interface import ItemSourceInterface
 
 DEFAULT_TAXONOMY = "config/posttrain/synthgen/items/session_facets_v1.yaml"
-FAMILIES = ("data_task", "synth_repo", "web_task", "api_domain", "recovery")
+FAMILIES = ("data_task", "synth_repo", "web_task", "api_domain", "recovery", "explore_code", "explore_docs")
 
 
 @functools.lru_cache(maxsize=8)
@@ -97,6 +97,18 @@ def facet_item(tax: Mapping, family: str, seed: int, k: int, version: str = "v1"
                    service=_pick(rng("dom"), tax["api_domain"]["service_domains"]),
                    policies=sorted(rng("pol").sample(tax["api_domain"]["policies"], 2)),
                    plan=_pick(rng("plan"), f["plan_kinds"]), locale=_pick(rng("loc"), tax["api_domain"]["locales"]))
+    elif family in ("explore_code", "explore_docs"):
+        code = family == "explore_code"
+        dom, top = topic(tax, rng("topic"), "software_domains" if code and rng("sw").random() < 0.6 else "domains")
+        size = dict(_pick(rng("size"), f["sizes"]))
+        fac.update(domain=dom, topic=top, questions=sorted(rng("q").sample(f["question_kinds"], 4)),
+                   n_questions=_pick(rng("nq"), f["n_questions"]), min_files=int(size["min_files"]),
+                   target_files=str(size["target_files"]), reference_style=_pick(rng("ref"), f["reference_styles"]))
+        if code:
+            fac.update(project=_pick(rng("proj"), f["projects"]), stack=_pick(rng("stack"), f["stacks"]))
+        else:
+            fac.update(org=_pick(rng("org"), f["orgs"]), collection=_pick(rng("coll"), f["collections"]),
+                       library_docs=int(_pick(rng("lib"), f["library_docs"])))
     return {"id": f"sessfam/{family}/{version}/{seed}/{k}", "family": family, "facets": fac}
 
 

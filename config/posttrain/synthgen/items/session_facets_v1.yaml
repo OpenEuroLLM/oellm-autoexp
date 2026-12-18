@@ -189,3 +189,115 @@ recovery:
   bases: [designed, designed, mock]
   faults: [timeout, rate_limit, server_error, truncated_output, connection_reset, stale_read]
   plan_kinds: [none, none, plan_execute, plan_repair]
+
+# context gathering (session_families.md §3.6): the answers are in specific files of a large workspace
+explore_code:
+  projects:
+    - a web service with a REST API, background workers and a database layer
+    - a monorepo with a Python backend and a TypeScript frontend
+    - a data pipeline with scheduled ETL jobs, SQL transformations and data-quality checks
+    - an infrastructure repository (Terraform-style modules, Kubernetes manifests, deployment scripts)
+    - a command-line tool with plugins and a configuration system
+    - a mobile app backend with feature flags and an admin dashboard
+    - a machine-learning training codebase (configs, data loaders, model code, experiment scripts)
+    - an e-commerce platform split into services (orders, billing, inventory, notifications)
+    - an internal library used by several teams, with versioned releases and a changelog
+    - a game server with matchmaking, persistence and an anti-cheat module
+    - a scientific simulation package with input decks, solvers and post-processing scripts
+    - an embedded firmware project (C sources, board configs, build scripts, test harness)
+    - a static-site generator with themes, content folders and build plugins
+    - a microservice gateway with routing rules, rate limits and auth middleware
+  stacks:
+    - Python (packages, pytest, pyproject.toml, YAML configs)
+    - TypeScript / Node.js (src/, package.json, jest tests, .env files)
+    - Go (cmd/, internal/, go.mod, Makefile)
+    - Java / Kotlin (Gradle modules, application.yml, JUnit tests)
+    - Rust (crates, Cargo.toml, integration tests)
+    - Python + SQL + shell scripts
+    - TypeScript frontend + Python backend + Docker Compose
+    - C / C++ (CMake, headers, unit tests)
+    - YAML / HCL infrastructure + Bash and Python tooling
+    - Ruby on Rails style (app/, config/, db/migrate, spec/)
+  question_kinds:
+    - where a setting is configured and its current value
+    - which module or function implements a behaviour, and its default parameters
+    - what changed in a component in a recent release (changelog / migration notes)
+    - who owns a component or must review changes to it (CODEOWNERS / docs)
+    - which environment variable or feature flag controls a behaviour, and its default
+    - which version of a dependency is pinned, and why (comments / ADR)
+    - why an architecture decision was taken and when (ADR / design doc)
+    - which test covers a behaviour and what it asserts
+    - the schedule, timeout or retry policy of a job or client
+    - the API endpoint path for an action and its rate limit or auth requirement
+    - the database table / column behind a feature and its constraint
+    - which function replaces a deprecated one, and since which version
+    - the error code or message a component returns for a case
+    - which script or Make target builds / deploys a part, and with which flags
+  reference_styles:
+    - '"the config we changed last sprint", "the retry fix from the last release"'
+    - '"the module Jonas wrote", "the thing the on-call runbook mentions"'
+    - '"that flag product asked about", "the migration from last month"'
+    - "plain descriptions of the behaviour without names of files or modules"
+    - '"the decision we took about the cache", "the endpoint the mobile team uses"'
+  sizes:
+    - {min_files: 80, target_files: "120-160"}
+    - {min_files: 150, target_files: "200-300"}
+    - {min_files: 250, target_files: "300-450"}
+  n_questions: [2, 3, 3]
+
+explore_docs:
+  orgs:
+    - a mid-sized logistics company
+    - a municipal planning office
+    - a university research group
+    - a small architecture studio
+    - a non-profit food bank
+    - a hospital's quality and safety team
+    - a software startup's product team
+    - a school district office
+    - a regional bus operator
+    - a family-owned furniture manufacturer
+    - a museum's exhibitions team
+    - a law firm's operations team
+    - an energy cooperative
+    - a hotel group's revenue team
+    - a public library network
+    - a biotech lab's operations team
+    - a football club's administration
+    - a translation agency
+    - a city's parks department
+    - an online shop's customer service team
+  collections:
+    - meeting minutes, a decisions log and e-mail threads of the last two years
+    - quarterly reports, budget tables (CSV) and memos from management
+    - project specifications, weekly status reports and the e-mails around them
+    - a policy handbook, incident reports and their follow-up actions
+    - procurement files (requests for offers, offers from suppliers, approvals, contract summaries)
+    - HR and onboarding documents, team rosters and holiday plans (no sensitive personal data)
+    - grant applications, progress reports and reviewer comments
+    - event planning folders (venue offers, schedules, attendee lists, post-event reviews)
+    - product requirement documents, release notes and customer feedback exports
+    - maintenance logs, inspection reports and work orders
+  question_kinds:
+    - which document records a decision and who approved it
+    - what changed between two versions of a policy, plan or specification
+    - the current status of a project according to the latest report
+    - a figure (budget, headcount, volume) for one period, compared with another period
+    - who to contact or who is responsible for something according to the documents
+    - when a deadline was moved, to when, and why
+    - which supplier or option was chosen and at what price
+    - a fact that needs two documents together (a meeting mentions it, a table holds the number)
+    - the action items assigned to a person in a given meeting
+    - what a reference document in the library says about a topic
+  reference_styles:
+    - '"the report from last week", "the e-mail from finance about the budget"'
+    - '"the decision we took in spring", "the memo about the new rules"'
+    - '"what Anna sent around after the workshop", "the minutes from the kickoff"'
+    - "plain descriptions of the content without document titles or file names"
+    - '"the handout in the library", "the latest version of the plan"'
+  sizes:
+    - {min_files: 70, target_files: "100-140"}
+    - {min_files: 120, target_files: "160-240"}
+    - {min_files: 200, target_files: "250-380"}
+  library_docs: [20, 40, 80]
+  n_questions: [2, 3, 3]
