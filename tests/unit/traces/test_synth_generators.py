@@ -123,27 +123,134 @@ def test_nothink_generator_if_verification():
 
 def test_bridge_generator():
     de = "Wie kann ich im Winter zu Hause Energie sparen, ohne dass es in der Wohnung zu kalt wird?"
+    en_reason = ("The user asks how to save energy in winter. I will list a few practical tips such as lowering the "
+                 "heating at night and sealing the windows properly.")
+    de_reason = ("Der Benutzer fragt nach Energiesparen. Ich werde ein paar Tipps auf Deutsch geben, damit die "
+                 "Wohnung warm bleibt und die Heizkosten sinken, und das ist nicht schwer.")
+    de_answer = ("Sie können die Heizung nachts etwas herunterdrehen und die Fenster gut abdichten, damit die Wärme "
+                 "in der Wohnung bleibt.")
+    legacy = {"conditions": {"free": 1.0}, "free_hidden_note": 1.0}
 
     def fn(msgs, think, effort, key):
-        assert msgs[0]["role"] == "system" and "German" in msgs[0]["content"]
-        return ("Sie können die Heizung nachts etwas herunterdrehen und die Fenster gut abdichten, damit die "
-                "Wärme in der Wohnung bleibt.", "The user asks how to save energy in winter. I will list a few "
-                "practical tips such as lowering the heating at night and sealing the windows properly.")
+        assert msgs[0]["role"] == "system" and "German" in msgs[0]["content"]      # the hidden note
+        return de_answer, en_reason
 
-    recs = run(GENERATORS["bridge"](Fake(fn), None, [{"id": "b1", "prompt": de}]))
+    recs = run(GENERATORS["bridge"](Fake(fn), None, [{"id": "b1", "prompt": de}], **legacy))
     assert recs[0]["keep"], recs[0]["drop"]
     row = recs[0]["rows"][0]
     assert row["meta"]["format"] == "bridge" and row["meta"]["language"] == "de"
     assert [m["role"] for m in row["messages"]] == ["user", "assistant"]          # the note is not kept
+    assert row["meta"]["reasoning_lang"] == "en" and row["meta"]["instructed_reasoning_lang"] is None
+    assert row["meta"]["reasoning_condition"] == "free" and row["meta"]["hidden_note"] is True
 
     def bad(msgs, think, effort, key):
-        return ("You can lower the heating at night and seal the windows well, so the warmth stays inside.",
-                "Der Benutzer fragt nach Energiesparen. Ich werde ein paar Tipps auf Deutsch geben, damit die "
-                "Wohnung warm bleibt und die Heizkosten sinken.")
+        return ("You can lower the heating at night and seal the windows well, so the warmth stays inside.", de_reason)
 
-    recs = run(GENERATORS["bridge"](Fake(bad), None, [{"id": "b1", "prompt": de}]))
+    recs = run(GENERATORS["bridge"](Fake(bad), None, [{"id": "b1", "prompt": de}], **legacy))
     assert not recs[0]["keep"] and any(d.startswith("lang") for d in recs[0]["drop"])
-    assert any(d.startswith("reasoning_lang") for d in recs[0]["drop"])
+    # free: reasoning in the input language is allowed (and recorded)
+    recs = run(GENERATORS["bridge"](Fake(lambda *a: (de_answer, de_reason)), None, [{"id": "b1", "prompt": de}],
+                                    **legacy))
+    assert recs[0]["keep"], recs[0]["drop"]
+    assert recs[0]["rows"][0]["meta"]["reasoning_lang"] == "de"
+    # free: a third language is not
+    fr_reason = ("L'utilisateur demande comment économiser de l'énergie en hiver. Je vais donner quelques conseils "
+                 "pratiques pour que le logement reste chaud et que les coûts de chauffage baissent.")
+    recs = run(GENERATORS["bridge"](Fake(lambda *a: (de_answer, fr_reason)), None, [{"id": "b1", "prompt": de}],
+                                    **legacy))
+    assert not recs[0]["keep"] and "reasoning_lang:fr" in recs[0]["drop"]
+
+
+def test_bridge_instructed_conditions_and_retry():
+    from oellm_autoexp.hf_export.chat_template import apply_mode_flag, requested_mode
+    from oellm_autoexp.traces.synth import bridge
+
+    de = "Wie kann ich im Winter zu Hause Energie sparen, ohne dass es in der Wohnung zu kalt wird?"
+    de_answer = ("Sie können die Heizung nachts etwas herunterdrehen und die Fenster gut abdichten, damit die Wärme "
+                 "in der Wohnung bleibt.")
+    en_reason = ("The user asks how to save energy in winter. I will list a few practical tips such as lowering the "
+                 "heating at night and sealing the windows properly.")
+    de_reason = ("Der Benutzer fragt nach Energiesparen. Ich werde ein paar Tipps auf Deutsch geben, damit die "
+                 "Wohnung warm bleibt und die Heizkosten sinken, und das ist nicht schwer.")
+    seen = []
+
+    def stubborn_then_ok(msgs, think, effort, key):          # German reasoning first, English after the reminder
+        seen.append(msgs)
+        return (de_answer, en_reason if "Important:" in msgs[0]["content"] else de_reason)
+
+    pol = {"conditions": {"instr_en": 1.0}, "instr_system": 1.0}
+    recs = run(GENERATORS["bridge"](Fake(stubborn_then_ok), None, [{"id": "b2", "prompt": de}], **pol))
+    r = recs[0]
+    assert r["keep"], r["drop"]
+    row = r["rows"][0]
+    assert row["messages"][0]["role"] == "system" and "English" in row["messages"][0]["content"]
+    assert "Important:" not in row["messages"][0]["content"]                     # the reminder is teacher-only
+    assert row["meta"]["instructed_reasoning_lang"] == "en" and row["meta"]["reasoning_lang"] == "en"
+    assert r["meta"]["tries"] == 2 and len(seen) == 2
+    # the /think flag composes with the instruction (last line of the system turn)
+    flagged = apply_mode_flag(row["messages"], True)
+    assert requested_mode(flagged) is True and flagged[0]["content"].startswith(row["messages"][0]["content"])
+    # retries exhausted -> drop
+    recs = run(GENERATORS["bridge"](Fake(lambda *a: (de_answer, de_reason)), None, [{"id": "b2", "prompt": de}],
+                                    **pol, retries=0))
+    assert not recs[0]["keep"] and "reasoning_lang:de" in recs[0]["drop"]
+    # instructed other language = the input language, in the user message
+    pol2 = {"conditions": {"instr_other": 1.0}, "other_input": 1.0, "instr_system": 0.0}
+    recs = run(GENERATORS["bridge"](Fake(lambda *a: (de_answer, de_reason)), None, [{"id": "b3", "prompt": de}],
+                                    **pol2))
+    assert recs[0]["keep"], recs[0]["drop"]
+    row = recs[0]["rows"][0]
+    assert [m["role"] for m in row["messages"]] == ["user", "assistant"] and "German" in row["messages"][0]["content"]
+    assert row["meta"]["instructed_reasoning_lang"] == "de" and row["meta"]["instruction_placement"] == "user"
+    recs = run(GENERATORS["bridge"](Fake(lambda *a: (de_answer, en_reason)), None, [{"id": "b3", "prompt": de}],
+                                    **pol2, retries=0))
+    assert not recs[0]["keep"] and "reasoning_lang:en" in recs[0]["drop"]
+    # no_think flag: preset "/no_think" after the instruction, no reasoning, answer language checked
+    calls = []
+
+    def nothink(msgs, think, effort, key):
+        calls.append(think)
+        return de_answer, ""
+
+    recs = run(GENERATORS["bridge"](Fake(nothink), None, [{"id": "b4", "prompt": de}],
+                                    conditions={"nothink_flag": 1.0}))
+    assert recs[0]["keep"], recs[0]["drop"]
+    row = recs[0]["rows"][0]
+    assert calls == [False] and requested_mode(row["messages"]) is False
+    assert row["meta"]["reasoning_lang"] is None and row["meta"]["thinking_level"] == "no_think"
+    # shares: every condition occurs, deterministic per (item, seed)
+    plans = [bridge.plan_condition(f"i{k}", "pl", 1) for k in range(400)]
+    assert plans == [bridge.plan_condition(f"i{k}", "pl", 1) for k in range(400)]
+    got = {c: sum(p["condition"] == c for p in plans) for c in bridge.CONDITIONS}
+    assert all(v > 0 for v in got.values()) and 150 < got["free"] < 250, got
+    others = [p["instructed"] for p in plans if p["condition"] == "instr_other"]
+    assert "pl" in others and set(others) - {"pl"} <= set(bridge.OTHER_LANGS)
+    assert not {"hr", "mt", "no", "sk"} & set(bridge.OTHER_LANGS)
+
+
+def test_langcheck_confusable_groups():
+    from oellm_autoexp.traces.synth import langcheck
+
+    no = "Hei, jeg trenger litt hjelp igjen. Hva gjør jeg nå? Det blir mye arbeid, og jeg vet ikke hvordan jeg fikser det."
+    da = "Hej, jeg har brug for lidt hjælp igen. Hvad gør jeg nu? Det bliver meget arbejde, og jeg ved ikke hvordan."
+    sk = "Dobrý deň, potrebujem pomoc. Som veľmi unavený a neviem, ako to mám urobiť, keď to nie je jasné."
+    cs = "Dobrý den, potřebuji pomoc. Jsem velmi unavený a nevím, jak to mám udělat, když to není jasné."
+    hr = "Bok, trebam pomoć oko ovoga. Što mislite, kako ću to riješiti? Također me zanima koliko će to koštati."
+    sl = "Živjo, prosim za pomoč. Kaj mislite, kako bi to lahko rešil? Zelo me zanima tudi, koliko bo to stalo."
+    mt = "Dan il-perċentwali hawn taħt ġejjin minn stħarriġ żgħir fost l-istudenti tal-università għal din is-sena."
+    assert langcheck.refine(no, "no") == "no" and langcheck.refine(da, "no") == "da"
+    assert langcheck.refine(sk, "sk") == "sk" and langcheck.refine(cs, "sk") == "cs"
+    assert langcheck.refine(hr, "hr") == "hr" and langcheck.refine(sl, "hr") == "sl"
+    assert langcheck.refine(mt, "mt") == "mt" and langcheck.refine("Hello there friend", "mt") is None
+
+    class Judge(Fake):
+        pass
+
+    j = Judge(lambda msgs, think, effort, key: ("no", ""))
+    v = run(langcheck.check_lang("Ja ja det er fint og bra og godt", "no", judge=j))
+    assert v[0] in ("ok", "wrong")
+    assert run(langcheck.check_lang(da, "no"))[0] == "wrong"
+    assert run(langcheck.check_lang(no, "no"))[0] == "ok"
 
 
 def test_mtif_plan_and_conversation():
