@@ -95,6 +95,41 @@ teachers:
       est_tok_s_per_node: 2500      # [est.] decode, batch ~256/node, 16B active
       licence: MIT
 
+  - name: mistral5flash                 # SECOND generation teacher + cross-family judge (2026-12-18, teacher_mistral5flash.md)
+    model: teacher
+    base_urls: []
+    repo: mistralai/NemoChonk-Flash-422B-A24B-Preview      # "Mistral 5 Flash Preview", released 2026-12-17
+    revision: 418b84aa0a1f4c912fe220f544f515a44b259389
+    engine: Mistral's vLLM fork github.com/mistral/Mistral5-NemoChonk-Preview @ 16916ca8d (precompiled kernels of upstream 5443de9e9)
+    # card: temperature 1.0, top_p 1.0, min_p 0.005 (top_p 0.95 "increases the chance of endless generations").
+    # reasoning_effort: Mistral accepts low | high (card default) | max only; the server default when omitted is low.
+    # Values here are OUR levels, mapped by traces/mistral.py EFFORT_MAP: low -> low, medium -> high, high -> max.
+    # There is no thinking-off mode: think-off requests (chat_template_kwargs thinking=false) are sent as low.
+    sampling: {temperature: 1.0, top_p: 1.0, min_p: 0.005, max_tokens: 32768}
+    extra_body: {reasoning_effort: medium}            # = Mistral "high"
+    send_reasoning: false           # the mistral-common request has no field for earlier reasoning
+    message_format: mistral         # no chat_template_kwargs (HTTP 400), 9-char tool-call ids, [THINK] fallback
+    max_concurrency: 512
+    cost: 1.3                       # [est.] 24.1B active vs DS 16B decode; 3-token MTP
+    serve:
+      weights: NemoChonk-Flash-422B-A24B-Preview
+      engine: mistral               # pool_teacher.py SETUP key -> scripts/korbi/vllm/setup_vllm_mistral.sh
+      spec: mtp3                    # the checkpoint's own 3-token MTP head (pool_teacher --spec mtp3)
+      mn5_nodes: 2                  # 258.3 GB (BF16 trunk + MXFP4 routed experts): 64.6 GB/GPU on 4 GPUs > 64 GB
+      jupiter_nodes: 1              # TP4 on 4x GH200 96 GB: 64.6 GB weights + ~20 GB KV per GPU
+      # Mistral validated TENSOR parallelism only (fork README "Known limitations": DP / EP / DCP not validated).
+      # MN5: TP8 over the 2 nodes (the README's 8x H100 layout). alt: tppp (TP4 x PP2) -- no MTP with PP.
+      layout: {tensor_parallel_size: 8}
+      args: >-
+        --tokenizer-mode mistral --config-format mistral --load-format mistral
+        --reasoning-parser mistral --tool-call-parser mistral --enable-auto-tool-choice
+        --language-model-only --max-model-len 65536 --gpu-memory-utilization 0.90
+        --cpu-distributed-timeout-seconds 5400 --distributed-timeout-seconds 3600
+      env: {VLLM_ENGINE_READY_TIMEOUT_S: "3600", PYTORCH_CUDA_ALLOC_CONF: "expandable_segments:True",
+            VLLM_HANDSHAKE_TIMEOUT_MINS: "45"}
+      est_tok_s_per_node: 2000      # [est.] to be measured (teacher_bench_mistral5flash_mn5.yaml)
+      licence: "Mistral 5 Ecosystem Open-Weight License (modified MIT; MaaS or > US$1B revenue needs a commercial licence; outputs unrestricted) -> ok_attribution"
+
   - name: glm53
     model: teacher
     base_urls: []
