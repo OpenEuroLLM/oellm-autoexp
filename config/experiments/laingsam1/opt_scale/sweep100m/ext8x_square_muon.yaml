@@ -1,0 +1,440 @@
+# @package _global_
+#
+# sweep100m/ext8x_square_muon.yaml : 100M, Muon, 8x budget (160 tokens per active parameter).
+#
+# PURPOSE (2026-12-18). Sam's rule for a finished grid: the best cell of every grid (optimizer x batch size x budget)
+# must have all 8 cells of the 3 x 3 square around it scored: learning rate one factor-2 step either side, beta /
+# momentum one lattice step either side (lattice 0.8, 0.9, 0.95, 0.975, 0.9875), diagonals included. Until now only
+# the 4 cells sharing an edge with the best ("cross") were filled; ext8x_cross_*.yaml (9 Dec) did that. This file
+# adds the 8 cells of the 8x squares that are still missing for Muon and that can be continued from a finished
+# 4x run. Chosen from tables/all_runs.csv of the results repo as rebuilt 18 Dec 12:20 (1,049 rows).
+#
+# HOW EACH CELL RUNS. Nothing of the first 4x is repeated. stable8x links the 4x branch-point checkpoint of the
+# original stable run (step 6168 x 256 / batch) into its own folder and trains on at constant learning rate to the
+# 8x branch point; cooldown8x loads that and decays to the end; score8x scores on the fixed validation set.
+# All 4x source checkpoints were checked present on 18 Dec, and none of these cells has an 8x folder yet.
+# Everything except the header and the settings list is identical to ext8x_cross_muon.yaml.
+#
+# Job index = setting_i x 3 + stage_i      (8 settings x 3 = 24 jobs)
+#   stage_i  : 0 stable8x (6168 -> 12336 at batch 256), 1 cooldown8x (12336 -> 15420), 2 score8x
+#   (steps scale with 256 / batch: batch 128 doubles them, batch 512 halves them)
+#   "edge" = shares an edge with the best cell, "corner" = diagonal to it.
+#   setting 0: batch 128, lr 1.e-3, mom 0.975   (jobs 0-2)   edge of best lr 1e-3, mom 0.95 (1.9767), ~72 GPU-h
+#   setting 1: batch 128, lr 2.e-3, mom 0.975   (jobs 3-5)   corner of best lr 1e-3, mom 0.95 (1.9767), ~72 GPU-h
+#   setting 2: batch 256, lr 1.e-3, mom 0.975   (jobs 6-8)   corner of best lr 2e-3, mom 0.95 (1.9652), ~67 GPU-h
+#   setting 3: batch 256, lr 4.e-3, mom 0.975   (jobs 9-11)   corner of best lr 2e-3, mom 0.95 (1.9652), ~67 GPU-h
+#   setting 4: batch 512, lr 2.e-3, mom 0.8   (jobs 12-14)   corner of best lr 4e-3, mom 0.9 (1.9693), ~64 GPU-h
+#   setting 5: batch 512, lr 2.e-3, mom 0.95   (jobs 15-17)   corner of best lr 4e-3, mom 0.9 (1.9693), ~64 GPU-h
+#   setting 6: batch 512, lr 8.e-3, mom 0.8   (jobs 18-20)   corner of best lr 4e-3, mom 0.9 (1.9693), ~64 GPU-h
+#   setting 7: batch 512, lr 8.e-3, mom 0.95   (jobs 21-23)   corner of best lr 4e-3, mom 0.9 (1.9693), ~64 GPU-h
+# Cost: about 534 GPU-h for the file (1 node = 4 GPUs per job), at the step times measured 12-18 Dec:
+#   batch 128 3.41 s/step, batch 256 6.32 s/step, batch 512 12.1 s/step. These are the slow post-8-Dec speeds; at the November speed
+#   it would be about a third less.
+#
+# TIME LIMIT. At batch 128 the stable8x job needs 12,336 steps, about 11.7 h at the current speed, against the 12 h
+#   job limit. If it times out, the monitor resubmits it and it resumes from its latest checkpoint (auto_restart).
+#   This needs the monitor alive.
+#
+# Not in this file: batch 128, lr 5e-4, mom 0.9 and mom 0.975 belong to the batch 128 square too, but that
+#   setting was never trained at any budget, so there is no 4x checkpoint to continue. They are trained from scratch
+#   by square_fill_muon.yaml and taken to 8x by ext8x_square_muon_scratch.yaml.
+#
+# MONITOR. Keep the tmux session alive: the monitor submits cooldown8x when stable8x has written its last checkpoint,
+#   and score8x after the cooldown. After a login-node reboot restart it with
+#   python scripts/monitor_autoexp.py --session <id>   (the id is the newest folder under monitor_state/).
+#   If Slurm does not answer while the monitor submits a job, the monitor writes that job off and does not retry:
+#   count the jobs. Expected right after submission: 8 pending jobs, all ending in stable8x.
+#
+# Submit (two steps; add  --dry-run  to the second line to see the plan first):
+#   tmux new -s x8s_100_muon
+#   cd /e/scratch/e-aif-2026sc04-211/users/slaing/oellm-autoexp && source /e/scratch/e-aif-2026sc04-211/users/slaing/venvs/autoexp/bin/activate && python scripts/run_autoexp.py --config-name experiments/laingsam1/opt_scale/sweep100m/ext8x_square_muon
+# Written by make_x8square100.py (one-off, not in the repo) from ext8x_cross_muon.yaml.
+
+defaults:
+  - /backend: megatron_torchrun_localaddr
+  - /container: jupiter
+  - /slurm: jupiter
+  - /job: auto_restart   # monitor resubmits on time limit / crash (resumes from latest ckpt)
+  - /sweep: none
+  - /backend/megatron: base
+  - _self_
+
+index: 0
+stage: stable
+
+container:
+  image: /e/project1/e-sta-openeurollm/container/MegatronTraining-JUPITER-te218-fa3_aarch64_202608280932.sif
+  python: /opt/venv/bin/python
+  env:
+    PYTHONPATH: "${backend.aux.pyext_dir}:${backend.aux.megatron_dir}:."
+    WANDB_MODE: offline
+
+job:
+  # e.g. hyb100m_sweep_muon_lr0.001_mom0.95_bs256_cooldown2x  (= wandb run name = output dir name)
+  # model _ "sweep" _ optimizer _ learning rate _ mom _ batch size _ stage
+  name: "hyb100m_sweep_${backend.aux.opt}_lr${backend.megatron.lr}_mom${backend.aux.mom}_bs${backend.aux.gbs}_${stage}"
+  base_output_dir: "${backend.aux.base}/experiments/opt_scale/hyb100m_sweep/${job.name}"
+  log_path: ${slurm.sbatch.error}
+  # = config/job/auto_restart.yaml, but every restart is capped (MaxAttemptsCondition: at most
+  # 3 submissions per job; the stable job needs 2 because of the 12 h limit) so a reproducible
+  # crash/NaN can't loop forever, and without its "inactivity" event (broken in loop code).
+  # Restart rules as sweep250m (capped at 3 submissions per job). No clean-stop rule: the clean
+  # stop is switched off here (see the header).
+  log_events:
+    - name: finished_training
+      pattern: "[after training is done]"
+      pattern_type: substring
+      action: {class_name: FinishAction, reason: "Training finished"}
+    - name: error
+      pattern: "Exited with exit code 1"
+      pattern_type: substring
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "exit code 1"}
+    - name: time_limit
+      pattern: "DUE TO TIME LIMIT"
+      pattern_type: substring
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "time limit"}
+    - name: bus_error
+      pattern: "Unexpected bus error encountered in worker."
+      pattern_type: substring
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "bus error"}
+    - name: nan_loss
+      pattern: "message='found NaN in local forward loss calculation"
+      pattern_type: substring
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "NaN loss"}
+    - name: connection_failure
+      pattern: "Application launch failed: Communication connection failure"
+      pattern_type: substring
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "connection failure"}
+    - name: host_oom   # data-loader worker / process killed by the kernel OOM killer
+      pattern: "DataLoader worker .* (is killed by signal|exited unexpectedly)|Signal 9 \\(SIGKILL\\)"
+      pattern_type: regex
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "host OOM"}
+    - name: segmentation_fault
+      pattern: "Fatal Python error: Segmentation fault"
+      pattern_type: substring
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "segfault"}
+  state_events:
+    - name: failed
+      transition: ["RUNNING", "FAILED"]
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "job failed"}
+    - name: cancelled
+      transition: ["RUNNING", "CANCELLED"]
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "job cancelled"}
+    - name: node_fail   # the grid had no rule for this: one 250M cooldown stayed dead after NODE_FAIL
+      transition: ["RUNNING", "NODE_FAIL"]
+      condition: {class_name: MaxAttemptsCondition, max_attempts: 3}
+      action: {class_name: RestartAction, reason: "node failure"}
+
+backend:
+  aux:
+    # Per-user root for Megatron checkout, pyext, logs, outputs, index cache (default = Sam's).
+    # Others: export OPT_SCALE_BASE=/e/scratch/<project>/users/<you>  (see opt_scale/README.md)
+    base: ${oc.env:OPT_SCALE_BASE,/e/scratch/e-aif-2026sc04-211/users/slaing}
+    opt: muon
+    # --- swept (see the sweep block) ---
+    gbs: 256           # global batch size (sequences of 4096 tokens)
+    beta: 0.95         # AdamW: beta1 = beta2
+    mom: 0.95          # Muon / muown_classical: momentum
+    # Stage, in steps AT GBS 256 (scaled by 256/gbs below, so every batch size sees the same
+    # tokens): branch256 = step the cooldown starts from, end256 = last step.
+    # stable: 6168 / 6168 (no cooldown); 1x: 1542 -> 1928; 2x: 3084 -> 3855; 4x: 6168 -> 7710.
+    branch256: 6168
+    end256: 6168
+    # Warmup: linear from 0 over N tokens, N = the model's active parameter count without the
+    # embedding (the N of the 20N / 40N / 80N budgets), so 5 % of the 1x budget at every model
+    # size (rule of Porian et al. 2024, arXiv:2406.19146), and at least 50 steps.
+    # 100M model: 193 / 96 / 50 steps at batch 128 / 256 / 512.
+    warmup_tokens: 101061472
+    warmup_min_steps: 50
+    # --- derived (do not set) ---
+    start_iter: "${oc.eval:'round(${backend.aux.branch256} * 256 / ${backend.aux.gbs})'}"
+    megatron_dir: ${backend.aux.base}/NVIDIA-Megatron-LM-hybrid
+    pyext_dir: ${backend.aux.base}/pyext
+    repo_dir: ${oc.env:OPT_SCALE_REPO,${backend.aux.base}/oellm-autoexp}
+    arch_args: >-
+      --hybrid-layer-pattern LELELE*ELELELE*ELELELE*ELELELE*E
+      --linear-beta-adam
+      --liger-fused-linear-cross-entropy --liger-fused-linear-cross-entropy-chunk-size 8192
+    # Batched Muon step: same-shape matrices (e.g. the 96 experts of a layer) are stacked and
+    # orthogonalized in one batched call instead of one by one. Same per-matrix maths (up to
+    # floating-point summation order), far fewer GPU calls: this is what makes muown_classical
+    # as fast as AdamW (on by default there; off by default for Muon, also in the team configs).
+    # Checked in smoke_test/16_muon_batched_check.yaml. Not in the autoexp schema -> raw flag.
+    opt_args: "--muon-batched-step"
+
+    # The grid's stable run this setting continues (read only).
+    src_ckpt: "${backend.aux.base}/experiments/opt_scale/hyb100m_sweep/hyb100m_sweep_${backend.aux.opt}_lr${backend.megatron.lr}_mom${backend.aux.mom}_bs${backend.aux.gbs}_stable/ckpt"
+    src_iter: "${oc.eval:'round(6168 * 256 / ${backend.aux.gbs})'}"
+    seed_cmd: ""       # stable8x: link the original final checkpoint into its own ckpt/ once
+
+  launcher_script: "${backend.aux.megatron_dir}/pretrain_hybrid.py ${backend.aux.arch_args} ${backend.aux.opt_args}"
+
+  data_integrity_check: false   # MUST stay off (see smoke_test/01_single_node.yaml)
+
+  env:
+    PYTHONPATH: "${backend.aux.pyext_dir}:${backend.aux.megatron_dir}:."
+    TOKENIZERS_PARALLELISM: "false"
+    HF_HUB_OFFLINE: "1"
+    TRITON_CACHE_DIR: /tmp/triton_cache
+    FLA_TENSOR_CACHE_SIZE: "64"
+
+  megatron:
+    # --- model: identical to smoke_test/06_hybrid100m_team_arch.yaml ---
+    is_hybrid_model: true
+    spec: [megatron.core.models.hybrid.hybrid_layer_specs, hybrid_stack_spec]
+    num_layers: null
+    hidden_size: 640
+    ffn_hidden_size: 1920
+    num_attention_heads: 10
+    group_query_attention: true
+    num_query_groups: 2
+    kv_channels: 128
+    untie_embeddings_and_output_weights: false
+    init_method_std: 0.02
+    swiglu: true
+    add_bias_linear: false
+    normalization: RMSNorm
+    norm_epsilon: 1.0e-6
+    layernorm_zero_centered_gamma: true
+    qk_layernorm: true
+    attention_output_gate: true
+    attention_softmax_in_fp32: true
+    attention_dropout: 0.0
+    hidden_dropout: 0.0
+    bf16: true
+    use_flash_attn: true
+
+    position_embedding_type: rope
+    rotary_base: 10000000
+    rotary_percent: 0.25
+    rotary_interleaved: true
+
+    experimental_attention_variant: gated_delta_net
+    linear_conv_kernel_dim: 4
+    linear_key_head_dim: 64
+    linear_value_head_dim: 64
+    linear_num_key_heads: 10
+    linear_num_value_heads: 20
+
+    num_experts: 96
+    moe_ffn_hidden_size: 320
+    moe_shared_expert_intermediate_size: 320
+    moe_shared_expert_gate: true
+    moe_router_topk: 4
+    moe_grouped_gemm: true
+    moe_permute_fusion: true
+    moe_router_dtype: fp32
+    moe_router_fusion: true
+    moe_router_load_balancing_type: seq_aux_loss
+    moe_aux_loss_coeff: 1.0e-4
+    moe_router_score_function: sigmoid
+    moe_router_enable_expert_bias: true
+    moe_router_bias_update_rate: 1.0e-3
+    moe_router_force_load_balancing: false
+    mtp_num_layers: null
+
+    moe_token_dispatcher_type: alltoall
+    expert_model_parallel_size: 1
+    tensor_model_parallel_size: 1
+    pipeline_model_parallel_size: 1
+    context_parallel_size: 1
+    sequence_parallel: false
+    use_distributed_optimizer: true
+    overlap_grad_reduce: true
+    overlap_param_gather: true
+    distributed_timeout_minutes: 120   # rank 0 builds a new sample index per budget
+
+    cross_entropy_loss_fusion: false
+    cross_entropy_fusion_impl: native
+    masked_softmax_fusion: true
+    bias_swiglu_fusion: false
+    apply_rope_fusion: true
+    gradient_accumulation_fusion: true
+    check_for_nan_in_loss_and_grad: true
+    manual_gc: true
+    manual_gc_interval: 100
+
+    # --- data: v8ml (as 04-06) ---
+    data_path: null
+    data_args_path: "${backend.aux.repo_dir}/config/experiments/laingsam1/opt_scale/data/datamix_v8ml_flagfull_jsc.txt"
+    split: "99,1,0"
+    data_cache_path: ${oc.env:OPT_SCALE_CACHE,${backend.aux.base}/cache/megatron_index}
+    tokenizer_type: HuggingFaceTokenizer
+    tokenizer_model: /e/data1/datasets/playground/mmlaion/oellm_testing/tokenizers/tokenizer-256k-agent
+    num_workers: 2
+    # Megatron's default (true) makes every one of the 522 datasets cache a 4096 x 4096 attention
+    # mask in every data-reading process (~9 GB per process and split) and ships 16 masks per
+    # micro-batch to the GPU: this filled the host RAM in hyb100m/11. The model masks causally
+    # itself; Swagatam's reference config sets false.
+    create_attention_mask_in_dataloader: false
+    mmap_bin_files: false         # plain reads instead of mmap on GPFS (team setting)
+    # 262144 embedding rows, as Swagatam's and Korbinian's configs (the tokenizer file lists one
+    # extra added token, so Megatron would otherwise round up to 262272 = 128 unused rows)
+    padded_vocab_size: 262144
+
+    seq_length: 4096
+    max_position_embeddings: 4096
+    micro_batch_size: 16         # with Liger (test 12: 91% GPU memory, 2.5x faster than 4)
+    global_batch_size: ${backend.aux.gbs}
+    # all step counts scale with 256/gbs -> same tokens at every batch size (see backend.aux)
+    train_iters: "${oc.eval:'round(${backend.aux.end256} * 256 / ${backend.aux.gbs})'}"
+    exit_interval: null
+
+    # --- schedule: WSD, shared 40-step warmup, linear cooldown to 0 ---
+    lr: 1.e-3                  # swept; SAME grid as AdamW: with scale 0.2 x sqrt(max(m, n)) Muon's
+    # update size matches AdamW's, so one lr scale serves both (Moonlight convention; the LUMI
+    # lr / batch grids used the same lrs for both). hyb100m/11 ran Muon at 5e-3 (the LUMI value
+    # for batch 4096).
+    # Muon = LUMI settings otherwise; momentum swept. The Adam part (embeddings, router, norms)
+    # keeps beta1 = beta2 = 0.95.
+    optimizer: muon
+    muon_momentum: ${backend.aux.mom}
+    muon_nesterov: true
+    muon_scale_mode: spectral
+    muon_coefficient_type: polar_express
+    muon_fp32_matmul_prec: medium
+    muon_num_ns_steps: 5
+    muon_tp_mode: blockwise
+    muon_split_qkv: true
+    muon_extra_scale_factor: 0.2
+    muon_scalar_optimizer: adam
+    min_lr: 0.0
+    lr_warmup_iters: "${oc.eval:'max(${backend.aux.warmup_min_steps}, round(${backend.aux.warmup_tokens} / (${backend.aux.gbs} * ${backend.megatron.seq_length})))'}"   # see backend.aux.warmup_tokens
+    lr_decay_style: WSD
+    lr_wsd_decay_style: linear
+    lr_wsd_decay_iters: "${oc.eval:'round(${backend.aux.end256} * 256 / ${backend.aux.gbs}) - round(${backend.aux.branch256} * 256 / ${backend.aux.gbs})'}"   # stable: 0
+    clip_grad: 1.0
+    weight_decay: 0.1
+    adam_beta1: 0.95
+    adam_beta2: 0.95
+
+    # Every 252M tokens (240 steps at gbs 256), 2560 sequences = 10.5M tokens per eval, at every
+    # batch size -> identical validation samples and eval points (in tokens) across batch sizes,
+    # one validation index per budget shared by all of them. Plus a final eval in every job.
+    eval_interval: "${oc.eval:'240 * 256 // ${backend.aux.gbs}'}"
+    eval_iters: "${oc.eval:'10 * 256 // ${backend.aux.gbs}'}"
+    log_interval: 1
+    log_throughput: true
+
+    save: "${job.base_output_dir}/ckpt"
+    load: "${job.base_output_dir}/ckpt"
+    # Permanent checkpoints only at the cooldown branch points (+ the final step, saved
+    # automatically); crash recovery from ONE rolling "non-persistent" checkpoint every ~40 min
+    # in ckpt/non_persistent (Megatron loads whichever is newer).
+    save_interval: 100000
+    save_retain_interval: null
+    save_extra_steps:                      # 1x / 2x branch points (4x branch = final step)
+      - "${oc.eval:'round(1542 * 256 / ${backend.aux.gbs})'}"
+      - "${oc.eval:'round(3084 * 256 / ${backend.aux.gbs})'}"
+    non_persistent_save_interval: "${oc.eval:'round(514 * 256 / ${backend.aux.gbs})'}"
+    non_persistent_ckpt_type: global
+    exit_duration_in_mins: null            # no clean stop (see the header); 12 h limit -> resubmit
+    log_memory_to_tensorboard: true
+    log_params_norm: true
+    # Per-layer MoE metrics as on LUMI (aux loss, router scores, expert utilisation, expert
+    # viability). NOT moe_masked_layer_validation: it draws 8 extra validation batches per eval
+    # that Megatron does not size the validation set for (dataloader 'single' -> runs out at
+    # ~eval 14, crash), and costs ~17x a normal eval (one pass per masked MoE layer).
+    moe_per_layer_logging: true
+    moe_expert_viability_metrics: true
+    ckpt_format: torch_dist
+    tensorboard_dir: "${job.base_output_dir}/tensorboard"
+    wandb_project: optimizer_scaling_laws
+    wandb_entity: openeurollm-project   # as on LUMI; offline here, applies when you wandb sync
+
+slurm:
+  # = config/slurm/jupiter.yaml launcher_cmd, prefixed with the background memory sampler of
+  # smoke_test/12 (CPU / HBM per NUMA node, file vs anon pages, 30 largest processes; every 60 s).
+  launcher_cmd: "\
+    mkdir -p ${job.base_output_dir} ; ${backend.aux.seed_cmd} ( while true ; do date +%T ; grep -h -e MemFree -e FilePages -e AnonPages /sys/devices/system/node/node*/meminfo ; grep -e MemAvailable -e Cached /proc/meminfo ; ps -u $USER -o rss=,pid=,comm= --sort=-rss | head -30 ; sleep 60 ; done >> ${job.base_output_dir}/node_mem_$SLURM_JOB_ID.log 2>&1 & ) ;\\\n \
+    export LOCAL_ADDR=$(nslookup $(hostname) | grep \"Address: \" | sed \"s/Address: //\" | tail) ;\\\n \
+    ${oc.select:container.runtime,apptainer} exec \
+    ${oc.join:' ',${oc.mapkeyvaltmpl:'--env %k=%v \\\n',${backend.env}}} \
+    --writable-tmpfs --nv ${oc.join:' ',${oc.maptmpl:'--bind % \\\n',${container.bind}}} ${oc.select:container.image,container.sif} \\\n"
+  env:
+    CUDA_DEVICE_MAX_CONNECTIONS: "8"
+    # wandb.init reads WANDB_TAGS (comma-separated, no spaces). Must be in slurm.env (-> `export`
+    # in job.sbatch, inherited by the container); container.env is not rendered on JUPITER and
+    # backend.env goes through `apptainer --env`, which would split the value at the commas.
+    # All Megatron args are also logged as the wandb run config (filterable there anyway).
+    WANDB_TAGS: "jupiter,sweep,ext8x,hybrid_gdn_moe,hyb100m,wsd,${backend.aux.opt},${stage},lr=${backend.megatron.lr},mom=${backend.aux.mom},wd=${backend.megatron.weight_decay},gbs=${backend.aux.gbs},nodes=${slurm.sbatch.nodes}"
+  sbatch:
+    nodes: 1
+    account: ${oc.env:OPT_SCALE_ACCOUNT,e-aif-2026sc04-211}   # override: see opt_scale/README.md
+    partition: booster
+    time: "12:00:00"           # stable (JUPITER max = 12 h); others override
+    output: "${backend.aux.base}/logs/${job.name}-%j.out"
+    error: "${backend.aux.base}/logs/${job.name}-%j.err"
+
+sweep:
+  type: product
+  groups:
+    # setting: batch size, learning rate, mom
+    - type: list
+      configs:
+        - {backend.aux.gbs: 128, backend.megatron.lr: 1.e-3, backend.aux.mom: 0.975}
+        - {backend.aux.gbs: 128, backend.megatron.lr: 2.e-3, backend.aux.mom: 0.975}
+        - {backend.aux.gbs: 256, backend.megatron.lr: 1.e-3, backend.aux.mom: 0.975}
+        - {backend.aux.gbs: 256, backend.megatron.lr: 4.e-3, backend.aux.mom: 0.975}
+        - {backend.aux.gbs: 512, backend.megatron.lr: 2.e-3, backend.aux.mom: 0.8}
+        - {backend.aux.gbs: 512, backend.megatron.lr: 2.e-3, backend.aux.mom: 0.95}
+        - {backend.aux.gbs: 512, backend.megatron.lr: 8.e-3, backend.aux.mom: 0.8}
+        - {backend.aux.gbs: 512, backend.megatron.lr: 8.e-3, backend.aux.mom: 0.95}
+    # stage: extended stable run, 8x cooldown, scoring
+    - type: list
+      configs:
+        # continues the grid's stable run (constant lr) from its final step to step 12336 (batch 256)
+        - stage: stable8x
+          backend.aux.branch256: 12336
+          backend.aux.end256: 12336
+          backend.aux.seed_cmd: "mkdir -p \\${job.base_output_dir}/ckpt ; [ -e \\${job.base_output_dir}/ckpt/latest_checkpointed_iteration.txt ] || { ln -sfn \\${backend.aux.src_ckpt}/iter_\\${oc.eval:'str(\\${backend.aux.src_iter}).zfill(7)'} \\${job.base_output_dir}/ckpt/iter_\\${oc.eval:'str(\\${backend.aux.src_iter}).zfill(7)'} && echo \\${backend.aux.src_iter} > \\${job.base_output_dir}/ckpt/latest_checkpointed_iteration.txt ; } ;"
+          backend.megatron.dataloader_type: single   # in order: no data reread (see the header)
+          backend.megatron.override_opt_param_scheduler: true   # train_iters differs from the checkpoint
+          backend.megatron.save_extra_steps: []
+          job.start_condition:
+            class_name: FileExistsCondition
+            path: "\\${backend.aux.src_ckpt}/iter_\\${oc.eval:'str(\\${backend.aux.src_iter}).zfill(7)'}/.metadata"
+        - stage: cooldown8x
+          backend.aux.branch256: 12336
+          backend.aux.end256: 15420
+          backend.megatron.dataloader_type: single
+          backend.megatron.save_extra_steps: []
+          backend.megatron.non_persistent_save_interval: null   # restarts from its branch point
+          backend.megatron.non_persistent_ckpt_type: null       # load exactly ckpt_step (see grid)
+          backend.megatron.load: "\\${sibling.stable8x.job.base_output_dir}/ckpt"
+          backend.megatron.ckpt_step: "\\${backend.aux.start_iter}"
+          backend.megatron.override_opt_param_scheduler: true
+          slurm.sbatch.time: "08:00:00"
+          job.start_condition:
+            class_name: FileExistsCondition
+            path: "\\${sibling.stable8x.job.base_output_dir}/ckpt/iter_\\${oc.eval:'str(\\${backend.aux.start_iter}).zfill(7)'}/.metadata"
+          # no cancel_condition: in the grid it marked 4 cooldowns 'cancelled' before they were ever
+          # submitted (2026-11-20/21); without it a cooldown simply waits for its branch checkpoint
+        # scoring only, as score1x-4x of the grid
+        - stage: score8x
+          backend.aux.branch256: 12336
+          backend.aux.end256: 15420
+          backend.megatron.skip_train: true
+          backend.megatron.dataloader_type: single
+          backend.megatron.eval_iters: "\\${oc.eval:'25600 // \\${backend.aux.gbs}'}"
+          backend.megatron.save_extra_steps: []
+          backend.megatron.non_persistent_save_interval: null
+          backend.megatron.non_persistent_ckpt_type: null
+          backend.megatron.override_opt_param_scheduler: true
+          backend.megatron.ckpt_step: "\\${backend.megatron.train_iters}"
+          backend.megatron.load: "\\${sibling.cooldown8x.job.base_output_dir}/ckpt"
+          slurm.sbatch.time: "01:00:00"
+          job.name: "hyb100m_rescore_\\${backend.aux.opt}_lr\\${backend.megatron.lr}_mom\\${backend.aux.mom}_bs\\${backend.aux.gbs}_\\${stage}"
+          job.base_output_dir: "\\${backend.aux.base}/experiments/opt_scale/hyb100m_rescore/\\${job.name}"
+          job.start_condition:
+            class_name: FileExistsCondition
+            path: "\\${sibling.cooldown8x.job.base_output_dir}/ckpt/iter_\\${oc.eval:'str(\\${backend.megatron.train_iters}).zfill(7)'}/.metadata"

@@ -61,7 +61,8 @@ SCORE = re.compile(r"hyb(\d+)m_rescore_(adam|muon|muown_classical)_lr([0-9.e-]+)
                    r"(?:(?:beta|mom)([0-9.]+)|b1-([0-9.]+)_b2-([0-9.]+))(?:_wd([0-9.]+))?_bs(\d+)"
                    r"(?:_seed(\d+))?_score(\d+)x(_rerun)?-(\d+)\.out$")
 VAL = re.compile(r"on validation set \| lm loss value: ([0-9.E+-]+)")
-ARG = lambda name: re.compile(r"^\S*\s+" + name + r" \.+ (\S+)", re.M)
+# Two ranks sometimes print on one line ("... 4688[default0]:"): leave that prefix out of the value.
+ARG = lambda name: re.compile(r"^\S*\s+" + name + r" \.+ (\S+?)(?:\[default\d+\]:)?[ \t]*$", re.M)
 A_LOAD, A_STEP, A_ITERS, A_SEQ, A_GBS, A_WD, A_SEED = (ARG(n) for n in
     ("load", "ckpt_step", "train_iters", "seq_length", "global_batch_size", "weight_decay", "seed"))
 NPARAMS = re.compile(r"number of parameters on .* model parallel rank \(0(?:, 0)*\): (\d+)")
