@@ -225,7 +225,7 @@ measured budgets; (c) as above.
     (`anneal_masked_views_mn5 aux.fresh_tag=-<start>`) -> `build_anneal_mix.py --ramp cool2t --check-exists`.
   - [x] fleet item pools (*12-16; [cool2t_items.md](cool2t_items.md)*): `cool2t_items.py` (typed job
     `cool2t_items_mn5`) -> pre-sharded pools in `_items_cool2t`, plan `cool2t_v1.yaml` (25 tasks, 64 shards).
-    ~64B clean kept at the plan targets (+1B seed-only). Disjoint from tranche 1, decontaminated (incl. capeval),
+    68.75B clean kept (+1B seed-only), 51.3M items, manifest written 12-18. Disjoint from tranche 1, decontaminated (incl. capeval),
     held-out tool items removed, MinHash near-dups removed (incl. vs chat_sft_v1).
   - [x] B5 tool gap: teacher-designed session families (data tasks, synthetic repos, web + MCP, designed API
     domains, recovery + planning) in `cool2t_v1.yaml` (*12-17; [session_families.md](session_families.md)*).
@@ -238,7 +238,7 @@ measured budgets; (c) as above.
     [ ] open: MN5 library corpus fetch for sess_explore_docs (~50k docs); targets of the explore tasks and the bridge
     share after the 12-18 probes [you]; in-language (non-English) reasoning instructions (written by the prompt
     writer) are not built.
-  - [ ] B7 FinePDFs-Edu fetch (100k eng, ~13 h; other languages);
+  - [ ] B7 (96.6k eng docs = 1.76B of 8.1B: other FinePDFs-Edu languages);
     B2 math prompts; a probe of the spec-prompt yields before the fleet; dedup of the written prompts at export.
   - [ ] [you] seed-only regen tasks in or out (`exclude_tags: [seed_only]`).
   - [ ] re-render job for the clean non-ChatML sets (needs downloads + a G4->CH replace rule in the builder; §7.4).

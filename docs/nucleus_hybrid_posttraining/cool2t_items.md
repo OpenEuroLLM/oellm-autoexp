@@ -149,7 +149,14 @@ Per block, the expected kept B (clean / + seed-only) against the target:
 - B8 5.43 / 5.50 vs 5.6;
 - B2 1.09 / 1.32 vs 3.5;
 - B5 7.90 (whole pools; 3.42 at the plan's fc_design target of 400k) vs 35.9;
-- B7: see longctx below.
+- B7 1.76 vs 8.1.
+
+Total: **68.75B kept clean** (69.74B with seed-only), 51.3M items, 36.1 GB.
+
+User decision 12-18: be generous with generation compute. The spec pools are NOT cut to the kept-token targets,
+and a block that runs short of distinct items grows its facets instead. None of the spec pools ran short: they lost
+< 4 % to identical specs, except chat 3.6 %. The remaining gaps (B5, B7, B2) are short of *sources*, not facets
+(§7.1-7.3).
 
 The history of the first pass: **State on
 2026-12-16 ~20:50: NOT rebuilt yet.** The MN5 logins (alogin1 / alogin2) became unreachable from the workstation
@@ -184,7 +191,7 @@ had finished.
 | sessions_pi | 300,000 | 184,463 | tranche 1 101,238, identical 13,977, held-out 322 | 4,090 | 0.75 |
 | problems_code / _if / _tool, premise_topics | 100,000 each | 97,369 / 98,525 / 41,363 / 98,588 | identical topics | (RL) / [est.] 600 | - / 0.06 |
 | safety_unsafe_spec | 3,000,000 | 2,993,053 | identical 6,947 | 914 | 2.74 |
-| longctx_docs | fetching | | | 18,227 | |
+| longctx_docs | 100,000 (FinePDFs-Edu eng, fetched 12-17/18, 6.5 GB) | 96,577 | decon 2,109, tranche 1 1,299 | 18,227 | 1.76 |
 
 ### 4.1 Problems found by the first pass (fixed, rebuilt)
 
