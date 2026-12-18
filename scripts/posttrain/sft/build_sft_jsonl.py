@@ -20,8 +20,10 @@ Steps (each writes below --out-dir; manifest.json records the counts of every st
                  inline <tool_call> JSON blocks become tool_calls, a <tool_response> wrapper of a tool
                  turn is removed (the renderer adds it), row-level `tools` / `functions` go to the first
                  message. Messages keep the same five keys (role, content, reasoning_content,
-                 tool_calls, tools); tool schemas and call arguments are JSON strings, so Arrow (the
-                 HF datasets loader of SFTDataset) keeps them as they are.
+                 tool_calls, tools; plus "train": false on an assistant message that must carry no
+                 loss, from the message or the row's meta.train_from_message; Megatron's SFTDataset
+                 ignores it, build_chat_mask_data.py applies it); tool schemas and call arguments are
+                 JSON strings, so Arrow (the HF datasets loader of SFTDataset) keeps them as they are.
                  Dropped: no assistant turn, an empty assistant turn, unparsable rows; trailing
                  non-assistant turns are cut.
   2. decon       optional. --decon-export DIR writes the text view the decontamination scanner reads
@@ -224,6 +226,10 @@ def norm_message(m: dict) -> dict | None:
     tools = _json(m.get("tools"))
     if isinstance(tools, list) and tools:
         out["tools"] = _dumps(tools)
+    # per-message loss mask: an assistant message with "train": false carries no loss (student turns before a
+    # teacher takeover, student_takeover.md). Only the explicit false is kept, so other rows keep the five keys.
+    if role == "assistant" and m.get("train") is False:
+        out["train"] = False
     return out
 
 
@@ -235,6 +241,24 @@ def detect(row: dict) -> str:
     if any(row.get(k) for k in PROMPT_KEYS) and any(row.get(k) for k in RESPONSE_KEYS):
         return "pair"
     raise ValueError(f"cannot detect the format of a row with keys {sorted(row)}")
+
+
+def untrained_prefix(raw, row: dict):
+    """``meta.train_from_message: k`` (or a top-level ``train_from_message``) -> ``"train": false`` on the assistant
+    messages before index k of the row's own message list (student turns before a teacher takeover,
+    student_takeover.md). Returns the (copied) list; unchanged without the key."""
+    meta = row.get("meta") if isinstance(row.get("meta"), dict) else {}
+    k = meta.get("train_from_message", row.get("train_from_message"))
+    if k is None or not isinstance(raw, list):
+        return raw
+    out = []
+    for i, m in enumerate(raw):
+        m = _json(m)
+        if i < int(k) and isinstance(m, dict) and ROLE.get(str(m.get("role") or m.get("from") or "").lower()) == \
+                "assistant":
+            m = {**m, "train": False}
+        out.append(m)
+    return out
 
 
 def to_conversation(row: dict, fmt: str = "auto", system: str | None = None) -> list[dict]:
@@ -255,6 +279,7 @@ def to_conversation(row: dict, fmt: str = "auto", system: str | None = None) -> 
         raw = [{"role": "user", "content": q}, am]
     else:
         raise ValueError(f"unknown format {fmt}")
+    raw = untrained_prefix(raw, row)
     msgs = []
     for m in raw:
         nm = norm_message(_json(m))

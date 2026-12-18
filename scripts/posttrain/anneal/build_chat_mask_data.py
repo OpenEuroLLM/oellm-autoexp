@@ -36,6 +36,9 @@ reasoning) longer than --max-answer-chars (the hub's document-echo trap; 0 = off
 a target with an unclosed <think> (a truncated trace: 65 % of OpenThoughts3's rows, 2026-12-13) or a control token of
 the tokenizer's added vocabulary other than <eos> <tool_call> </tool_call> <think> </think> <|im_end|> (literal
 "<tools>", "<|im_start|>", "<unk>" in assistant text).
+Per-message mask (student_takeover.md): an assistant message with "train": false (or every assistant message before
+index k of a row with meta.train_from_message: k) carries no loss; the other turns are unchanged. Rows whose
+assistant turns are all untrained drop as few_loss_tokens.
 Mode flag (--mode-flag system, the default): a conversation whose assistant turns all reason ("think") or all
 carry the empty think block ("no_think") gets "/think" / "/no_think" as the last line of its system turn
 (oellm_autoexp/hf_export/chat_template.py apply_mode_flag; the template renders the same with mode_flag=True),
@@ -167,11 +170,30 @@ def _last_turn_start(conv: list[dict]) -> int:
     return 0
 
 
+def _prefix_tokens(conv: list[dict], k: int) -> np.ndarray:
+    """Tokens (without <bos>) of the first ``k`` messages: a prefix of the whole conversation's tokens (ChatML
+    joins turns with a newline before the next "<|im_start|>"; the callers check it)."""
+    prefix = _W["tok"].tokenize_conversation(conv[:k], return_target=False, add_generation_prompt=False)
+    prefix = np.asarray(prefix[0] if isinstance(prefix, tuple) else prefix)
+    if len(prefix) and prefix[0] == _W["bos"]:
+        prefix = prefix[1:]
+    return prefix
+
+
+def untrained_turns(conv: list[dict]) -> list[int]:
+    """Indices of the assistant messages marked ``"train": false`` (student turns before a teacher takeover,
+    docs/nucleus_hybrid_posttraining/student_takeover.md; rows' ``meta.train_from_message`` is expanded into these
+    flags by build_sft_jsonl.to_conversation)."""
+    return [i for i, m in enumerate(conv) if m.get("role") == "assistant" and m.get("train") is False]
+
+
 def encode(conv: list[dict], last_turn_only: bool = False):
     """(int32 tokens without <bos>, uint8 levels) of one conversation, or (None, reason).
 
     ``last_turn_only``: only the final assistant turn carries loss (e.g. valid-correction pushback rows whose
-    earlier, deliberately wrong assistant answer must not be trained on)."""
+    earlier, deliberately wrong assistant answer must not be trained on). Assistant messages with ``"train": false``
+    carry no loss (their header-to-<|im_end|> span is zeroed); a conversation whose last assistant turn is
+    untrained gets no loss on the final <eos> either."""
     a, tok = _W["a"], _W["tok"]
     try:
         tokens, target = tok.tokenize_conversation(conv, return_target=True, add_generation_prompt=False)
@@ -184,15 +206,19 @@ def encode(conv: list[dict], last_turn_only: bool = False):
         k = _last_turn_start(conv)
         if k <= 0 or k >= len(conv):
             return None, "no_last_turn"
-        prefix = tok.tokenize_conversation(conv[:k], return_target=False, add_generation_prompt=False)
-        prefix = np.asarray(prefix[0] if isinstance(prefix, tuple) else prefix)
-        if len(prefix) and prefix[0] == _W["bos"]:
-            prefix = prefix[1:]
+        prefix = _prefix_tokens(conv, k)
         if len(prefix) > len(tokens) or not np.array_equal(tokens[: len(prefix)], prefix):
             return None, "last_turn_prefix_mismatch"
         levels[: len(prefix)] = 0
+    for i in untrained_turns(conv):
+        start, end = _prefix_tokens(conv, i), _prefix_tokens(conv, i + 1)
+        if len(end) > len(tokens) or not np.array_equal(tokens[: len(end)], end) or \
+                not np.array_equal(end[: len(start)], start):
+            return None, "untrained_prefix_mismatch"
+        levels[len(start): len(end)] = 0
+    last_trained = conv[-1]["role"] == "assistant" and conv[-1].get("train") is not False
     tokens = np.append(tokens, _W["eos"]).astype(np.int32)
-    levels = np.append(levels, np.uint8(1 if conv[-1]["role"] == "assistant" else 0))
+    levels = np.append(levels, np.uint8(1 if last_trained else 0))
     if a["think_weight"] != 1.0:                    # level 2 = the reasoning between <think> and </think>
         inside = np.cumsum((tokens == _W["think"]).astype(np.int32) - (tokens == _W["end_think"]).astype(np.int32))
         levels[(inside > 0) & (levels == 1) & (tokens != _W["think"])] = 2

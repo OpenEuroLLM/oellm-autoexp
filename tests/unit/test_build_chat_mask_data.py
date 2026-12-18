@@ -318,3 +318,50 @@ def test_train_last_turn_only(tmp_path):
     first_loss = int(np.argmax(m_last > 0))
     assert (m_full[:first_loss] > 0).any()               # the earlier assistant turn is trained only in "full"
     assert np.array_equal(m_last[first_loss:], m_full[first_loss:])
+
+
+def test_untrained_messages(tmp_path):
+    """"train": false on an assistant message (or meta.train_from_message) zeroes exactly that turn's loss; tokens
+    are unchanged; the other turns keep their loss (student turns before a teacher takeover)."""
+    conv = [{"role": "user", "content": "Weather in Paris?"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"type": "function", "function": {"name": "get_weather", "arguments": "{\"town\": \"Paris\"}"}}]},
+            {"role": "tool", "content": "Error: missing required argument city"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"type": "function", "function": {"name": "get_weather", "arguments": "{\"city\": \"Paris\"}"}}]},
+            {"role": "tool", "content": "{\"temp\": 21}"},
+            {"role": "assistant", "content": "21 degrees."}]
+    flagged = [dict(m, train=False) if i == 1 else m for i, m in enumerate(conv)]
+    rows = [{"id": "full", "messages": conv, "tools": json.dumps(TOOLS)},
+            {"id": "flag", "messages": flagged, "tools": json.dumps(TOOLS)},
+            {"id": "meta", "messages": conv, "tools": json.dumps(TOOLS), "meta": {"train_from_message": 2}},
+            {"id": "none", "messages": [dict(m, train=False) if m["role"] == "assistant" else m for m in conv],
+             "tools": json.dumps(TOOLS)}]
+    out, m = _run(tmp_path, rows=rows)
+    docs = _read(str(out / "in_0000_text_document"))
+    assert len(docs) == 3 and m["dropped (this run; skipped shards not recounted)"] == {"few_loss_tokens": 1}
+    (t_full, m_full), (t_flag, m_flag), (t_meta, m_meta) = docs
+    assert np.array_equal(t_full, t_flag) and np.array_equal(t_full, t_meta)
+    assert np.array_equal(m_flag, m_meta)
+    # the first assistant span is the only difference
+    diff = np.nonzero(m_full != m_flag)[0]
+    assert len(diff) > 0 and np.all(m_flag[diff] == 0) and np.all(np.diff(diff) == 1)
+    first = int(np.argmax(m_full > 0))
+    assert diff[0] == first                               # the untrained turn was the first trained span
+    assert m_flag[diff[-1] + 1:].sum() == m_full[diff[-1] + 1:].sum() > 0
+    assert m_flag[-1] == 1                                 # the final <eos> still trained
+
+
+def test_untrained_flag_normalization():
+    """build_sft_jsonl keeps only an explicit false (other rows keep exactly the five keys)."""
+    sft = TOOL.sft_build
+    plain = sft.to_conversation({"messages": CONV_MULTI})
+    assert all(set(x) == set(sft.KEYS) for x in plain)
+    msgs = sft.to_conversation({"messages": CONV_MULTI, "meta": {"train_from_message": 2}})
+    assert [x.get("train") for x in msgs] == [None, False, None, None]
+    msgs = sft.to_conversation({"messages": [CONV_MULTI[0], dict(CONV_MULTI[1], train=True), *CONV_MULTI[2:]]})
+    assert all("train" not in x for x in msgs)
+    sg = sft.to_conversation({"conversations": [{"from": "human", "value": "a"}, {"from": "gpt", "value": "b"},
+                                                {"from": "human", "value": "c"}, {"from": "gpt", "value": "d"}],
+                              "train_from_message": 3})
+    assert [x.get("train") for x in sg] == [None, False, None, None]
