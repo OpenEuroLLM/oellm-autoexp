@@ -7,6 +7,9 @@ _vars:
   items: output/takeover_probe/items
   taxonomy: config/posttrain/synthgen/items/session_facets_v1.yaml
   student: qwen3_06b_local
+  # sessions: Qwen3-0.6B answered every data / recovery item without a tool call (12-18), so the session tasks use the
+  # DS test endpoint as a weak student (no thinking, T 1.4; its tool parser returns calls, re-inlined by the client)
+  session_student: ds41flash_api_weak
 
 seed: 2026
 out_root: output/takeover_probe
@@ -29,12 +32,12 @@ tasks:
                  followups: 2, chat_mode: keep, inner: {class_name: BridgeGenerator}}}
   - {name: to_data, category: tool, part: P, source: data_task, target: 10, export: false,
      generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash_api,
-                 aux_teacher: ds41flash_api_nothink, student: "${_vars.student}", student_label: qwen3-0.6b-standin,
+                 aux_teacher: ds41flash_api_nothink, student: "${_vars.session_student}", student_label: ds41flash-weak-standin,
                  student_max_tokens: 2048, student_native_tools: true,
                  inner: {class_name: DataTaskGenerator, env: {max_tool_rounds: 12}}}}
   - {name: to_recovery, category: tool, part: P, source: recovery, target: 10, export: false,
      generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash_api,
-                 aux_teacher: ds41flash_api_nothink, student: "${_vars.student}", student_label: qwen3-0.6b-standin,
+                 aux_teacher: ds41flash_api_nothink, student: "${_vars.session_student}", student_label: ds41flash-weak-standin,
                  student_max_tokens: 2048, student_native_tools: true,
                  skip_facets: {plan: [plan_execute, plan_repair]},
                  inner: {class_name: RecoveryGenerator, fc: {max_tool_rounds: 8}}}}
