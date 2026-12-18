@@ -29,6 +29,8 @@ _vars:
   # safety over-refusal / unsafe compliance; revise_and_pairs.md): critique by the other family's judge, revision by
   # the generating teacher, the same checks again. Runs in the record steps of the export: it needs the teacher AND
   # the cross-family judge served then (else it is skipped and logged). Off: -o '_vars.revise=[]'
+  # Judges = the registry defaults revise_critique / revise_check on the PLACEHOLDER endpoint second_family
+  # [open: second judge family not onboarded, revise_and_pairs.md §2.5]: until then the step skips.
   revise: [{class_name: ReviseStep, max_rounds: 2}]
 
 seed: 2026
