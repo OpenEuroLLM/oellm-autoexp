@@ -29,9 +29,10 @@ _vars:
   # safety over-refusal / unsafe compliance; revise_and_pairs.md): critique by the other family's judge, revision by
   # the generating teacher, the same checks again. Runs in the record steps of the export: it needs the teacher AND
   # the cross-family judge served then (else it is skipped and logged). Off: -o '_vars.revise=[]'
-  # Judges = the registry defaults revise_critique / revise_check on the PLACEHOLDER endpoint second_family
-  # [open: Inkling 2 Small entries being onboarded, revise_and_pairs.md §2.5]: until then the step skips.
-  revise: [{class_name: ReviseStep, max_rounds: 2}]
+  # Judges (registry uses): revise_critique / revise_check = Inkling 2 Small for DeepSeek-written records;
+  # Inkling-written records (teacher mix) get the DeepSeek entries. Judge URL: $OELLM_JUDGE_URL_INKLING / _DEEPSEEK.
+  revise: [{class_name: ReviseStep, max_rounds: 2, judge_for: {inkling: revise_critique_deepseek},
+            check_judge_for: {inkling: revise_check_deepseek}}]
 
 seed: 2026
 derive_task_seeds: true
@@ -202,7 +203,7 @@ export:
   # RecordStepsStep chunk: the record steps stream 100k records at a time (the spec tasks hold 10^6-10^7 records).
   steps:
     - {class_name: RecordStepsStep, chunk: 100000}
-    - {class_name: PairExportStep}
+    - {class_name: PairExportStep, judges: [pairwise_second, pairwise_deepseek]}   # one judge per family
     - {class_name: NearDupStep, tags: [spec], refs: ["${_vars.items}/_work/ref_*/cand/c*.sig.npy"], threshold: 0.8}
     - {class_name: StatsStep}
     - {class_name: ExportStep}

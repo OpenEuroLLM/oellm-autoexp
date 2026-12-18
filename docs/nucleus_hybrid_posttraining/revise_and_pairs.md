@@ -18,7 +18,7 @@ Code: `oellm_autoexp/synthgen/revise.py` (`ReviseStep`), `oellm_autoexp/synthgen
 `teacher_mix.dual_share` in `synthgen/config.py` + `plan.py`. Prompts and principles: `config/judges/
 revise_critique_v1.yaml`, `config/judges/revise_answer_v1.yaml`, `config/judges/constitution_v1.yaml`. Judge
 entries: `config/judges/endpoints/registry.yaml` (uses `revise_critique`, `revise_check`, `pairwise_second` on the
-placeholder endpoint `second_family`; `revise_critique_deepseek`, `revise_check_deepseek`, `pairwise_deepseek`).
+endpoint `inkling2small`; `revise_critique_deepseek`, `revise_check_deepseek`, `pairwise_deepseek`).
 Tests: `tests/unit/synthgen/test_synthgen_revise_pairs.py` (9),
 `test_teacher_mix.py::test_dual_share`, assertions in `tests/unit/traces/test_synth_generators.py`.
 
@@ -116,21 +116,21 @@ Per round, for every record still open:
 - Export weighting / caps by `meta.revise.revised` are possible because the flag is on the record and the row
   [open: cap the revised share per task, e.g. <= 10 %?].
 
-### 2.5 Judges: family-agnostic, second family [open]
+### 2.5 Judges: family-agnostic; Inkling 2 Small as the second family
 
-User decision 12-18: Mistral 5 Flash is not used (licence). The steps name no model family: the critic and the
-re-check judge are typed registry entries (`ReviseStepConfig.judge` / `check_judge`, per record family
-`judge_for` / `check_judge_for`; `PairExportStepConfig.judges`), and `check_cross_family` keeps the rule (a family
-never judges its own data). The defaults `revise_critique` / `revise_check` / `pairwise_second` point at the
-registry endpoint `second_family`, a PLACEHOLDER (family `second_family_tbd`, `url_env OELLM_JUDGE_URL_SECOND`)
-for **Inkling 2 Small** (thinkingmachines/Inkling-2-Small, Apache 2.0; decided 12-18: Inkling judges DeepSeek
-data, DeepSeek judges Inkling data). [open] Its registry entries are being added by the inkling-onboard work; once
-they exist, point `revise_critique` / `revise_check` / `pairwise_second` at the Inkling endpoint (registry only, no
-code change) and set `judge_for` / `check_judge_for: {<inkling family>: revise_critique_deepseek /
-revise_check_deepseek}` for Inkling-written records. Until it is served, ReviseStep in cool2t_v1 finds no judge URL and skips (logged); records stay as
-generated. When it is onboarded: set the endpoint's family / teacher / model in the registry (no code change); data
-written by that family would then use `judge_for: {<family>: revise_critique_deepseek}` and
-`check_judge_for: {<family>: revise_check_deepseek}`.
+User decisions 12-18: Mistral 5 Flash is not used (licence); the second teacher and cross-family judge is **Inkling 2
+Small** (thinkingmachines/Inkling-2-Small, Apache 2.0; registry endpoint `inkling2small`, family `inkling`,
+`teacher_inkling2small.md`). The steps name no model family: the critic and the re-check judge are typed registry
+entries (`ReviseStepConfig.judge` / `check_judge`, per record family `judge_for` / `check_judge_for`;
+`PairExportStepConfig.judges`), and `check_cross_family` keeps the rule (a family never judges its own data).
+Registry uses: `revise_critique` / `revise_check` / `pairwise_second` -> `inkling2small` (judge of DeepSeek data;
+repointed from my `second_family` placeholder by the Inkling onboarding, 020674e5), `revise_critique_deepseek` /
+`revise_check_deepseek` / `pairwise_deepseek` -> `ds41flash` (judge of Inkling data). cool2t_v1 sets
+`judge_for: {inkling: revise_critique_deepseek}`, `check_judge_for: {inkling: revise_check_deepseek}` and
+`PairExportStep judges: [pairwise_second, pairwise_deepseek]`. Code defaults: `judge_for` / `check_judge_for` empty
+(an Inkling-written record then fails the cross-family check loudly), `PairExportStep.judges` empty (no teacher
+pairs). Judge URLs at run time: `$OELLM_JUDGE_URL_INKLING` / `$OELLM_JUDGE_URL_DEEPSEEK`; without one the step skips,
+logged. [open] The probe (§6) used DeepSeek as critic; rerun with Inkling once it is served.
 
 ### 2.6 Where it runs, caching, scale
 
@@ -217,7 +217,7 @@ Per ATTEMPTED record, measured in the probe (§6; DS no-think as critic and re-c
 | `revise_check` | cross-family judge (cross-check / safety judge) | 502 | 80 |
 | **total** | | **3,594** | **787** |
 
-A reasoning critic (Inkling 2 Small with thinking) will add completion tokens on the judge roles [est. x3 there].
+A reasoning critic (Inkling 2 Small, if run with thinking) will add completion tokens on the judge roles [est. x3 there].
 
 Revisable records at the cool2t_v1 targets, from the 12-17 drop rates (§8.1 of cool2t_items.md; no-think rows,
 every reason revisable) [est.; n = 30-48 per task, +-10-15 pp]:
@@ -323,9 +323,9 @@ Findings:
 python scripts/posttrain/traces/synthgen.py validate --plan config/posttrain/synthgen/cool2t_v1.yaml
 # without revision: -o '_vars.revise=[]'
 # one task's record steps (incl. ReviseStep) with the teacher + cross-family judge served; URLs via the plan:
-#   tasks.<i>.steps.0.teacher_urls={ds41flash: http://<ds>:<port>/v1}; the second-family judge from
-#   $OELLM_JUDGE_URL_SECOND once that endpoint exists (registry `second_family`)
-OELLM_JUDGE_URL_SECOND=http://<judge>:<port>/v1 \
+#   tasks.<i>.steps.0.teacher_urls={ds41flash: http://<ds>:<port>/v1}; the Inkling judge from
+#   $OELLM_JUDGE_URL_INKLING (registry `inkling2small`)
+OELLM_JUDGE_URL_INKLING=http://<inkling>:<port>/v1 \
   python scripts/posttrain/traces/synthgen.py steps --plan config/posttrain/synthgen/cool2t_v1.yaml --task if_spec
 # the export pipeline (RecordStepsStep -> PairExportStep -> ...): same environment
 python scripts/posttrain/traces/synthgen_export.py --plan config/posttrain/synthgen/cool2t_v1.yaml --parts shards
