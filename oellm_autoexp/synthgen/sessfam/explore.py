@@ -18,7 +18,9 @@ one of its evidence files, at least one fact per question in <= max(``needle_max
 files) files of the workspace (a needle, not common knowledge of the repo), no fact / evidence path in the message, no top-level README evidence,
 held-out file / prompt signatures (capeval), excluded corpus doc ids.
 
-Solve: fs + exec tools, one user turn per question, each checked by ``answer.contains`` (all facts in the reply).
+Solve: fs + exec tools, one user turn per question, each checked by the ``explore_facts`` verifier (all facts in the
+reply, compared as normalized token sequences: case, markdown, punctuation, digit grouping ignored; facts <= 8
+words).
 Process checks on the finished trace: a discovery call (list_dir / glob / grep / find / ls) in the first turn
 (else ``no_exploration``), and every question's needle facts must have appeared in a tool result of this or an
 earlier turn before the answer (else ``answered_without_reading``: the teacher guessed or knew); more than
@@ -169,6 +171,47 @@ def ws_relpath(p: str) -> bool:
     return all(x not in ("..", ".", "", ".tmp", ".sandbox", ".git", "__pycache__") for x in parts)
 
 
+_DIGIT_SEP = re.compile(r"(?<=\d)[,.' \u00a0\u202f](?=\d{3}(?!\d))")
+_TOK = re.compile(r"[^\W_]+", re.UNICODE)
+
+
+def fact_norm(text: str) -> str:
+    """Case-folded alphanumeric tokens joined by single spaces, digit-group separators removed: "**3,150 GBP**" ->
+    "3150 gbp", "Rabies!vaccination!record" (PDF extraction) -> "rabies vaccination record", "`a/b.yaml`" ->
+    "a b yaml". Used for the answer check AND the occurrence counts of the validation."""
+    t = _DIGIT_SEP.sub("", text or "")
+    return " ".join(_TOK.findall(t.casefold()))
+
+
+def has_fact(text_norm: str, fact: str) -> bool:
+    f = fact_norm(fact)
+    return bool(f) and f" {f} " in f" {text_norm} "
+
+
+def facts_verifier(visible: str, spec: Mapping) -> tuple[float, dict]:
+    """``{"type": "explore_facts", "facts": [...]}``: every fact in the reply (normalized tokens, so markdown, case,
+    punctuation and digit grouping do not matter). Registered in rl.rewards.VERIFIERS."""
+    v = fact_norm(visible)
+    missing = [f for f in spec.get("facts") or [] if not has_fact(v, f)]
+    info = {"missing": len(missing)}
+    if missing:
+        info["feedback"] = f"The answer lacks {len(missing)} of the {len(spec.get('facts') or [])} required details."
+    return float(not missing), info
+
+
+def register_verifiers() -> None:
+    from oellm_autoexp.rl.rewards import VERIFIERS, register_verifier
+
+    if "explore_facts" not in VERIFIERS:
+        register_verifier("explore_facts", facts_verifier)
+
+
+register_verifiers()
+
+MAX_FACT_CHARS = 60
+MAX_FACT_WORDS = 8
+
+
 def weak_fact(f: str) -> bool:
     s = f.strip()
     return len(s) < 3 or bool(re.fullmatch(r"[-+]?\d{1,2}", s)) or s.casefold() in {
@@ -268,8 +311,9 @@ def library_docs(item_id: str, k: int, corpus: str | None, *, max_docs: int = 20
 
 
 def occurrences(fact: str, texts: Mapping[str, str]) -> list[str]:
-    f = norm_ws(fact)
-    return [p for p, t in texts.items() if f in t]
+    """Files whose normalized text (``fact_norm``) contains the normalized fact as a token sequence."""
+    f = fact_norm(fact)
+    return [p for p, t in texts.items() if f and f" {f} " in t]
 
 
 async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, heldout: Heldout,
@@ -300,7 +344,7 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
     if len(files) < min_files:
         info["few_files"] = info["log"] = f"generate.py wrote {len(files)} files, the workspace needs >= {min_files}"
         return None, "design_invalid:few_files", info
-    low = {k: norm_ws(t) for k, t in texts.items()}
+    low = {k: " " + fact_norm(t) + " " for k, t in texts.items()}
     # a needle: in <= max(needle_max_files, share x files) files (a date / name in 4 of 141 documents still needs a
     # search; the 12-18 probe dropped such designs at a flat limit of 2)
     limit = max(int(needle_max_files), int(needle_max_share * len(files)))
@@ -308,6 +352,11 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
     segs, needles = [], []
     for q in design["questions"]:
         msg = norm_ws(q["message"])
+        long = [f for f in q["facts"] if len(f) > MAX_FACT_CHARS or len(f.split()) > MAX_FACT_WORDS]
+        if long:
+            info["log"] = (f"{q['id']}: facts must be SHORT exact strings (a name, value, date, id, path; <= "
+                           f"{MAX_FACT_WORDS} words), not sentences: {long[:2]}")
+            return None, "design_invalid:long_fact", info
         if any(weak_fact(f) for f in q["facts"]):
             info["weak"] = q["facts"]
             info["log"] = f"{q['id']}: facts must be >= 3 characters, not bare 1-2 digit numbers or yes / no: {q['facts']}"
@@ -330,7 +379,7 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
                 info["log"] = f"{q['id']}: fact {f!r} does not occur verbatim in its evidence files {q['evidence']}"
                 return None, "no_agreement:fact_not_in_evidence", info
             counts[f] = len(occ)
-            if norm_ws(f) in msg:
+            if has_fact(fact_norm(q["message"]), f):
                 info["trivial"] = f"{q['id']}: fact {f!r} in the message"
                 return None, "trivial_answer_in_question", info
         if min(counts.values()) > limit:
@@ -346,7 +395,7 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
             return None, "trivial_readme", info
         needle = [f for f, c in counts.items() if c <= limit]
         needles.append(needle)
-        segs.append({"q": q, "verifier": {"type": "answer", "contains": q["facts"], "extract": False},
+        segs.append({"q": q, "verifier": {"type": "explore_facts", "facts": q["facts"]},
                      "needles": needle, "fact_files": counts})
     if library and not any(set(q["evidence"]) & {d["path"] for d in library} for q in design["questions"]):
         info["log"] = ("no question is answered from the reference documents shown (" +
@@ -392,20 +441,20 @@ def search_stats(conv: Sequence[Mapping], segs: Sequence[Mapping]) -> dict:
             calls = _calls(m.get("content") or "")
             cur["calls"] += calls
             # a path the assistant opened counts as seen (path facts: "where is X configured?")
-            cur["results"] += [norm_ws(str(a.get("path") or "")) for n, a in calls if n in READ_TOOLS]
+            cur["results"] += [fact_norm(str(a.get("path") or "")) for n, a in calls if n in READ_TOOLS]
         elif cur is not None and m["role"] == "tool":
-            cur["results"].append(norm_ws(m.get("content") or ""))
+            cur["results"].append(fact_norm(m.get("content") or ""))
     seen_text = ""
     out = []
     for i, t in enumerate(turns[: len(segs)]):
-        needles = [norm_ws(f) for f in segs[i].get("needles") or []]
+        needles = [" " + fact_norm(f) + " " for f in segs[i].get("needles") or []]
         n_disc = sum(1 for n, a in t["calls"] if n in DISCOVERY_TOOLS or (
             n in ("bash", "python") and _DISCOVERY_CMD.search(str(a.get("command") or a.get("code") or ""))))
         reads = sorted({norm_path(str(a.get("path") or "")) for n, a in t["calls"] if n in READ_TOOLS})
         first_hit = None
         acc = seen_text
         for k, r in enumerate(t["results"]):
-            acc += "\n" + r
+            acc += " \n " + r + " "
             if first_hit is None and needles and all(nd in acc for nd in needles):
                 first_hit = k + 1
         seen_text = acc

@@ -175,6 +175,8 @@ def test_explore_validation_drops(tmp_path):
     assert run(with_q(facts=["webhook_retry_limit: 7", "ADR 7"]))[1] == "no_agreement:fact_not_in_evidence"
     assert run(with_q(facts=["webhook_retry_limit", "timeout"]))[1] == "trivial_common_facts"
     assert run(with_q(facts=["7"]))[1] == "design_invalid:weak_fact"
+    assert run(with_q(facts=["the billing webhooks are retried up to seven times before giving up"]))[1] == \
+        "design_invalid:long_fact"
     assert run(with_q(message="What is webhook_retry_limit: 7 about?"))[1] == "trivial_answer_in_question"
     assert run(with_q(facts=["webhook_retry_limit: 7"], message="What is in config/billing/settings.yaml?"))[1] == \
         "trivial_path_in_question"
@@ -261,3 +263,23 @@ def test_explore_facets_and_cool2t_tasks():
     assert set(exp) == {"sess_explore_code", "sess_explore_docs"}
     assert all(t.part == "shards" and "sessfam" in t.tags and sp.generator_of(t).config.heldout for t in exp.values())
     assert sp.generator_of(exp["sess_explore_docs"]).config.doc_corpus
+
+
+def test_facts_verifier_normalization():
+    import asyncio
+
+    from oellm_autoexp.rl.rewards import compute_reward
+
+    spec = {"type": "explore_facts", "facts": ["3150 GBP", "RetroTech Ltd", "Rabies!vaccination!record",
+                                              "config/billing/settings.yaml"]}
+    ok = ("**RetroTech Ltd** at **3,150 GBP**; bring the rabies vaccination record. See "
+          "`/workspace/config/billing/settings.yaml`.")
+    assert asyncio.run(compute_reward(spec, visible=ok, finish_reason="stop", think_closed=True))[0] == 1.0
+    r, info = asyncio.run(compute_reward(spec, visible="RetroTech at 3150 GBP", finish_reason="stop",
+                                         think_closed=True))
+    assert r == 0.0 and info["missing"] == 3
+    assert not ex.has_fact(ex.fact_norm("price 31500 GBP"), "3150 GBP")       # token boundaries
+    d, _ = ex.parse_design('<file name="generate.py">\nprint()\n</file>\n<questions>' + json.dumps(
+        [{"id": "q1", "message": "m", "facts": ["Priya Nair: confirm the honey tasting station layout with catering"],
+          "evidence": ["a.md"]}, QUESTIONS[1]]) + "</questions>")
+    assert d is not None
