@@ -377,7 +377,7 @@ the DS-V4.1-Flash test endpoint, concurrency 1 per task. The endpoint was shared
 | sess_data / sess_api / sess_recovery / sess_web | 2 / 2 / 2 / 2 | 2 / 1 / 1 / 1 | `verify_failed`, `repeated_call`, `user_turns` |
 | sess_repo | 1 | 0 | `segment_length` |
 | prob_if | 1 | 0 | `infeasible_or_failed` |
-| prob_math / prob_code / prob_tool | - | - | not finished in time (slow shared endpoint): **excluded from wave 1** |
+| prob_math / prob_code / prob_tool | 2 / 2 / 2 | 1 / 1 / 1 | `no_proposal`, `answer_ignores_data`; finished after the enqueue: **not in wave 1**, ready for the next wave (prob_math -> g1, prob_code / prob_tool -> g2 `aux.tasks`) |
 
 No exception record from our code in any task. n = 2 says nothing about yields; those are the probes'
 (cool2t_items.md §8, session_families.md §4).
