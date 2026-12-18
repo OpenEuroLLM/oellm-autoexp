@@ -49,7 +49,8 @@ class TakeoverGeneratorConfig(GeneratorConfig):
     never. Student: the entry ``student`` of ``student_config`` (a client config: sampling, think-off body), served
     at ``student_url`` (else ``$<student_url_env>``, else the entry's base_urls); ``student_label`` = the export /
     checkpoint step recorded in every record; ``student_think`` None = the template decides (capeval "chat"),
-    False = no-think. Detectors: ``errors`` (kinds of takeover.ERROR_KINDS), ``tool_error`` (None = off for
+    False = no-think; ``student_native_tools``: send the tool schemas as ``tools=`` (stand-in students whose own
+    template / parser handle tools; our model gets the <tools> block inline). Detectors: ``errors`` (kinds of takeover.ERROR_KINDS), ``tool_error`` (None = off for
     fault-injecting families), ``repeat_limit``. ``attempts``: takeover tries per item (the second replaces the
     whole failing user turn); ``min_student_turns``: fewer student turns before the takeover = no row (pure teacher
     data). ``keep_clean``: keep error-free student rollouts as training rows. ``drop_diverged``: drop when the
@@ -70,6 +71,7 @@ class TakeoverGeneratorConfig(GeneratorConfig):
     student_label: str = ""
     student_think: bool | None = None
     student_max_tokens: int = 8192
+    student_native_tools: bool = False
     wait_student_s: float = 1800.0
     errors: list[str] = field(default_factory=lambda: list(ERROR_KINDS))
     tool_error: bool | None = None
@@ -168,7 +170,8 @@ class TakeoverGenerator(BaseGenerator):
             for u in url.split(","):
                 if not wait_ready(u.removesuffix("/v1"), timeout_s=self.config.wait_student_s):
                     raise RuntimeError(f"student server {u} not up after {self.config.wait_student_s} s")
-        return StudentClient(t, think=self.config.student_think, max_tokens=self.config.student_max_tokens)
+        return StudentClient(t, think=self.config.student_think, max_tokens=self.config.student_max_tokens,
+                             native_tools=self.config.student_native_tools)
 
     def base_meta(self, ctx, student) -> dict:
         return {"takeover": self.config.takeover, "inner": type(self.inner).__name__, "family": self.inner.stem,

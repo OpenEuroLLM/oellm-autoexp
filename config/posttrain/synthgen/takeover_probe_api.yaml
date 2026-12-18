@@ -30,9 +30,11 @@ tasks:
   - {name: to_data, category: tool, part: P, source: data_task, target: 10, export: false,
      generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash_api,
                  aux_teacher: ds41flash_api_nothink, student: "${_vars.student}", student_label: qwen3-0.6b-standin,
-                 student_max_tokens: 2048, inner: {class_name: DataTaskGenerator, env: {max_tool_rounds: 12}}}}
+                 student_max_tokens: 2048, student_native_tools: true,
+                 inner: {class_name: DataTaskGenerator, env: {max_tool_rounds: 12}}}}
   - {name: to_recovery, category: tool, part: P, source: recovery, target: 10, export: false,
      generator: {class_name: TakeoverGenerator, runner: synth_container, teacher: ds41flash_api,
                  aux_teacher: ds41flash_api_nothink, student: "${_vars.student}", student_label: qwen3-0.6b-standin,
-                 student_max_tokens: 2048, skip_facets: {plan: [plan_execute, plan_repair]},
+                 student_max_tokens: 2048, student_native_tools: true,
+                 skip_facets: {plan: [plan_execute, plan_repair]},
                  inner: {class_name: RecoveryGenerator, fc: {max_tool_rounds: 8}}}}

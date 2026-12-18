@@ -200,10 +200,11 @@ class StudentClient:
     of the student endpoint (client, sampling, extra body, think-off body); ``think`` None = the template decides
     (our capeval "chat" condition), False = the think-off body (our template prefills the empty think block)."""
 
-    def __init__(self, teacher, think: bool | None = None, max_tokens: int | None = None):
+    def __init__(self, teacher, think: bool | None = None, max_tokens: int | None = None, native_tools: bool = False):
         self.t = teacher
         self.think = think
         self.max_tokens = max_tokens
+        self.native_tools = native_tools      # stand-in students (Qwen3): tools= in the request, the server's template
         self.model = getattr(teacher.client, "model", "student")
 
     def body(self, think: bool | None) -> dict:
@@ -224,11 +225,11 @@ class StudentClient:
         return s
 
     async def generate(self, messages: Sequence[Mapping], sampling: Mapping | None = None,
-                       think: bool | None = None) -> StudentTurn:
+                       think: bool | None = None, tools: Sequence[Mapping] | None = None) -> StudentTurn:
         """One completion for our-format ``messages``; the reply's inline / parsed parts -> :class:`StudentTurn`."""
         from oellm_autoexp.traces.convert import split_inline_reasoning
 
-        res = await self.t.client.chat(list(messages), n=1, sampling=self.sampling(sampling),
+        res = await self.t.client.chat(list(messages), n=1, sampling=self.sampling(sampling), tools=tools or None,
                                        extra_body=self.body(self.think if think is None else think))
         ch = res.choices[0]
         content, reasoning = ch.content or "", ch.reasoning or ""
@@ -246,7 +247,10 @@ class StudentClient:
 
     async def chat(self, messages, n: int = 1, sampling=None, tools=None, extra_body=None,
                    raw_texts: Sequence[str | None] = ()) -> tuple[ChatResult, StudentTurn]:
-        turn = await self.generate(ours_from_openai(messages, tools, raw_texts), sampling)
+        if self.native_tools:
+            turn = await self.generate(ours_from_openai(messages, None, raw_texts), sampling, tools=tools)
+        else:
+            turn = await self.generate(ours_from_openai(messages, tools, raw_texts), sampling)
         # tool calls stay inline in the content: the runner parses them (invalid ones -> an error result)
         return ChatResult([Choice(turn.content, turn.reasoning or None, [], turn.finish_reason)], turn.usage, 0.0,
                           "student"), turn
