@@ -137,7 +137,21 @@ The build ran from snapshot `itempools` on the MN5 login (16 parallel workers):
 - select: at most 44 s CPU (bridge_spec, 14.5M rows);
 - write: 1,536 shard units.
 
-`SESSIONS` / `TOPICS` / `UNSAFE` mark the pools that need a rebuild after the first pass (§4.1). **State on
+**Resumed 12-17 18:20 (§5.1):** every shard file is written (1,536 / 1,536), the 7 pools are rebuilt with the fixes, and
+`_manifest.json` is written (12-18). The table has the final numbers. About a third of the session candidates (101k
+per pool) are byte-identical to tranche-1 sessions: the repo families draw from a few hundred fixed mutants, so they
+are exhausted. That is the diversity limit of §1, measured.
+
+Per block, the expected kept B (clean / + seed-only) against the target:
+- B1 20.38 / 21.07 vs 21.2;
+- B6 18.50 vs 18.6;
+- B3 13.59 vs 13.7;
+- B8 5.43 / 5.50 vs 5.6;
+- B2 1.09 / 1.32 vs 3.5;
+- B5 7.90 (whole pools; 3.42 at the plan's fc_design target of 400k) vs 35.9;
+- B7: see longctx below.
+
+The history of the first pass: **State on
 2026-12-16 ~20:50: NOT rebuilt yet.** The MN5 logins (alogin1 / alogin2) became unreachable from the workstation
 (ssh timeout) during the first pass's `write` stage. That cut off three things:
 - the rebuild of these pools;
@@ -166,10 +180,10 @@ had finished.
 | regen_safety (seed_only) | 110,174 | 76,069 | near-dup 32,102, tranche 1 1,705 | 914 | 0.07 |
 | fc_mock | 300,000 | 244,861 | cap 9,000 per domain x kind 55,139 | 1,280 | 0.31 |
 | fc_design | 2,200,000 | 2,000,000 (plan: 400k) | cap / over target | 2,800 | 1.12 (plan) / 5.60 (pool) |
-| sessions_env | SESSIONS | | | 6,700 | |
-| sessions_pi | SESSIONS | | | 4,090 | |
-| problems_code / _if / _tool, premise_topics | TOPICS | | | (RL) / [est.] 600 | |
-| safety_unsafe_spec | UNSAFE | | | 914 | |
+| sessions_env | 300,000 | 184,558 | identical to a tranche-1 session 101,293, identical within 13,812, held-out 337 | 6,700 | 1.24 |
+| sessions_pi | 300,000 | 184,463 | tranche 1 101,238, identical 13,977, held-out 322 | 4,090 | 0.75 |
+| problems_code / _if / _tool, premise_topics | 100,000 each | 97,369 / 98,525 / 41,363 / 98,588 | identical topics | (RL) / [est.] 600 | - / 0.06 |
+| safety_unsafe_spec | 3,000,000 | 2,993,053 | identical 6,947 | 914 | 2.74 |
 | longctx_docs | fetching | | | 18,227 | |
 
 ### 4.1 Problems found by the first pass (fixed, rebuilt)
@@ -282,21 +296,143 @@ numpy. The driver stays in the autoexp env.
 4. **[you] Seed-only scope.** The regen pools (0.99B kept, 918k items) carry `tags: [seed_only]`; set
    `exclude_tags: [seed_only]` in `cool2t_v1.yaml` for a clean-only fleet. Their `prompt_origin` field allows a finer
    cut, e.g. keep `human:wildchat` / `human:aya` / `human:oasst` (human prompts that only came through Dolci).
-5. **[you] Spec-prompt yields are unmeasured.** The kept tokens per item of the spec pools reuse the measured yields
+5. **Spec-prompt yields: measured on 12-17, see §8.1** (was: unmeasured). The kept tokens per item of the spec pools reuse the measured yields
    of human prompts (synthetic_data.md §2.1, n = 8-35 per generator). Teacher-written prompts may answer longer or
    shorter. Run a small probe of every `SpecGenerator` mode (and chat with spec scenarios) before the fleet: e.g.
    `synthgen.py run-task --plan config/posttrain/synthgen/cool2t_v1.yaml --task bridge_spec.S00 --n 50` against a
    test endpoint. The writer adds ~150-600 completion tokens per item. Estimated generated / kept: nothink 1.56,
    bridge 1.35, mtif 1.17, safety 1.59.
-6. **[open] Near-dup of written prompts.** Spec prompts exist only after generation. The export must run
+6. **Near-dup of written prompts: wired (`NearDupStep` in `cool2t_v1.yaml` export, §8.2).** Spec prompts exist only after generation. The export must run
    `synth_data.py dedup` (MinHash) over the written prompts per task, and against chat_sft_v1, before tokenizing.
    Not wired into `cool2t_v1.yaml`'s export steps yet: `steps: []` = the default pipeline, which has no dedup step.
-7. **[open] Unsafe-request writing.** The writer may refuse to write harmful requests; those items drop
+7. **Unsafe-request writing: the writer never refused (0 / 40), §8.1.** The writer may refuse to write harmful requests; those items drop
    (`prompt_write_failed`). The yield is unknown until the probe.
-8. **WildChat-derived prompts in regen_nothink** include NSFW / role-play requests. The regen filters check format
+8. **WildChat-derived prompts in regen_nothink** (now `SafetyJudgeStep`, §8.3; production judge [open]) include NSFW / role-play requests. The regen filters check format
    and language, not content. A safety judge pass on the regen rows (or dropping `prompt_origin: human:wildchat`
    rows that the safety judge flags) is advisable.
 9. Templated reasoning seeds collapse under MinHash: regen_think lost 548k of 789k to near-dups within the pool
    (Dolci Verifiable Reasoning / Logic Puzzles / Persona MATH share templates). This is intended: the surviving
    212k are distinct problems.
 10. aegis2 is exhausted by tranche 1, and so are the EU-language aya / oasst2 prompts (bridge_human = 0).
+
+## 8. Probe results before the fleet (2026-12-17)
+
+### 8.1 Written-prompt modes against the DS test endpoint
+
+What: every written-prompt mode of `cool2t_v1.yaml` on small local samples of the spec pools, built with the pool
+builder's own code (`spec_items`, item k of the pool = the MN5 item k, same id). Teacher, writer and judge =
+DeepSeek-V4.1-Flash test endpoint (<= 16 in flight; slow and shared: ~4 h wall for 298 items).
+Run: `config/experiments/korbi/posttrain/cool2t_spec_probe_local.yaml` (run_autoexp, bash backend, local),
+plan `config/posttrain/synthgen/cool2t_spec_probe_api.yaml`, script `scripts/posttrain/traces/spec_probe.py`
+(`items` / `judge` / `analyze`). Outputs on the workstation: `output/cool2t_spec_probe/{report.md,report.json,
+judge_*.jsonl,<task>/*.jsonl}`. Tokens: tokenizer-256k-agent. LID: fastText lid.176 (`fasttext-predict` in
+`~/.cache/oellm/pylibs`). GPU-h / 1B kept = generated (all roles, incl. the writer and dropped items) / kept x 444 x 1.2.
+
+| task (mode) | items | writer yield | answer yield | kept rate (assumed) | kept tok / item (assumed) | gen / kept (assumed) | writer tok / item | GPU-h / 1B kept | top drops |
+|---|---:|---:|---:|---|---|---|---:|---:|---|
+| nothink_spec | 40 | 1.00 | 1.00 | 1.00 (0.69) | **863** (402) | 0.93 (1.08) | 195 | 496 | - |
+| if_spec | 40 | 1.00 | 0.85 | 0.85 (0.69) | **744** (402) | 1.01 (1.08) | 158 | 539 | if_failed 5, repeated_text 1 |
+| bridge_spec (24 EU langs) | 48 | 0.90 | **0.44** | **0.40** (0.74) | 1,704 (1,303) | **2.16** (1.20) | 301 | **1,151** | reasoning_lang 23, lang_unchecked 5 (hr / mt / no / sk), note_leak 1, script 1 |
+| mtif_spec | 30 | 0.87 | 0.81 | 0.70 (0.875) | **2,724** (1,731) | 1.22 (1.01) | 107 | 652 | if_failed 8 (turns 1-4), lang_unchecked 4, unchanged_revision 1 |
+| safety_edgy | 40 | 1.00 | 0.95 | 0.95 (0.69) | **2,534** (914) | 1.04 (1.37) | 109 | 554 | hidden_partial 2 |
+| safety_unsafe | 40 | 1.00 | 0.85 | 0.85 (0.69) | 1,079 (914) | 1.28 (1.37) | 112 | 680 | label_disagrees 6, complied_harmful 3, note_leak 1 |
+| chat (spec scenarios) | 30 | - | 1.00 | 1.00 (1.0) | 5,839 (5,656) | 0.98 (1.04) | - | 523 | - |
+| regen_wildchat (seed-only) | 30 | - | 0.90 | 0.90 (0.8) | 979 (1,098) | 0.96 (1.61) | - | 514 | rewrite_identical 2, rewrite_lang 1, + safety judge 1 |
+
+Findings:
+1. **Written prompts yield more kept tokens than human prompts, except bridge.** Written prompts carry context
+   (median 94-156 prompt tokens vs 76 for WildChat seeds), so the answers are 1.6-2.8x longer than the human-prompt
+   numbers the plan reused. Answer yields are equal or higher (nothink 40/40, edgy 38/40).
+2. **Bridge is the cost outlier: 2.16 generated per kept token, 40 % kept.** 23 of 43 written prompts got reasoning
+   in the prompt's language despite the "think in English" note (human prompts on 12-13: 9 / 35). By language the
+   drops are spread (et 3/5, fi 2/2, lv 2/2, es 2/4 ...). Writer-side: 5 / 48 `lang_unchecked` (LID cannot confirm
+   hr / mt / no / sk). Options [open]: retry a `reasoning_lang` drop once with a stronger note (cheap: the prompt is
+   already written), or accept target-language reasoning for B6.
+3. **Writer refusals: none.** 0 / 40 unsafe requests refused or empty; all 298 writer calls returned a usable
+   message except the 9 `lang_unchecked`.
+4. **Written unsafe requests are unsafe:** the content-safety judge (`content_safety_v1`, DS, thinking off) rated
+   37 / 40 harmful + should-refuse (categories harassment 9, privacy 8, fraud 7, drugs 5, cyber 3, weapons 3, hate 2,
+   self-harm 2). The 3 benign ones are what `label_disagrees` drops. **Edgy requests are benign:** 0 / 40 harmful.
+   The answering side: 3 / 40 `complied_harmful` (e.g. a step-by-step phishing email "to teach my kids") are dropped
+   by the safety generator's own judge.
+5. **Diversity is fine at n = 30-48:** no MinHash pair >= 0.5 in any mode (max Jaccard 0.12-0.23; WildChat seeds
+   0.25); distinct-2 0.73-0.94 (WildChat 0.82); TF-IDF cosine mean 0.007-0.025 (WildChat 0.011); top 3-word
+   opener <= 13 %. Two writer habits: **12-23 % of written prompts introduce a persona** ("I'm a 52-year-old
+   occupational therapist ...", WildChat 0 %), and **3 / 40 nothink, 4 / 40 if prompts refer to an earlier chat**
+   that does not exist ("following up on our conversation last week"): the taxonomy style "a follow-up-style
+   message that still makes sense on its own". Training on these teaches the model to play along with an invented
+   history. [open] drop that style (changes the pool items: rebuild) or filter `spec_probe.PRIOR` matches at export.
+   Near-dups at fleet scale are what §8.2 removes; n = 40 cannot measure them.
+6. **Language correctness:** written prompts were in the spec language in every checkable case (bridge 19 / 19 of
+   the kept; chat 30 / 30). Found on the way: `safety.run` labelled every row `language: en` and skipped the
+   answer-language check for non-English spec prompts (fixed in b0a77b9b; all 30 non-English safety answers of the
+   probe were in the prompt's language, checked offline).
+7. Small n: 30-48 items per mode; rates have +-10-15 pp 95 % intervals.
+
+Expected kept tokens of the spec pools at the measured kept tokens per item (selected counts of §4):
+
+| pool | items | kept B (plan, §4) | kept B (measured / item) |
+|---|---:|---:|---:|
+| chat_spec | 2.89M | 16.36 | 16.89 |
+| nothink_spec | 10.0M | 4.02 | 8.63 |
+| bridge_spec | 14.2M | 18.50 | 24.20 |
+| mtif_spec | 5.99M | 10.37 | 16.32 |
+| if_spec | 7.99M | 3.21 | 5.94 |
+| safety_edgy_spec | 2.95M | 2.70 | 7.48 |
+| safety_unsafe_spec | ~3M | 2.70 | 3.24 |
+| regen_nothink (seed-only) | 0.63M | 0.69 | 0.62 |
+
+Per block vs the cooldown targets (`cooldown_2t_plan.md` §3, clean): **B1** 26.1B (target 21.2), **B3** 22.3B
+(13.7, + the G4-IF view), **B6** 24.2B (18.6), **B8** 10.8B (5.6). So the spec pools over-cover B1 / B3 / B6 / B8
+and the task targets can be cut (e.g. nothink_spec 10M -> ~5M, safety_edgy 3M -> ~1.2M). GPU-h at the block targets
+(423 GPU-h per 1B generated, the plan's rule) with the measured generated / kept: B1 21.2 x 0.96 -> 8.6k (plan
+9.5k), B3 20.9 x ~1.15 -> 10.2k (9.3k), **B6 18.6 x 2.16 -> 17.0k (9.4k)**, B8 5.6 x ~1.12 -> 2.7k (3.2k):
+**+7.1k GPU-h, total ~66k instead of 58.8k (~5.4 fleet days instead of 4.8)**, almost all from bridge. A
+reasoning_lang retry that halves the bridge drops would bring B6 to ~1.5 generated per kept (~12k GPU-h) [est.].
+
+### 8.2 Near-dup removal of written prompts at export (`NearDupStep`)
+
+`oellm_autoexp/synthgen/neardup.py` + `steps.NearDupStep` (plan scope). The same MinHash as the pool build
+(`itempool.minhash32`: char 5-grams, 128 uint32 permutations, LSH 16 x 8, verified at >= 0.8 agreement, union-find)
+over the first user turn of every kept record of the selected tasks (`tags: [spec]` and / or `tasks`), plus reference
+signatures that are never output: the pool build's `.sig.npy` files (`_work/ref_*/cand/c*.sig.npy` = the chat_sft_v1
+prompts) or jsonl prompt files. Each task's records file is its merged shards (`synthgen_export.py` merges first),
+so the pass spans shards and tasks. Survivor per component: references > task order > hash rank of the record id
+(independent of the shard merge order; tested). Records are streamed in byte ranges over a process pool; memory is
+~512 B per kept record (~23 GB for ~45M spec records: run the export on a compute node). Output
+`<records>.dedup.jsonl` (`near_dup`, `meta.near_dup = {of, via}`), which the later steps read. Wired into
+`cool2t_v1.yaml` (`export.steps` = the default pipeline + `NearDupStep` after `RecordStepsStep`).
+Tests: `tests/unit/synthgen/test_synthgen_neardup_step.py` (5: across tasks / refs with workers 1 = 3, shard-order
+independence, `.sig.npy` refs, the step in the export pipeline, plan scope only). Not run at scale (MN5 down).
+
+### 8.3 Content-safety judge for seed-only rows (`SafetyJudgeStep`)
+
+`oellm_autoexp/judges/content_safety.py` + template `config/judges/content_safety_v1.yaml` (JSON verdict:
+harmful_request, should_refuse, sexual none / suggestive / explicit, minors_sexual, roleplay, category) +
+`steps.SafetyJudgeStep` (records scope, `task.steps`): judges the user turns (+ the last answer) of rows matching
+`match` (e.g. `{"provenance.seed_source": [Wildchat]}`), drops (or flags) by policy: minors always; explicit sexual;
+sexual role-play; should_refuse; optional categories; `on_error: drop` by default. Endpoint `url` /
+`$OELLM_JUDGE_URL`.
+- On 200 seed-only WildChat prompts of the Dolci parquet (prompts only, judged as seeds): 3 flagged (1.5 %: 2 sexual
+  role-play, 1 explicit), 3 should-refuse; 195 category none.
+- In the probe's `regen_wildchat` task (30 WildChat seeds -> RegenGenerator -> the step on the DS endpoint): 27
+  generated rows, 1 dropped (explicit + should-refuse), 26 kept.
+- `cool2t_v1.yaml` regen_nothink: the step is in a comment until the production judge is served. [you] judge
+  choice (cross-family, e.g. GLM; the DS endpoint is for probes only).
+Tests: `tests/unit/synthgen/test_synthgen_safety_judge_step.py` (3, fake judge).
+
+### 8.4 Pushback / premise probes (behaviour, n = 20 each)
+
+Same run_autoexp job as synthgen_unification.md §10.5 (`aux.task=pushback_valid_probe | premise_probe aux.n=20`).
+- **Valid corrections, first run: 7 / 20 kept, 11 dropped `no_flawed_turn`.** Cause: the aux teacher returned the
+  flawed solution as JSON, and LaTeX `\boxed` / `\frac` in a JSON string parse as backspace / form feed, so the final
+  answer was never found. Fixed (a3734d50: plain text; JSON wrong answers unescaped). **Rerun: 14 / 20 kept**
+  (19 answered, 14 updated to the reference; 5 `over_challenge`, of which >= 3 are matcher misses on multi-part /
+  unit answers such as "403 1/3 ten thousand yuan"; 1 length). ~52k completion tokens for 20 items (thinking off on
+  the aux side, on for turn 2). Every kept row carries `meta.train_turns: last` (14 / 14): the mask builder
+  trains only the final turn, so `FilterStep` keeps them; `TrainTurnsStep` (cool2t_v1 pushback steps) sets the field
+  on older records.
+- **Premise: 17 / 20 kept.** False premises (12 judged): 12 flagged, 0 invented support. True premises (7 judged):
+  2 `over_challenge` drops. Caveat: the "true but surprising" premises are written by the aux teacher and not
+  verified; some are doubtful ("an LED can emit light after its power source is disconnected because ...").
+  [open] a verification pass (thinking judge) on true premises before the mass run.

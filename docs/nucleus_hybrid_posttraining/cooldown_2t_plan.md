@@ -164,14 +164,14 @@ Two ratios drive the generation costs (measured with DS-V4.1-Flash, synthetic_da
 
 | block | generated / kept | from |
 |---|---:|---|
-| B1 no-think | 1.06 | |
+| B1 no-think | 1.06 | spec prompts 12-17: nothink 0.93, chat 0.98 (cool2t_items.md §8.1) |
 | B2 levels | 4.76 | |
-| B3 IF | 1.05 | |
+| B3 IF | 1.05 | spec prompts: if 1.01, mtif 1.22 |
 | B4 RC | 0.5 | [est.] |
 | B5 agentic | 0.73 | env 0.41, pi 0.26, fc_mock 0.55, fc_sim 3.85 |
-| B6 bridge | 1.20 | |
+| B6 bridge | 1.20 | **spec prompts: 2.16** (53 % reasoning_lang drops) |
 | B7 long context | 0.23 | |
-| B8 safety | 1.37 | |
+| B8 safety | 1.37 | spec prompts: edgy 1.04, unsafe 1.28 |
 | G2e | 1.1 | [est.] |
 | G5 span QA | 0.5 | [est.] |
 
@@ -202,6 +202,11 @@ generated ≈ 0.9 fleet days.
 | safety | `safety` | 5.6 (4.6) | 7.7 | 3.2k | 0.3 |
 | long context (B7 + G7 tasks) | `longctx` | 11.1 | 2.6 | 1.1k | 0.1 |
 | **total** | | **142.6 (119.1)** | **139.1 (112.5)** | **58.8k (47.6k)** | **4.8 (3.9)** |
+
+**Update 12-17 (spec-prompt probe, cool2t_items.md §8.1):** with the measured generated / kept of the written-prompt
+modes, B6 bridge costs ~17.0k GPU-h instead of 9.4k (2.16 generated per kept token), B1 / B3 / B8 change by < 1k
+each: **~66k GPU-h total (~5.4 fleet days) instead of 58.8k**. The spec pools hold more kept tokens per item than
+assumed (B1 26.1B, B3 22.3B, B6 24.2B, B8 10.8B at the selected counts), so task targets can be cut.
 
 The fleet is 64 two-node DS servers on 128 nodes: 403k tok/s decode = 34.9B per day, or 29.0B per day with prefill.
 - Loading is staggered in waves of 8, 25 min apart: a cold load reads 510 GB in ~17 min + ~5 min init. All 64 servers

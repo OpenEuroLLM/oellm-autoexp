@@ -664,6 +664,9 @@ issue. For the mass run, take easier verified items (turn-1 pass rate is already
 off, to get far below ~35k generated tokens per kept row. Not probed: the valid-correction half and `premise`.
 Their probe tasks are in the plan (`pushback_valid_probe`, `premise_probe`; run with `aux.task=... aux.n=20`).
 Outputs: `output/synthgen_behaviour_probe/pushback_probe/{pushback.jsonl,summary.json}` on the workstation.
+**12-17 follow-up (n = 20 each, cool2t_items.md §8.4):** valid corrections 14 / 20 kept after a fix (the first run lost
+11 / 20 to LaTeX inside the JSON flawed solution), every kept row `train_turns: last`; premise 17 / 20 kept (false
+premises 12 / 12 flagged, 0 invented; true premises unverified [open]).
 
 ### 10.6 Fleet sharding (2026-12-16, for the 2T cooldown fleet)
 

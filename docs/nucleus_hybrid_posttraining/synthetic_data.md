@@ -336,3 +336,14 @@ via `synthgen_export.py`).
 (options = the real `run()` kwargs, checked by a test); `synth_data.py run` validates `--kwargs` against it, sends
 the noise block only to `chat` (levels crashed on it before) and salts request seeds with `--seed`. New behaviour
 generators `pushback` / `premise` (sycophancy): [synthgen_unification.md](synthgen_unification.md) §10.
+
+## 11. Teacher-written prompts (cool2t spec pools), 2026-12-17
+
+Probe of every written-prompt mode (n = 30-48, DS test endpoint): [cool2t_items.md](cool2t_items.md) §8.1. In short:
+the writer never refused (0 / 40 unsafe requests; 37 / 40 judged really harmful, 0 / 40 edgy ones harmful); kept
+tokens per item are 1.6-2.8x the human-prompt numbers of §2.1 (nothink 863 vs 402, mtif 2,724 vs 1,731, edgy
+2,534 vs 914, chat 5,839 vs 5,656) at equal or better yields; **bridge is the outlier** (40 % kept, 2.16 generated
+per kept token: 23 / 43 reasoned in the prompt's language). Export now removes near-duplicate written prompts
+(`NearDupStep`, §8.2) and can judge seed-only rows for content safety (`SafetyJudgeStep`, §8.3: 1.5 % of WildChat
+seeds flagged NSFW / role-play). Fixed on the way: `safety.run` labelled non-English rows `en`; pushback valid
+corrections lost 11 / 20 to LaTeX inside JSON (now 14 / 20 kept, §8.4).
