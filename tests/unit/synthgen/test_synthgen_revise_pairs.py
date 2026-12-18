@@ -209,14 +209,14 @@ def test_cross_family_and_unavailable(tmp_path, monkeypatch):
     from oellm_autoexp.synthgen.revise import ReviseStep, ReviseStepConfig
 
     st = ReviseStep(ReviseStepConfig())
-    assert st._judge_name("ds41flash", "revise_critique", {"mistral": "revise_critique_for_mistral"}) == \
-        "revise_critique"
-    assert st._judge_name("mistral5flash", "revise_critique", {"mistral": "revise_critique_for_mistral"}) == \
-        "revise_critique_for_mistral"
+    # family-agnostic: the default critic is the registry's second-family entry; judge_for maps record families
+    assert st._judge_name("ds41flash", "revise_critique", {}) == "revise_critique"
+    assert st._judge_name("glm53", "revise_critique", {"glm": "revise_critique_deepseek"}) == \
+        "revise_critique_deepseek"
     with pytest.raises(ValueError, match="own family"):
-        st._judge_name("mistral5flash", "revise_critique", {})
+        st._judge_name("ds41flash", "revise_critique_deepseek", {})
     # no judge URL served: the export goes on, the records stay dropped
-    for k in ("OELLM_JUDGE_URL", "OELLM_JUDGE_URL_MISTRAL", "OELLM_JUDGE_URL_DEEPSEEK"):
+    for k in ("OELLM_JUDGE_URL", "OELLM_JUDGE_URL_SECOND", "OELLM_JUDGE_URL_DEEPSEEK"):
         monkeypatch.delenv(k, raising=False)
     plan = _plan(tmp_path)
     r = rec("if1", row(P_IF, "Rivers Matter.", constraints=LOWER), ["if_failed"])
@@ -275,17 +275,17 @@ def test_pair_export_sources(tmp_path):
     # attempts: one kept and one dropped answer of the same item and prompt (different records)
     a_keep = rec("x:ds", row(p2, "Plants use sunlight to make food from air and water."), keep=True, item_id="x")
     a_drop = rec("x:ms", row(p2, "Photosynthesis is when animals breathe."), drop=[DropReason.judge],
-                 teacher="mistral5flash", item_id="x", crosscheck_flags=["verdict_wrong"])
+                 teacher="glm53", item_id="x", crosscheck_flags=["verdict_wrong"])
     a_len = rec("x:cut", row(p2, "Plants use"), ["length"], item_id="x")                    # excluded loser
     # teachers: two kept answers of different teachers -> judged by both judges in both orders
     t1 = rec("y:ds", row(p2 + " (y)", "BETTER plants turn light into sugar."), keep=True, item_id="y")
-    t2 = rec("y:ms", row(p2 + " (y)", "plants are green."), keep=True, teacher="mistral5flash", item_id="y")
+    t2 = rec("y:ms", row(p2 + " (y)", "plants are green."), keep=True, teacher="glm53", item_id="y")
     # different prompts of one item (two writers): no pair
     z1 = rec("z:ds", row("prompt one is here", "a"), keep=True, item_id="z")
-    z2 = rec("z:ms", row("prompt two is here", "b"), keep=True, teacher="mistral5flash", item_id="z")
+    z2 = rec("z:ms", row("prompt two is here", "b"), keep=True, teacher="glm53", item_id="z")
     ctx = _ctx(tmp_path, plan, [r1, a_keep, a_drop, a_len, t1, t2, z1, z2])
     judge = FakeJudge()
-    st = PairExportStep(PairExportStepConfig(), client=judge)
+    st = PairExportStep(PairExportStepConfig(judges=["pairwise_second", "pairwise_deepseek"]), client=judge)
     st.validate()
     st.run(ctx, task=plan.tasks[0])
     pairs = [json.loads(x) for x in (ctx.export_dir / "pairs" / "t.jsonl").read_text().splitlines()]
@@ -294,15 +294,16 @@ def test_pair_export_sources(tmp_path):
     assert by["revision"]["chosen"]["content"] == good and by["revision"]["rejected"]["content"].startswith("Rivers")
     assert by["revision"]["reasons"] == ["if_failed"] and by["revision"]["mode"] == "no_think"
     assert by["attempts"]["chosen"]["content"].startswith("Plants use sunlight")
-    assert by["attempts"]["reasons"] == ["crosscheck"] and by["attempts"]["teachers"]["rejected"] == "mistral5flash"
+    assert by["attempts"]["reasons"] == ["crosscheck"] and by["attempts"]["teachers"]["rejected"] == "glm53"
     assert by["teachers"]["chosen"]["content"].startswith("BETTER")
-    assert set(by["teachers"]["verdicts"]) == {"pairwise", "pairwise_for_mistral"}
+    assert set(by["teachers"]["verdicts"]) == {"pairwise_second", "pairwise_deepseek"}
     assert sum("[Response A]" in s for s in judge.seen) == 4                            # 2 judges x 2 orders
     rep = ctx.report["tasks"]["t"]
     assert rep["pairs"]["revision"] == 1 and rep["pairs"]["skipped"]["excluded:length"] == 1
     assert rep["pairs"]["skipped"]["prompt_or_mode_mismatch"] == 1 and rep["revise"]["revised"] == 1
     # a position-inconsistent judge (always [[A]]) keeps no teacher pair
-    st2 = PairExportStep(PairExportStepConfig(sources=["teachers"]), client=FakeJudge(pairwise="inconsistent"))
+    st2 = PairExportStep(PairExportStepConfig(sources=["teachers"], judges=["pairwise_second", "pairwise_deepseek"]),
+                         client=FakeJudge(pairwise="inconsistent"))
     st2.run(ctx, task=plan.tasks[0])
     assert ctx.report["tasks"]["t"]["pairs"]["teachers"] == 0
     assert ctx.report["tasks"]["t"]["pairs"]["skipped"]["teachers_inconsistent"] == 1
@@ -344,3 +345,13 @@ def test_rows_with_constraint_names_only_are_not_revised():
     r = rec("m", row("Tell me about tea.", "Tea is old.", constraints=["all_lowercase", "num_words"]),
             drop=[DropReason.judge], crosscheck_flags=["verdict_wrong"])
     assert st.candidate(r)[1] == "no_constraints"
+
+
+def test_no_family_hardwired():
+    """The critic / pair judges come from the typed registry only (no model family in the step defaults)."""
+    from oellm_autoexp.synthgen.pairs import PairExportStepConfig
+    from oellm_autoexp.synthgen.revise import ReviseStepConfig
+
+    c = ReviseStepConfig()
+    assert c.judge_for == {} and c.check_judge_for == {} and PairExportStepConfig().judges == []
+    assert "mistral" not in json.dumps({k: v for k, v in vars(c).items()}).lower()

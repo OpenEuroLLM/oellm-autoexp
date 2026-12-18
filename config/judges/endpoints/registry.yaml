@@ -28,6 +28,16 @@ endpoints:
     chat_template_kwargs: {thinking_mode: chat}
     sampling: {temperature: 0.0, top_p: 1.0, seed: 0, max_tokens: 2048}
     concurrency: 64
+  # [open] PLACEHOLDER for the second judge family (the cross-family judge of DeepSeek-written data in ReviseStep /
+  # PairExportStep, revise_and_pairs.md). Not onboarded (user 12-18: Mistral 5 Flash is not used, licence;
+  # candidate NVIDIA Nemotron-3-Ultra-550B-A55B). Set family / teacher / model when one is served; until then no URL
+  # is found (OELLM_JUDGE_URL_SECOND unset) and the steps that use it skip, logged.
+  second_family:
+    family: second_family_tbd
+    model: teacher
+    url_env: OELLM_JUDGE_URL_SECOND
+    sampling: {temperature: 0.0, top_p: 1.0, seed: 0, max_tokens: 4096}
+    concurrency: 64
 
 uses:
   # SafetyJudgeStep (synthgen steps.py): content-safety classification of kept rows
@@ -45,10 +55,14 @@ uses:
   # the same jobs for Mistral-generated data (teacher_mix shards served by mistral5flash)
   safety_for_mistral: {endpoint: ds41flash, template: content_safety_v1}
   answer_crosscheck_for_mistral: {endpoint: ds41flash, template: answer_crosscheck_v1}
-  # ReviseStep (synthgen revise.py, revise_and_pairs.md): critique of a failed answer before the generating teacher
-  # rewrites it; the re-check of the revision uses answer_crosscheck(_for_mistral) / the safety contrast judge
-  revise_critique: {endpoint: mistral5flash, template: revise_critique_v1}
-  revise_critique_for_mistral: {endpoint: ds41flash, template: revise_critique_v1}
-  # PairExportStep (synthgen pairs.py): two-teacher answers judged pairwise in both orders by BOTH families (each
-  # family's self-preference cancels: only pairs both judges prefer the same way in both orders are kept)
-  pairwise_for_mistral: {endpoint: ds41flash, template: pairwise_short}
+  # ReviseStep (synthgen revise.py, revise_and_pairs.md): critique of a failed answer and the re-check of the
+  # revision (answer cross-check / safety contrast judge). Named by the JUDGE's family; the step picks one per record
+  # family (ReviseStepConfig.judge / judge_for, check_judge / check_judge_for), check_cross_family enforced.
+  revise_critique: {endpoint: second_family, template: revise_critique_v1}
+  revise_check: {endpoint: second_family, template: answer_crosscheck_v1}
+  revise_critique_deepseek: {endpoint: ds41flash, template: revise_critique_v1}
+  revise_check_deepseek: {endpoint: ds41flash, template: answer_crosscheck_v1}
+  # PairExportStep (synthgen pairs.py): two-teacher answers judged pairwise in both orders by one judge per family
+  # (each family's self-preference cancels: only pairs all judges prefer the same way in both orders are kept)
+  pairwise_second: {endpoint: second_family, template: pairwise_short}
+  pairwise_deepseek: {endpoint: ds41flash, template: pairwise_short}

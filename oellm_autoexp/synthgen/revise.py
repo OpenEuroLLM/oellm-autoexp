@@ -5,8 +5,8 @@ takes the dropped records whose every drop reason is REVISABLE (:data:`REVISABLE
 and a rewrite of the visible answer can fix it) and, per record, up to ``max_rounds`` times:
 
 1. **critique**: a judge of ANOTHER family than the generating teacher (typed judge entries of
-   ``config/judges/endpoints/registry.yaml``: ``revise_critique`` / ``revise_critique_for_mistral``;
-   ``check_cross_family``) reads the conversation, the final answer, the failed checks (IF constraints, wrong
+   ``config/judges/endpoints/registry.yaml``: ``judge`` for every record, ``judge_for`` = record family -> entry;
+   ``check_cross_family``; no family is hard-wired) reads the conversation, the final answer, the failed checks (IF constraints, wrong
    language, the cross-check verdict, the safety verdict) and 1-3 principles of the constitution
    (``config/judges/constitution_v1.yaml``, drawn deterministically per record) and writes a short critique
    (template ``revise_critique_v1``; ``fixable: false`` ends the record);
@@ -340,9 +340,9 @@ class ReviseStepConfig(ConfigInterface):
     revise_template: str = "revise_answer_v1"
     check_template: str = "answer_crosscheck_v1"
     judge: str = "revise_critique"
-    judge_for: dict[str, str] = field(default_factory=lambda: {"mistral": "revise_critique_for_mistral"})
-    check_judge: str = "answer_crosscheck"
-    check_judge_for: dict[str, str] = field(default_factory=lambda: {"mistral": "answer_crosscheck_for_mistral"})
+    judge_for: dict[str, str] = field(default_factory=dict)
+    check_judge: str = "revise_check"
+    check_judge_for: dict[str, str] = field(default_factory=dict)
     recheck_judge: bool = True
     url: str | None = None
     client_config: str | None = None
