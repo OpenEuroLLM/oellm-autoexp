@@ -240,7 +240,8 @@ def test_library_docs_and_docs_family(tmp_path, fake_server, monkeypatch):
 
     _srv, url = fake_server(policy)
     cc = write_client_config(tmp_path / "client.yaml", url)
-    plan = _plan(tmp_path, cc, family="explore_docs", gen="ExploreDocsGenerator", target=1, doc_corpus=str(corpus))
+    plan = _plan(tmp_path, cc, family="explore_docs", gen="ExploreDocsGenerator", target=1, doc_corpus=str(corpus),
+                 require_library_question=True)
     r = sp.run_task(plan, plan.tasks[0], n=1, concurrency=1)[0]
     assert r["keep"], (r.get("drop_reasons"), r.get("meta", {}).get("validation"))
     assert r["generator"] == "sess_explore_docs" and len(r["meta"]["validation"]["library"]) >= 20 - 0

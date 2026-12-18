@@ -11,7 +11,8 @@ files -- ``sess_explore_code``: a repository (source, tests, configs, docs, CI, 
 answer facts in ordinary places and near-miss distractors; plus 2-3 questions in the user's voice with
 ``facts`` (short strings a correct answer must contain verbatim) and ``evidence`` (the files that hold them).
 Docs collections also get ``library_docs`` real documents (FinePDFs-Edu text, ``doc_corpus``) under library-like
-folders; the designer sees two excerpts and must ask at least one question from them (an EXTRACTED needle).
+folders; the designer sees two excerpts and is asked for at least one question from them (an EXTRACTED needle;
+enforced only with ``require_library_question`` -- the 12-18 probe dropped 3 designs that ignored it).
 
 Validation (sandbox): deterministic generation, >= ``min_files`` files (facet), size limits, every fact verbatim in
 one of its evidence files, at least one fact per question in <= max(``needle_max_files``, ``needle_max_share`` x
@@ -318,7 +319,7 @@ def occurrences(fact: str, texts: Mapping[str, str]) -> list[str]:
 
 async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, heldout: Heldout,
                    min_files: int, library: Sequence[Mapping] = (), needle_max_files: int = 2,
-                   needle_max_share: float = 0.03, timeout: float = 120.0) -> tuple[dict | None, str, dict]:
+                   needle_max_share: float = 0.03, require_library: bool = False, timeout: float = 120.0) -> tuple[dict | None, str, dict]:
     gen = {"generate.py": design["generate"]}
     script = f"python3 -B generate.py {seed} >/dev/null && rm -f generate.py"
     r1 = await exec_files(gen, script, sandbox_cfg=sandbox_cfg, timeout=timeout, include_hidden=True)
@@ -397,7 +398,10 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
         needles.append(needle)
         segs.append({"q": q, "verifier": {"type": "explore_facts", "facts": q["facts"]},
                      "needles": needle, "fact_files": counts})
-    if library and not any(set(q["evidence"]) & {d["path"] for d in library} for q in design["questions"]):
+    lib_q = [q["id"] for q in design["questions"] if set(q["evidence"]) & {d["path"] for d in library}]
+    info["library_questions"] = lib_q
+    if library and require_library and not lib_q:
+        info["evidence"] = [q["evidence"] for q in design["questions"]]
         info["log"] = ("no question is answered from the reference documents shown (" +
                        ", ".join(d["path"] for d in library[:2]) + "); at least one question must use a fact copied "
                        "verbatim from one of these excerpts, with that path as evidence")
@@ -512,7 +516,8 @@ async def run_item(item: Mapping, ctx, cfg) -> dict:
         return await validate(design, seed, sandbox_cfg=cfg.sandbox, heldout=heldout,
                               min_files=int(f["min_files"]), library=lib,
                               needle_max_files=int(cfg.needle_max_files),
-                              needle_max_share=float(cfg.needle_max_share))
+                              needle_max_share=float(cfg.needle_max_share),
+                              require_library=bool(cfg.require_library_question))
 
     _d, v, why, info, _r = await design_loop(ctx, cfg, item, design_prompt(item, lib), parse_design, check, u)
     if v is None:

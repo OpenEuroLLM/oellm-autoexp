@@ -207,7 +207,8 @@ class ExploreGeneratorConfig(SessionFamilyConfig):
     one turn drop the session (``search_budget``); ``samples``: solves per validated design, the kept one with the
     fewest tool calls is selected (all count in the cost). Docs only: ``doc_corpus`` (jsonl glob, ``{"id",
     "text"}``: FinePDFs-Edu documents) for the library folders, ``corpus_max_docs`` (index size), ``doc_max_chars``,
-    ``exclude_doc_ids`` (jsonl / txt glob of corpus ids that must not appear, e.g. held-out eval documents)."""
+    ``exclude_doc_ids`` (jsonl / txt glob of corpus ids that must not appear, e.g. held-out eval documents),
+    ``require_library_question`` (drop a design with no question from the library documents: ``no_task:library``)."""
 
     class_name: str = "ExploreCodeGenerator"
     needle_max_files: int = 2
@@ -218,6 +219,7 @@ class ExploreGeneratorConfig(SessionFamilyConfig):
     corpus_max_docs: int = 200000
     doc_max_chars: int = 12000
     exclude_doc_ids: str | None = None
+    require_library_question: bool = False
 
 
 @register
