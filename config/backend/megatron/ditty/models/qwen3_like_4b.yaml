@@ -31,7 +31,7 @@ untie_embeddings_and_output_weights: false
 
 # NORMALIZATION
 normalization: "RMSNorm"
-norm_epsilon: 1.e-5 # rmsnorm epsilon
+layernorm_epsilon: 1.e-5 # rmsnorm epsilon
 qk_layernorm: True # enable qk-norm
 attention_dropout: 0.0
 hidden_dropout: 0.0
@@ -51,7 +51,7 @@ optimizer: adam
 adam_beta1: 0.9
 adam_beta2: 0.95
 adam_eps: 1.0e-8
-lr: 0.0006  # Provisional; set the production peak LR before training.
+lr: 0.000142 #1.42e-4 from https://github.com/OpenEuroLLM/Taskboard/issues/473#issuecomment-7840039275
 min_lr: 0.0
 lr_decay_style: WSD
 lr_wsd_decay_style: linear

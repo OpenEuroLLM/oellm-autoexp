@@ -1,5 +1,5 @@
 class_name: Container
-image: /scratch/project_465002530/containers/AutoExp_2026-07-02.sif
+image: /flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64.sif
 runtime: singularity
 bind:
   [

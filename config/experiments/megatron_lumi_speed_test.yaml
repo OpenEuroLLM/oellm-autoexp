@@ -18,6 +18,7 @@ backend:
     save_interval: 10000000
     save: null
     load: null
+    tokenizer_model: /scratch/project_465002530/cache/huggingface/hub/models--openeurollm--tokenizer-256k/snapshots/c4e908629f1355e327acfb54ac262e28211060a6
 
 job:
   name: megatron_lumi_speed_test

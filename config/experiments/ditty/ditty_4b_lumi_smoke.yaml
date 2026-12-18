@@ -46,4 +46,4 @@ slurm:
     signal: null
 
 container:
-  image: /appl/local/laifs/containers/lumi-multitorch-u24r72f21m50t213-20261203_155213/lumi-multitorch-plus-u24r72f21m50t213-20261203_155213.sif
+  image: /flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64.sif
