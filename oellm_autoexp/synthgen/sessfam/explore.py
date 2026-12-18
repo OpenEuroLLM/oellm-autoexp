@@ -377,7 +377,10 @@ async def validate(design: Mapping, seed: int, *, sandbox_cfg: Mapping | None, h
                 occ = sorted(set(occ) | set(named) | {k for k in files if k == fp or k.endswith("/" + fp)})
             if not set(occ) & set(q["evidence"]):
                 info["fact_not_in_evidence"] = f
-                info["log"] = f"{q['id']}: fact {f!r} does not occur verbatim in its evidence files {q['evidence']}"
+                ev = q["evidence"][0]
+                info["log"] = (f"{q['id']}: fact {f!r} does not occur verbatim in its evidence files {q['evidence']}. "
+                               f"Copy facts exactly from the files generate.py writes (values that the script draws "
+                               f"at random cannot be facts). Start of {ev} as generated:\n" + texts[ev][:1500])
                 return None, "no_agreement:fact_not_in_evidence", info
             counts[f] = len(occ)
             if has_fact(fact_norm(q["message"]), f):
