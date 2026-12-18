@@ -34,6 +34,23 @@ except ImportError:  # pragma: no cover
     HAVE_HTTPX = False
 
 
+# per-teacher request / reply conversions (TeacherConfig.message_format); "openai" = none
+MESSAGE_FORMATS = ("openai", "mistral", "inkling")
+
+
+def _adapter(message_format: str):
+    """The conversion module of a message format (``adapt_request`` / ``normalize_choice``), None for openai."""
+    if message_format == "mistral":
+        from . import mistral
+
+        return mistral
+    if message_format == "inkling":
+        from . import inkling
+
+        return inkling
+    return None
+
+
 class ServerError(RuntimeError):
     def __init__(self, status: int, body: str):
         super().__init__(f"HTTP {status}: {body[:500]}")
@@ -91,8 +108,9 @@ class OpenAIClient:
                  timeout_s: float = 3600.0, max_retries: int = 4, max_concurrency: int = 256,
                  message_format: str = "openai"):
         # "mistral": requests / replies go through traces/mistral.py (tool-call ids, effort, raw [THINK] fallback)
-        if message_format not in ("openai", "mistral"):
-            raise ValueError(f"message_format must be openai | mistral, got {message_format!r}")
+        # "inkling": traces/inkling.py (Inkling 2 Small: think-off / effort mapping, reasoning field, tool-call form)
+        if message_format not in MESSAGE_FORMATS:
+            raise ValueError(f"message_format must be one of {' | '.join(MESSAGE_FORMATS)}, got {message_format!r}")
         self.message_format = message_format
         urls = [base_urls] if isinstance(base_urls, str) else list(base_urls)
         if not urls:
@@ -179,18 +197,15 @@ class OpenAIClient:
                                    **dict(sampling or {}), **dict(extra_body or {})}
         if tools:
             payload["tools"] = list(tools)
-        if self.message_format == "mistral":
-            from . import mistral
-
-            msgs, payload = mistral.adapt_request(payload.pop("messages"), payload)
+        adapter = _adapter(self.message_format)
+        if adapter is not None:
+            msgs, payload = adapter.adapt_request(payload.pop("messages"), payload)
             payload["messages"] = msgs
         out, url, dt = await self.post("/chat/completions", payload)
         choices = [parse_choice(c) for c in sorted(out.get("choices", []), key=lambda c: c.get("index", 0))]
-        if self.message_format == "mistral":
-            from . import mistral
-
+        if adapter is not None:
             for ch in choices:
-                fixed = mistral.normalize_choice((ch.raw or {}).get("message") or {})
+                fixed = adapter.normalize_choice((ch.raw or {}).get("message") or {})
                 ch.content, ch.reasoning, ch.tool_calls = fixed["content"], fixed["reasoning"], fixed["tool_calls"]
         return ChatResult(choices, out.get("usage") or {}, dt, url)
 

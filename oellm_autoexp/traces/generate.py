@@ -72,7 +72,7 @@ class TeacherConfig:
     domains: list[str] | None = None
     agentic: bool = True
     timeout_s: float = 7200.0
-    message_format: str = "openai"  # "mistral": Mistral 5 request/reply conversion (traces/mistral.py)
+    message_format: str = "openai"  # "mistral" | "inkling": request/reply conversion (traces/mistral.py, inkling.py)
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "TeacherConfig":
