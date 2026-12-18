@@ -582,6 +582,8 @@ can lift the tool CLIs automatically). M1-M4 ≈ 2 days. M5: `pushback`/`premise
 How to add a generator / category: §6 holds, with `synthgen/generators/<module>.py` and one entry in
 `generators.MODULES` instead of `_ensure_registrations()`.
 
+Student takeover (12-18, [student_takeover.md](student_takeover.md)): `synthgen/generators/takeover.py` (`TakeoverGenerator` wraps a session family / mtif / bridge config; our model drives, the teacher takes over at the first program-detected error; student turns `"train": false`), plan `takeover_v1.yaml`.
+
 ### 10.2 Deviations from §3-§8 (decided while implementing)
 
 - **Tranche 1 keeps its selection and seeds.** The typed `tranche1.yaml` uses `selection: client` and

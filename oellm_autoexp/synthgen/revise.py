@@ -448,7 +448,9 @@ class ReviseStep(BaseStep):
                 return None, "think_row_instructed"
             convert = True
         cons = row_constraints(row)
-        if "if_failed" in keys and not cons:
+        # the row must satisfy IF constraints but only their names are stored (mtif rows before 12-18): a revision
+        # could not be re-checked against them
+        if not cons and ("if_failed" in keys or (row.get("meta") or {}).get("constraints")):
             return None, "no_constraints"
         lang = row_lang(rec, row)
         if ({"lang", "script"} & set(keys)) and not lang:

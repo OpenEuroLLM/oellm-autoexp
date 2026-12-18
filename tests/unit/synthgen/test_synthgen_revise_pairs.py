@@ -336,3 +336,11 @@ def test_record_steps_chunked_same_output(tmp_path):
         RecordStepsStep(RecordStepsStepConfig(chunk=chunk)).run(ctx, task=plan.tasks[0])
         outs[chunk] = (ctx.records["t"].read_text(), ctx.report["tasks"]["t"]["record_steps"])
     assert outs[0] == outs[3] and outs[3][1]["kept"] == 6 and outs[3][1]["records"] == 10
+
+
+def test_rows_with_constraint_names_only_are_not_revised():
+    """An mtif row from before constraint_specs stores only constraint NAMES: a revision could not be re-checked."""
+    st = _step()
+    r = rec("m", row("Tell me about tea.", "Tea is old.", constraints=["all_lowercase", "num_words"]),
+            drop=[DropReason.judge], crosscheck_flags=["verdict_wrong"])
+    assert st.candidate(r)[1] == "no_constraints"
