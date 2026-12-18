@@ -177,7 +177,7 @@ class ShardedJsonlSource(BaseSource):
         return self._select(rows, seed, name)
 
     def shard_targets(self, target: int) -> list[int]:
-        from .itempool import apportion
+        from .seeds import apportion
 
         counts = self.counts()
         if self.config.n:

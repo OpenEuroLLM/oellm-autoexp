@@ -26,7 +26,7 @@ from typing import Iterable, Sequence
 
 import numpy as np
 
-from .seeds import item_shard
+from .seeds import apportion, item_shard  # noqa: F401 - apportion re-exported
 
 _M64 = np.uint64(0x9E3779B97F4A7C15)
 _MASK32 = np.uint64(0xFFFFFFFF)
@@ -311,23 +311,6 @@ def neardup_labels(bands: np.ndarray, sigs: np.ndarray, threshold: float = 0.8,
 
 def shard_of(item_id: str, shards: int) -> int:
     return item_shard(str(item_id), int(shards))
-
-
-def apportion(total: int, counts: Sequence[int]) -> list[int]:
-    """Split ``total`` over buckets proportionally to ``counts`` (largest remainder, ties by index), never more than
-    a bucket holds; ``total`` >= sum(counts) gives the counts themselves."""
-    counts = [int(c) for c in counts]
-    s = sum(counts)
-    if total >= s:
-        return counts
-    if total <= 0 or s == 0:
-        return [0] * len(counts)
-    raw = [total * c / s for c in counts]
-    out = [int(r) for r in raw]
-    rest = total - sum(out)
-    for i in sorted(range(len(counts)), key=lambda i: (-(raw[i] - out[i]), i))[:rest]:
-        out[i] += 1
-    return out
 
 
 def sha256_file(path: str | Path) -> str:

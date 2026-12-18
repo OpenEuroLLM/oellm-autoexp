@@ -97,3 +97,21 @@ def select_items(items: Sequence[Mapping[str, Any]], *, seed: int, source: str, 
 def plan_seeds(plan_seed: int, tasks: Iterable[Any]) -> dict[str, int]:
     """``{task name: task seed}`` for a plan (``task.seed`` wins over the plan seed)."""
     return {t.name: task_seed(plan_seed, t.name, getattr(t, "seed", None)) for t in tasks}
+
+
+def apportion(total: int, counts: Sequence[int]) -> list[int]:
+    """Split ``total`` over buckets proportionally to ``counts`` (largest remainder, ties by index), never more than
+    a bucket holds; ``total`` >= sum(counts) gives the counts themselves. Pure Python: the fleet driver and the
+    clients run in the autoexp env, which has no numpy (``itempool`` re-exports it for the pool builder)."""
+    counts = [int(c) for c in counts]
+    s = sum(counts)
+    if total >= s:
+        return counts
+    if total <= 0 or s == 0:
+        return [0] * len(counts)
+    raw = [total * c / s for c in counts]
+    out = [int(r) for r in raw]
+    rest = total - sum(out)
+    for i in sorted(range(len(counts)), key=lambda i: (-(raw[i] - out[i]), i))[:rest]:
+        out[i] += 1
+    return out

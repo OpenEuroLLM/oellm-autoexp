@@ -205,3 +205,48 @@ def test_driver_task_groups(tmp_path, capsys):
     # a legacy plan refuses the filter
     with pytest.raises(SystemExit):
         m.load_plan(str(ROOT / "config/posttrain/traces/synthgen_tranche1.yaml"), "A", tasks=["nothink"])
+
+
+def test_driver_and_shard_targets_need_no_numpy(tmp_path):
+    """The fleet driver and the run-task clients run in the MN5 autoexp env, which has no numpy: a pre-sharded
+    source's shard targets must not import it (12-18: `apportion` came from itempool -> numpy -> every fleet run
+    would have died at plan load)."""
+    import subprocess
+    import sys
+    import textwrap
+
+    import yaml
+
+    pool = tmp_path / "pool"
+    pool.mkdir()
+    rows = [{"id": f"it{k}", "prompt": f"p{k}"} for k in range(30)]
+    per = {f"S{k:02d}": [r for r in rows if seeds.item_shard(r["id"], 2) == k] for k in range(2)}
+    for part, rs in per.items():
+        (pool / f"{part}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rs))
+    (pool / "_counts.json").write_text(json.dumps({"per_shard": {p: len(rs) for p, rs in per.items()}}))
+    plan = {"seed": 5, "out_root": str(tmp_path / "out"), "shards": 2,
+            "sources": {"s": {"class_name": "ShardedJsonlSource", "dir": str(pool), "shards": 2},
+                        "f": {"class_name": "FacetSource", "family": "data_task", "n": 50, "shards": 2,
+                              "taxonomy": str(ROOT / "config/posttrain/synthgen/items/session_facets_v1.yaml")}},
+            "tasks": [{"name": "nt", "category": "nothink", "part": "shards", "source": "s", "target": 20,
+                       "generator": {"class_name": "NothinkGenerator"}},
+                      {"name": "sd", "category": "tool", "part": "shards", "source": "f", "target": 10,
+                       "generator": {"class_name": "DataTaskGenerator"}}]}
+    path = tmp_path / "plan.yaml"
+    path.write_text(yaml.safe_dump(plan))
+    code = textwrap.dedent(f"""
+        import sys, importlib.util
+        sys.modules["numpy"] = None          # import numpy -> ImportError, like the autoexp env
+        sys.path.insert(0, {str(ROOT)!r})
+        spec = importlib.util.spec_from_file_location("sr", {str(ROOT / "scripts/posttrain/traces/synthgen_run.py")!r})
+        m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        _, tasks = m.load_plan({str(path)!r}, "S01")
+        print(sorted((t["name"], t["target"]) for t in tasks))
+    """)
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=str(ROOT))
+    assert r.returncode == 0, r.stderr[-2000:]
+    got = dict(eval(r.stdout.strip().splitlines()[-1]))
+    full = sp.load_plan(path)
+    assert sum(sp.shard_target(full, full.tasks[0], k) for k in range(2)) == 20
+    assert got["nt.S01"] == sp.shard_target(full, full.tasks[0], 1)
+    assert got["sd.S01"] == sp.shard_target(full, full.tasks[1], 1)
