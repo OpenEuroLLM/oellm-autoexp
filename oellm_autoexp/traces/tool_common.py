@@ -75,7 +75,7 @@ def finalize(conv: Sequence[Mapping[str, Any]], workspace_paths: Mapping[str, st
 
 def make_client(tc: TeacherConfig, max_retries: int = 8) -> OpenAIClient:
     return OpenAIClient(tc.base_urls, tc.model, timeout_s=tc.timeout_s, max_retries=max_retries,
-                        max_concurrency=tc.max_concurrency)
+                        max_concurrency=tc.max_concurrency, message_format=tc.message_format)
 
 
 def add_usage(acc: dict, usage: Mapping | None) -> None:

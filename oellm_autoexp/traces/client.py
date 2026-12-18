@@ -88,7 +88,12 @@ class _Endpoint:
 
 class OpenAIClient:
     def __init__(self, base_urls: str | Sequence[str], model: str, api_key: str = "EMPTY",
-                 timeout_s: float = 3600.0, max_retries: int = 4, max_concurrency: int = 256):
+                 timeout_s: float = 3600.0, max_retries: int = 4, max_concurrency: int = 256,
+                 message_format: str = "openai"):
+        # "mistral": requests / replies go through traces/mistral.py (tool-call ids, effort, raw [THINK] fallback)
+        if message_format not in ("openai", "mistral"):
+            raise ValueError(f"message_format must be openai | mistral, got {message_format!r}")
+        self.message_format = message_format
         urls = [base_urls] if isinstance(base_urls, str) else list(base_urls)
         if not urls:
             raise ValueError("no base url")
@@ -174,10 +179,20 @@ class OpenAIClient:
                                    **dict(sampling or {}), **dict(extra_body or {})}
         if tools:
             payload["tools"] = list(tools)
+        if self.message_format == "mistral":
+            from . import mistral
+
+            msgs, payload = mistral.adapt_request(payload.pop("messages"), payload)
+            payload["messages"] = msgs
         out, url, dt = await self.post("/chat/completions", payload)
-        return ChatResult([parse_choice(c) for c in sorted(out.get("choices", []),
-                                                          key=lambda c: c.get("index", 0))],
-                          out.get("usage") or {}, dt, url)
+        choices = [parse_choice(c) for c in sorted(out.get("choices", []), key=lambda c: c.get("index", 0))]
+        if self.message_format == "mistral":
+            from . import mistral
+
+            for ch in choices:
+                fixed = mistral.normalize_choice((ch.raw or {}).get("message") or {})
+                ch.content, ch.reasoning, ch.tool_calls = fixed["content"], fixed["reasoning"], fixed["tool_calls"]
+        return ChatResult(choices, out.get("usage") or {}, dt, url)
 
     async def completions(self, prompt: str | Sequence[int], **kw) -> dict:
         payload = {"model": self.model, "prompt": prompt if isinstance(prompt, str) else list(prompt), **kw}

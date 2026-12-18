@@ -72,6 +72,7 @@ class TeacherConfig:
     domains: list[str] | None = None
     agentic: bool = True
     timeout_s: float = 7200.0
+    message_format: str = "openai"  # "mistral": Mistral 5 request/reply conversion (traces/mistral.py)
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "TeacherConfig":
@@ -216,6 +217,7 @@ class Generator:
         for t in teachers:
             if t.name not in self.clients:
                 self.clients[t.name] = OpenAIClient(t.base_urls, t.model, timeout_s=t.timeout_s,
+                                                    message_format=t.message_format,
                                                     max_concurrency=t.max_concurrency)
         self.sandbox_config = dict(sandbox_config or {})
         self.episode = dict(episode or {})

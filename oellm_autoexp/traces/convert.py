@@ -48,7 +48,7 @@ _SPECIAL = re.compile(
     r"return|call|start|message|channel|constrain)\|>"
     r"|<｜[^｜<>\n]{1,40}｜>|<\|[a-z_]{2,30}\|>|\]~b\]|\[e~\[|\]<\]|\[>\[|<\|tool_calls_section_(?:begin|end)\|>"
 )
-MODEL_NAMES = r"(?:DeepSeek|Kimi|Moonshot(?: AI)?|ChatGLM|GLM(?:-\d[\w.]*)?|Zhipu(?: AI)?|Z\.ai|MiniMax|Qwen|" \
+MODEL_NAMES = r"(?:DeepSeek|NemoChonk|Kimi|Moonshot(?: AI)?|ChatGLM|GLM(?:-\d[\w.]*)?|Zhipu(?: AI)?|Z\.ai|MiniMax|Qwen|" \
               r"Tongyi|Alibaba Cloud|ChatGPT|GPT-\d[\w.]*|OpenAI|Claude|Anthropic|Gemini|Llama|Mistral)"
 _IDENTITY = re.compile(
     r"[^.!?\n]*\b(?:I am|I'm|my name is|I was (?:developed|created|trained|made|built)|"
@@ -56,7 +56,7 @@ _IDENTITY = re.compile(
     re.I)
 _NAME = re.compile(r"\b" + MODEL_NAMES + r"\b")
 # names distinctive enough to drop a trace for (not Claude Shannon, the Gemini constellation, ...)
-_LEAK = re.compile(r"\b(?:DeepSeek|Kimi|Moonshot AI|ChatGLM|GLM-\d[\w.]*|Zhipu|Z\.ai|MiniMax|Qwen|Tongyi|"
+_LEAK = re.compile(r"\b(?:DeepSeek|Mistral AI|NemoChonk|Kimi|Moonshot AI|ChatGLM|GLM-\d[\w.]*|Zhipu|Z\.ai|MiniMax|Qwen|Tongyi|"
                    r"ChatGPT|GPT-\d[\w.]*|OpenAI|Anthropic)\b")
 _FENCE = re.compile(r"(```.*?```)", re.S)
 

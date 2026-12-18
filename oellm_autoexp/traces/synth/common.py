@@ -96,7 +96,7 @@ class Teacher:
     def from_config(cls, tcfg, **kw) -> "Teacher":
         """From a generate.TeacherConfig (synth_v0.yaml ``teachers:``)."""
         client = OpenAIClient(tcfg.base_urls, tcfg.model, max_concurrency=tcfg.max_concurrency,
-                              timeout_s=tcfg.timeout_s)
+                              timeout_s=tcfg.timeout_s, message_format=tcfg.message_format)
         extra = dict(tcfg.extra_body or {})
         return cls(client, tcfg.name, tcfg.sampling, extra, **kw)
 
@@ -123,7 +123,7 @@ class Teacher:
         if ch is None:
             return Reply("", "", "error", res.usage, error="no choice")
         content, reasoning = ch.content or "", ch.reasoning or ""
-        if not reasoning and "<think>" in content:
+        if not reasoning and ("<think>" in content or "[THINK]" in content):
             reasoning, content, _closed = split_inline_reasoning(content)
         if usage is not None:
             usage.add(role, res.usage)
