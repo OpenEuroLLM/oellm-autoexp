@@ -144,16 +144,17 @@ def test_premise_uses_cross_family_judge(tmp_path, fake_server):
 
     def judge_policy(body):
         seen["judge"] += 1
-        assert "chat_template_kwargs" not in body and body["reasoning_effort"] == "low"   # Mistral request rules
+        # the premise judge asks without thinking: the Inkling adapter sends effort none (Mistral had no off mode)
+        assert "chat_template_kwargs" not in body and body["reasoning_effort"] == "none"
         return base(body)
 
     _s1, url = fake_server(behaviour_policy())
     _s2, jurl = fake_server(judge_policy)
     cc = write_client_config(tmp_path / "client.yaml", url)
     cfg = yaml.safe_load(cc.read_text())
-    cfg["teachers"].append({"name": "mistral5flash_judge", "model": "teacher", "base_urls": [],
+    cfg["teachers"].append({"name": "inkling2small_judge", "model": "teacher", "base_urls": [],
                             "sampling": {"temperature": 0.0, "max_tokens": 256},
-                            "extra_body": {"reasoning_effort": "low"}, "message_format": "mistral",
+                            "extra_body": {"reasoning_effort": "low"}, "message_format": "inkling",
                             "max_concurrency": 4, "timeout_s": 30})
     cc.write_text(yaml.safe_dump(cfg))
     d = {"seed": 3, "out_root": str(tmp_path / "out"), "client_config": str(cc), "sources": {},
@@ -166,9 +167,9 @@ def test_premise_uses_cross_family_judge(tmp_path, fake_server):
     assert len(recs) == 3 and seen["judge"] >= 3
     assert all(r["meta"]["judge"] == "premise_verify" for r in recs)
     assert any(r["keep"] for r in recs)
-    d["tasks"][0]["generator"]["teacher"] = "mistral5flash"    # Mistral data judged by Mistral: refused
-    cfg["teachers"].append({**cfg["teachers"][0], "name": "mistral5flash"})
-    cfg["teachers"].append({**cfg["teachers"][1], "name": "mistral5flash_nothink"})
+    d["tasks"][0]["generator"]["teacher"] = "inkling2small"    # Inkling data judged by Inkling: refused
+    cfg["teachers"].append({**cfg["teachers"][0], "name": "inkling2small"})
+    cfg["teachers"].append({**cfg["teachers"][1], "name": "inkling2small_nothink"})
     cc.write_text(yaml.safe_dump(cfg))
     errs = sp.validate_plan(sp.plan_from_dict(d), None)[0]
     assert any("own family" in e for e in errs)

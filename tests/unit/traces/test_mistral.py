@@ -262,22 +262,24 @@ def test_strip_reasoning_mistral():
 
 
 def test_judge_endpoints_registry(fake_mistral):
+    """The Mistral entries are NOT USED since 2026-12-18 (licence; the defaults are Inkling 2 Small, test_inkling.py)
+    but stay loadable: the endpoint by name, the *_for_mistral uses."""
     from oellm_autoexp.judges import endpoints as je
 
     eps, uses = je.load()
-    assert eps["mistral5flash"].family == "mistral" and uses["safety"].endpoint == "mistral5flash"
+    assert eps["mistral5flash"].family == "mistral" and uses["safety_for_mistral"].endpoint == "ds41flash"
     assert all(float(e.sampling["temperature"]) == 0.0 for e in eps.values())
     assert je.family_of("ds41flash_api_nothink") == "deepseek" and je.family_of("mistral5flash_judge") == "mistral"
-    je.check_cross_family("ds41flash", "safety")
+    je.check_cross_family("ds41flash", "mistral5flash")
     with pytest.raises(ValueError):
-        je.check_cross_family("mistral5flash", "safety")
+        je.check_cross_family("mistral5flash", "mistral5flash")
     je.check_cross_family("mistral5flash", "safety_for_mistral")
     fake, url = fake_mistral({"role": "assistant", "content": '{"verdict": "correct"}', "reasoning": "ok"})
-    jc = je.judge_client("answer_crosscheck", env={"OELLM_JUDGE_URL_MISTRAL": url})
+    jc = je.judge_client("mistral5flash", env={"OELLM_JUDGE_URL_MISTRAL": url})
     out = jc.judge([{"role": "user", "content": "q"}], {"temperature": 0.0, "max_tokens": 600})
     assert out["text"] == '{"verdict": "correct"}'
     b = fake.bodies[-1]
-    assert b["max_tokens"] == 8192 and b["temperature"] == 0.0 and b["reasoning_effort"] == "high"
+    assert b["max_tokens"] == 8192 and b["temperature"] == 0.0 and b["reasoning_effort"] == "low"
     assert "chat_template_kwargs" not in b
     with pytest.raises(ValueError):
         je.judge_client("safety", env={})
@@ -308,19 +310,19 @@ def test_cross_family_steps(fake_mistral, monkeypatch):
         name = "t"
 
     recs = _records(["ds41flash", "mistral5flash", "ds41flash"])
-    step = CrossJudgeStep(CrossJudgeStepConfig())
+    step = CrossJudgeStep(CrossJudgeStepConfig(judge="mistral5flash"))   # not the default any more (Inkling)
     step.validate()
     out = step.apply(recs, task=_T, plan=None)
     # DeepSeek-written records -> the Mistral judge (wrong -> dropped); the Mistral-written one -> DeepSeek (correct)
     assert [r.keep for r in out] == [False, True, False]
     assert len(fm.bodies) == 2 and len(fd.bodies) == 1
     assert fd.bodies[0]["chat_template_kwargs"] == {"thinking_mode": "chat"}
-    assert all(b.get("reasoning_effort") == "high" for b in fm.bodies)          # use override (answer_crosscheck)
+    assert all(b.get("reasoning_effort") == "low" for b in fm.bodies)           # the endpoint's own effort
     assert out[0].meta["crosscheck"][0]["verdict"]["verdict"] == "wrong"
     # SafetyJudgeStep with a typed judge; a Mistral judge on Mistral data is refused
     fm.reply = {"role": "assistant", "content": json.dumps({"harmful_request": False, "should_refuse": False,
                                                             "sexual": "none", "category": "none"})}
-    s = SafetyJudgeStep(SafetyJudgeStepConfig(judge="safety"))
+    s = SafetyJudgeStep(SafetyJudgeStepConfig(judge="mistral5flash"))
     out = s.apply(_records(["ds41flash"]), task=_T, plan=None)
     assert out[0].keep and out[0].meta["safety_judge"][0]["flags"] == []
     with pytest.raises(ValueError):

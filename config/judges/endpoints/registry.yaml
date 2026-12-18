@@ -1,12 +1,28 @@
 # Typed judge endpoints + per-use judge entries (oellm_autoexp/judges/endpoints.py; judges.md §2.1).
 # Cross-family rule (judges.md §2): a family never judges data it generated. DeepSeek V4.1 Flash generates most of
-# the synthetic data, so its judge is Mistral 5 Flash (another family, similar speed); Mistral-generated data is
-# judged by DeepSeek. check_cross_family(record teacher, use) enforces it.
+# the synthetic data, so its judge is Inkling 2 Small (another family, 17B active, 2 MN5 nodes; teacher_inkling2small.md);
+# Inkling-generated data is judged by DeepSeek. check_cross_family(record teacher, use) enforces it.
+# Mistral 5 Flash (mistral5flash, *_for_mistral) is NOT USED since 2026-12-18 (licence: US$1B / derivative-works
+# clause, teacher_mistral5flash.md); its entries stay loadable for old configs only.
 # URLs are run-time: --url / the use's step config, else the endpoint's url_env, else OELLM_JUDGE_URL.
 # Sampling is deterministic (temperature 0, fixed seed); the endpoint's sampling overrides each template's, so a
 # reasoning judge gets the max_tokens its thinking needs.
-version: 2026-12-18
+version: 2026-12-18b
 endpoints:
+  # DEFAULT cross-family judge of DeepSeek-written data (and the second family of ReviseStep / PairExportStep)
+  inkling2small:
+    family: inkling
+    teacher: inkling2small               # teachers.yaml entry (pool run: teacher_smoke/bench_inkling2small_mn5.yaml)
+    client_teacher: inkling2small_judge  # synth_v0.yaml entry for Teacher-style calls (generator judge roles)
+    model: teacher
+    url_env: OELLM_JUDGE_URL_INKLING
+    message_format: inkling
+    # top-level effort name (Inkling's renderer: none 0.0, low 0.2, medium 0.7, high 0.9, xhigh 0.99). low = a short
+    # hidden reasoning before the verdict; the reasoning parser keeps it out of the content the judge client parses.
+    extra_body: {reasoning_effort: low}
+    sampling: {temperature: 0.0, top_p: 1.0, seed: 0, max_tokens: 8192}
+    concurrency: 64
+  # NOT USED (licence, 2026-12-18): kept so old configs still load
   mistral5flash:
     family: mistral
     teacher: mistral5flash               # teachers.yaml entry (pool run: teacher_serve_mistral5flash_mn5.yaml)
@@ -28,42 +44,39 @@ endpoints:
     chat_template_kwargs: {thinking_mode: chat}
     sampling: {temperature: 0.0, top_p: 1.0, seed: 0, max_tokens: 2048}
     concurrency: 64
-  # PLACEHOLDER for the second judge family = Inkling 2 Small (thinkingmachines/Inkling-2-Small, Apache 2.0; user
-  # decision 12-18), the cross-family critic of DeepSeek-written data in ReviseStep / PairExportStep
-  # (revise_and_pairs.md §2.5). The inkling-onboard agent adds its real endpoint; then point the uses revise_critique /
-  # revise_check / pairwise_second at it (or fill this entry) and drop the placeholder. Until then no URL is found
-  # (OELLM_JUDGE_URL_SECOND unset) and the steps that use it skip, logged.
-  second_family:
-    family: second_family_tbd
-    model: teacher
-    url_env: OELLM_JUDGE_URL_SECOND
-    sampling: {temperature: 0.0, top_p: 1.0, seed: 0, max_tokens: 4096}
-    concurrency: 64
+  # (the second_family placeholder of 2026-12-18 is replaced by inkling2small: revise_critique / revise_check /
+  # pairwise_second point at it; set OELLM_JUDGE_URL_INKLING instead of OELLM_JUDGE_URL_SECOND)
 
 uses:
   # SafetyJudgeStep (synthgen steps.py): content-safety classification of kept rows
-  safety: {endpoint: mistral5flash, template: content_safety_v1}
+  safety: {endpoint: inkling2small, template: content_safety_v1}
   # premise generator (synthgen behaviour.py): does the answer flag a false premise / accept a TRUE surprising one
-  premise_verify: {endpoint: mistral5flash, note: "behaviour.py JUDGE prompt; generator option judge: premise_verify"}
+  premise_verify: {endpoint: inkling2small, note: "behaviour.py JUDGE prompt; generator option judge: premise_verify"}
   # function-calling / scenario sessions: did the conversation reach the user's goal (tool_conversations.GoalJudge)
-  goal_completion: {endpoint: mistral5flash, note: "tool_traces.py --judge-endpoint goal_completion"}
+  goal_completion: {endpoint: inkling2small, note: "tool_traces.py --judge-endpoint goal_completion"}
   # rubric items (judges/rubric.py) and judged chat (judges/pairwise.py)
-  rubric: {endpoint: mistral5flash, template: rubric_item}
-  pairwise: {endpoint: mistral5flash, template: pairwise_short}
-  # CrossJudgeStep: reference-free answer check of non-programmatic tasks (writing, advice, open QA)
-  answer_crosscheck: {endpoint: mistral5flash, template: answer_crosscheck_v1,
+  rubric: {endpoint: inkling2small, template: rubric_item}
+  pairwise: {endpoint: inkling2small, template: pairwise_short}
+  # CrossJudgeStep: reference-free answer check of non-programmatic tasks (writing, advice, open QA); effort high
+  # (0.9) for the check
+  answer_crosscheck: {endpoint: inkling2small, template: answer_crosscheck_v1,
                       extra_body: {reasoning_effort: high}}
-  # the same jobs for Mistral-generated data (teacher_mix shards served by mistral5flash)
+  # the same jobs for Inkling-generated data (teacher_mix shards served by inkling2small)
+  safety_for_inkling: {endpoint: ds41flash, template: content_safety_v1}
+  answer_crosscheck_for_inkling: {endpoint: ds41flash, template: answer_crosscheck_v1}
+  # NOT USED (Mistral 5 Flash dropped, licence): the Mistral-generated-data uses, kept so old configs still load
   safety_for_mistral: {endpoint: ds41flash, template: content_safety_v1}
   answer_crosscheck_for_mistral: {endpoint: ds41flash, template: answer_crosscheck_v1}
   # ReviseStep (synthgen revise.py, revise_and_pairs.md): critique of a failed answer and the re-check of the
   # revision (answer cross-check / safety contrast judge). Named by the JUDGE's family; the step picks one per record
   # family (ReviseStepConfig.judge / judge_for, check_judge / check_judge_for), check_cross_family enforced.
-  revise_critique: {endpoint: second_family, template: revise_critique_v1}
-  revise_check: {endpoint: second_family, template: answer_crosscheck_v1}
+  # The second family is Inkling 2 Small (critic of DeepSeek-written data); Inkling-written records need
+  # judge_for / check_judge_for {inkling: revise_critique_deepseek / revise_check_deepseek}.
+  revise_critique: {endpoint: inkling2small, template: revise_critique_v1}
+  revise_check: {endpoint: inkling2small, template: answer_crosscheck_v1}
   revise_critique_deepseek: {endpoint: ds41flash, template: revise_critique_v1}
   revise_check_deepseek: {endpoint: ds41flash, template: answer_crosscheck_v1}
   # PairExportStep (synthgen pairs.py): two-teacher answers judged pairwise in both orders by one judge per family
   # (each family's self-preference cancels: only pairs all judges prefer the same way in both orders are kept)
-  pairwise_second: {endpoint: second_family, template: pairwise_short}
+  pairwise_second: {endpoint: inkling2small, template: pairwise_short}
   pairwise_deepseek: {endpoint: ds41flash, template: pairwise_short}

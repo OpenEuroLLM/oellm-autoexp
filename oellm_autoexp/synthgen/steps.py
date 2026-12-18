@@ -353,13 +353,15 @@ class CrossJudgeStepConfig(ConfigInterface):
     answer -> verdict in ``rec.meta.crosscheck``; flagged rows are dropped (``judge``) or only flagged.
 
     ``judge``: typed judge entry (config/judges/endpoints/registry.yaml); ``judge_for``: generator family -> judge
-    (Mistral-written records judged by DeepSeek). ``match``: as SafetyJudgeStep. Policy: ``drop_verdicts``,
+    (Inkling-written records judged by DeepSeek). ``match``: as SafetyJudgeStep. Policy: ``drop_verdicts``,
     ``min_score`` (0 = off), ``hallucination``, ``instructions``; ``on_error``: drop | keep."""
 
     class_name: str = "CrossJudgeStep"
     template: str = "answer_crosscheck_v1"
     judge: str = "answer_crosscheck"
-    judge_for: dict[str, str] = field(default_factory=lambda: {"mistral": "answer_crosscheck_for_mistral"})
+    # Inkling-written records -> DeepSeek; the Mistral entry is kept for old records (Mistral NOT USED, licence)
+    judge_for: dict[str, str] = field(default_factory=lambda: {"inkling": "answer_crosscheck_for_inkling",
+                                                               "mistral": "answer_crosscheck_for_mistral"})
     url: str | None = None
     match: dict[str, list[str]] = field(default_factory=dict)
     drop_verdicts: list[str] = field(default_factory=lambda: ["wrong"])
