@@ -54,7 +54,9 @@ class TakeoverGeneratorConfig(GeneratorConfig):
     whole failing user turn); ``min_student_turns``: fewer student turns before the takeover = no row (pure teacher
     data). ``keep_clean``: keep error-free student rollouts as training rows. ``drop_diverged``: drop when the
     replay of pass 2 saw other tool output than pass 1. Chat: ``chat_mode`` keep | replace, ``followups`` (bridge).
-    ``judge_turns``: the cross-family judge (``judge``) locates an error in clean chat rollouts (off by default)."""
+    ``judge_turns``: the cross-family judge (``judge``) locates an error in clean chat rollouts (off by default).
+    ``store_rollout``: records without a row (clean / never / failed takeover) keep the student rollout in
+    ``meta.rollout`` (eval and error statistics)."""
 
     class_name: str = "TakeoverGenerator"
     inner: GeneratorInterface.cfgtype = field(default_factory=dict)
@@ -77,6 +79,7 @@ class TakeoverGeneratorConfig(GeneratorConfig):
     chat_mode: str = "keep"
     followups: int = 2
     judge_turns: bool = False
+    store_rollout: bool = True
 
 
 def _inner_kind(inner) -> str:
@@ -270,7 +273,7 @@ class TakeoverGenerator(BaseGenerator):
                 row = self.session_row(it, rec1, 0, meta)
                 return self.record(it, ctx, student, row, [], usage, **meta, kept_clean=True)
             return self.record(it, ctx, student, None, ["student_clean" if not errors else "takeover:never"], usage,
-                               **meta)
+                               **meta, **self.rollout(rec1.get("conversation")))
         candidates = [err]
         start = tk.turn_start(rec1["conversation"], err.step)
         if c.attempts > 1 and (err.mode == "keep" or start != err.step) and start >= c.min_student_turns:
@@ -309,7 +312,13 @@ class TakeoverGenerator(BaseGenerator):
                     continue
                 return self.record(it, ctx, student, row, [], usage, **meta)
             last_reasons = ["takeover:failed"] + [r for r in reasons if r.startswith(("note_leak", "takeover:"))]
-        return self.record(it, ctx, student, None, last_reasons or ["takeover:failed"], usage, **meta)
+        return self.record(it, ctx, student, None, last_reasons or ["takeover:failed"], usage, **meta,
+                           **self.rollout(rec1.get("conversation")))
+
+    def rollout(self, msgs) -> dict:
+        if not (self.config.store_rollout and msgs):
+            return {}
+        return {"rollout": [{k: v for k, v in m.items() if k != "train"} for m in msgs]}
 
     def session_row(self, it, rec, n_student: int, meta: dict) -> dict:
         from oellm_autoexp.traces.synth.common import conv_row
@@ -459,8 +468,8 @@ class TakeoverGenerator(BaseGenerator):
                 last = prob or ["rejected"]
             if ok_m is None:
                 return self.record(it, ctx, student, None, ["takeover:failed"], u.to_dict(), turns=len(steps),
-                                   think=think, student_clean=False, error=err, teacher_problems=last[:4],
-                                   n_student_turns=n_student, takeover_mode=taken)
+                                   think=think, student_clean=False, first_error=err, teacher_problems=last[:4],
+                                   n_student_turns=n_student, takeover_mode=taken, **self.rollout(msgs))
             msgs.append(ok_m)
         meta = {"turns": len(steps), "think": think, "constraints": [s["name"] for s in steps],
                 "student_clean": err is None, "first_error": err, "error_kind": (err or {}).get("kind"),
@@ -477,9 +486,9 @@ class TakeoverGenerator(BaseGenerator):
                     m.pop("train", None)
                 row = conv_row(f"{it['id']}#{self.stem}", f"synth_{self.stem}", msgs, language="en",
                                thinking_level="medium" if think else "no_think", **meta)
-            return self.record(it, ctx, student, row, drop, u.to_dict(), **meta)
+            return self.record(it, ctx, student, row, drop, u.to_dict(), **meta, **({} if row else self.rollout(msgs)))
         if c.takeover == "never":
-            return self.record(it, ctx, student, None, ["takeover:never"], u.to_dict(), **meta)
+            return self.record(it, ctx, student, None, ["takeover:never"], u.to_dict(), **meta, **self.rollout(msgs))
         if n_student < c.min_student_turns:
             return self.record(it, ctx, student, None, ["takeover:at_start"], u.to_dict(), **meta)
         row = conv_row(f"{it['id']}#{self.stem}", f"synth_{self.stem}", msgs, language="en",
@@ -581,9 +590,10 @@ class TakeoverGenerator(BaseGenerator):
                     break
                 last = prob or ["rejected"]
             if ok_m is None:
-                return self.record(it, ctx, student, None, ["takeover:failed"], u.to_dict(), lang=lang, error=err,
-                                   teacher_problems=last[:4], n_student_turns=n_student, takeover_mode=taken,
-                                   reasoning_condition=plan["condition"])
+                return self.record(it, ctx, student, None, ["takeover:failed"], u.to_dict(), lang=lang,
+                                   first_error=err, student_clean=False, teacher_problems=last[:4],
+                                   n_student_turns=n_student, takeover_mode=taken,
+                                   reasoning_condition=plan["condition"], **self.rollout(msgs))
             msgs.append(ok_m)
         meta = {"lang": lang, "turns": sum(m["role"] == "user" for m in msgs), "reasoning_condition": plan["condition"],
                 "instructed_reasoning_lang": plan["instructed"], "student_clean": err is None, "first_error": err,
@@ -599,9 +609,9 @@ class TakeoverGenerator(BaseGenerator):
                 for m in msgs:
                     m.pop("train", None)
                 row = conv_row(f"{it['id']}#{self.stem}", f"synth_{self.stem}", msgs, language=lang, **meta)
-            return self.record(it, ctx, student, row, drop, u.to_dict(), **meta)
+            return self.record(it, ctx, student, row, drop, u.to_dict(), **meta, **({} if row else self.rollout(msgs)))
         if c.takeover == "never":
-            return self.record(it, ctx, student, None, ["takeover:never"], u.to_dict(), **meta)
+            return self.record(it, ctx, student, None, ["takeover:never"], u.to_dict(), **meta, **self.rollout(msgs))
         if n_student < c.min_student_turns:
             return self.record(it, ctx, student, None, ["takeover:at_start"], u.to_dict(), **meta)
         row = conv_row(f"{it['id']}#{self.stem}", f"synth_{self.stem}", msgs, language=lang, format="bridge",
