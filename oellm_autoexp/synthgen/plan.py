@@ -814,11 +814,14 @@ def run_task(plan: PlanConfig, task: TaskConfig, *, url: str | None = None, n: i
     items = select_task_items(plan, task)
     if task.budget.max_items:
         n = min(n or task.budget.max_items, task.budget.max_items)
+    from oellm_autoexp.traces.client import TransportGuard
+
     from .teacher import stamp_teacher
 
     ctx = GenContext(teacher=teacher, aux=aux, seed=seed, task=task.name, source=task.source,
                      concurrency=int(concurrency), n=n, skip=skip,
-                     on_record=lambda r: append_jsonl(out, stamp_teacher(r, teacher.name, aux.name, jname)),
+                     on_record=TransportGuard(lambda r: append_jsonl(out, stamp_teacher(r, teacher.name, aux.name,
+                                                                                       jname))),
                      noise=noise_config(ccfg), max_completion_tokens=task.budget.max_completion_tokens,
                      judge=judge)
     return asyncio.run(gen.generate(items, ctx))

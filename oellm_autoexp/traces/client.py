@@ -219,6 +219,56 @@ class OpenAIClient:
         return [d["embedding"] for d in sorted(out["data"], key=lambda d: d["index"])]
 
 
+# ------------------------------------------------------------------------------------------------ transport guard
+
+TRANSPORT_FAILED = "request failed after"   # OpenAIClient.post / JudgeClient: every retry of the request failed
+
+
+def is_transport_failure(rec: Mapping[str, Any]) -> bool:
+    """An error record whose cause is the SERVER (no reply after all retries: refused, reset, timeout, 5xx), not
+    the item. Such a record must not be persisted: the resume skips every id in the output, so a dead or
+    restarting server would mark items as attempted for good."""
+    meta = rec.get("meta") if isinstance(rec.get("meta"), Mapping) else {}
+    text = f"{rec.get('error') or ''} {meta.get('error') or ''}"
+    return TRANSPORT_FAILED in text
+
+
+class TransportGuard:
+    """Wraps a record writer: transport-failure records are dropped (the item stays open for the next segment),
+    and after ``max_consecutive`` of them in a row (no reply at all: the server is gone) the client process exits
+    with ``exit_code`` instead of walking through, and failing, the rest of its items.
+
+    The 2T fleet (synthgen_run.py) runs hundreds of requests per server; with the client's ~30 s of retries a dead
+    server would otherwise burn ~3 items / s / 100 in flight as permanent error records."""
+
+    def __init__(self, write, max_consecutive: int | None = None, exit_code: int = 75, exit_fn=None) -> None:
+        import os
+
+        self.write = write
+        self.max_consecutive = int(max_consecutive if max_consecutive is not None
+                                   else os.environ.get("OELLM_TRANSPORT_ABORT", "32"))
+        self.exit_code = exit_code
+        self.exit_fn = exit_fn
+        self.consecutive = 0
+        self.dropped = 0
+
+    def __call__(self, rec: Mapping[str, Any]) -> None:
+        if is_transport_failure(rec):
+            self.consecutive += 1
+            self.dropped += 1
+            if self.max_consecutive > 0 and self.consecutive >= self.max_consecutive:
+                import os
+                import sys
+
+                print(f"[transport] {self.consecutive} requests in a row got no reply from the server: exiting "
+                      f"({self.dropped} transport-failed item(s) not recorded, retried next segment)",
+                      file=sys.stderr, flush=True)
+                (self.exit_fn or os._exit)(self.exit_code)
+            return
+        self.consecutive = 0
+        self.write(rec)
+
+
 def wait_ready(base_url: str, timeout_s: float = 1800.0, poll_s: float = 5.0) -> bool:
     """Block until GET <base>/v1/models answers (server startup)."""
     url = base_url.rstrip("/")

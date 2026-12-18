@@ -150,8 +150,11 @@ def cmd_run(a):
     async def main():
         from oellm_autoexp.synthgen.teacher import stamp_teacher   # meta.teacher for per-teacher ablations
 
+        from oellm_autoexp.traces.client import TransportGuard   # no record when the server never replied
+
         recs = await fn(t, aux, items, n=a.n, seed=a.seed, skip=done, concurrency=a.concurrency,
-                        on_record=lambda r: append_jsonl(a.out, stamp_teacher(r, t.name, aux.name)), **kw)
+                        on_record=TransportGuard(lambda r: append_jsonl(a.out, stamp_teacher(r, t.name, aux.name))),
+                        **kw)
         return recs
 
     recs = asyncio.run(main())

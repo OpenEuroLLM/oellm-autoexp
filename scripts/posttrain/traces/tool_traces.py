@@ -207,6 +207,14 @@ async def _run(a):
     else:
         raise SystemExit(f"unknown --gen {a.gen}")
 
+    from oellm_autoexp.traces.client import TransportGuard
+
+    def _write(rec):
+        out.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        out.flush()
+
+    write_rec = TransportGuard(_write)   # a server that never replied: no record, the item stays open
+
     async def guarded(it):
         nonlocal n_done, n_keep
         async with sem:
@@ -215,8 +223,7 @@ async def _run(a):
             except Exception as exc:  # recorded; --retry-errors re-runs it
                 rec = {"id": f"{it['id']}:{teacher.name}", "item_id": it["id"], "generator": a.gen,
                        "teacher": teacher.name, "keep": False, "error": repr(exc)[:500]}
-            out.write(json.dumps(rec, ensure_ascii=False) + "\n")
-            out.flush()
+            write_rec(rec)
             n_done += 1
             n_keep += bool(rec.get("keep"))
             if n_done % a.log_every == 0:
