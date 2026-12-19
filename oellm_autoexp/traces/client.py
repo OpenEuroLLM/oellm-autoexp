@@ -13,6 +13,15 @@ the student is swappable.
 
 Transport: ``httpx`` when importable (the vLLM env has it), otherwise stdlib urllib in worker
 threads (no third-party dependency).
+
+DP session affinity (opt-in, ``dp_ranks`` or ``$OELLM_DP_AFFINITY_RANKS`` > 1): a vLLM server with data parallelism
+routes every request to its least-loaded engine, so the turns of one conversation land on different engines and
+the history (re-sent with every turn) is prefilled again instead of hitting the prefix cache of the engine that
+served the previous turn. With affinity, chat requests carry ``X-data-parallel-rank`` = hash(session key) % dp_ranks
+(the key: the first system / non-system message, stable across the turns of a conversation), falling back to this
+client's least-loaded rank when the preferred one has ``affinity_slack`` more in-flight requests
+(megatron/rl/inference/vllm_remote.py does the same for RL rollouts). Never set it for a server without DP: vLLM
+rejects a rank >= its DP size (HTTP 400).
 """
 
 from __future__ import annotations
@@ -20,7 +29,9 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import dataclasses
+import hashlib
 import json
+import os
 import random
 import time
 import urllib.error
@@ -102,12 +113,45 @@ class _Endpoint:
             self.url += "/v1"
         self.inflight = 0
         self.failures = 0
+        self.rank_inflight: list[int] = []
+
+
+AFFINITY_ENV = "OELLM_DP_AFFINITY_RANKS"
+
+
+def affinity_key(messages: Sequence[Mapping]) -> str:
+    """The session key of a chat request: the first system message and the first non-system message (role + up to
+    2048 characters each). Both stay the same across the turns of one conversation (the history is re-sent), and
+    the first user / assistant message separates conversations that share a system prompt (sessions of one task)."""
+    parts: list[str] = []
+    for m in messages:
+        role = m.get("role") if isinstance(m, Mapping) else getattr(m, "role", "")
+        content = m.get("content") if isinstance(m, Mapping) else getattr(m, "content", "")
+        if not isinstance(content, str):
+            content = json.dumps(content, ensure_ascii=False, sort_keys=True)
+        if role == "system" and not parts:
+            parts.append(f"system:{content[:2048]}")
+            continue
+        parts.append(f"{role}:{content[:2048]}")
+        break
+    return "\n".join(parts)
+
+
+def preferred_rank(key: str, dp_ranks: int) -> int:
+    return int.from_bytes(hashlib.blake2b(key.encode(), digest_size=8).digest(), "little") % dp_ranks
+
+
+def pick_rank(key: str, loads: Sequence[int], slack: int) -> int:
+    """The preferred rank of ``key``, unless it has more than ``slack`` in-flight requests above the least-loaded."""
+    pref = preferred_rank(key, len(loads))
+    least = min(range(len(loads)), key=lambda j: loads[j])
+    return pref if loads[pref] <= loads[least] + slack else least
 
 
 class OpenAIClient:
     def __init__(self, base_urls: str | Sequence[str], model: str, api_key: str = "EMPTY",
                  timeout_s: float = 3600.0, max_retries: int = 4, max_concurrency: int = 256,
-                 message_format: str = "openai"):
+                 message_format: str = "openai", dp_ranks: int | None = None, affinity_slack: int = 16):
         # "mistral": requests / replies go through traces/mistral.py (tool-call ids, effort, raw [THINK] fallback)
         # "inkling": traces/inkling.py (Inkling 2 Small: think-off / effort mapping, reasoning field, tool-call form)
         if message_format not in MESSAGE_FORMATS:
@@ -123,10 +167,20 @@ class OpenAIClient:
         self.max_retries = max_retries
         self.sem = asyncio.Semaphore(max_concurrency) if max_concurrency else None
         self._http = None
+        if dp_ranks is None:
+            try:
+                dp_ranks = int(os.environ.get(AFFINITY_ENV, "0") or 0)
+            except ValueError:
+                dp_ranks = 0
+        self.dp_ranks = dp_ranks if dp_ranks > 1 else 0
+        self.affinity_slack = affinity_slack
+        for ep in self.endpoints:
+            ep.rank_inflight = [0] * self.dp_ranks
 
     # ---------------------------------------------------------------- transport
-    async def _post(self, ep: _Endpoint, path: str, payload: dict) -> dict:
-        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"}
+    async def _post(self, ep: _Endpoint, path: str, payload: dict, extra_headers: Mapping[str, str] | None = None) -> dict:
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}",
+                   **dict(extra_headers or {})}
         if HAVE_HTTPX:
             if self._http is None:
                 self._http = httpx.AsyncClient(timeout=self.timeout_s,
@@ -151,20 +205,26 @@ class OpenAIClient:
         cands = [i for i in range(len(self.endpoints)) if i not in exclude] or list(range(len(self.endpoints)))
         return min(cands, key=lambda i: (self.endpoints[i].inflight, self.endpoints[i].failures, random.random()))
 
-    async def post(self, path: str, payload: dict) -> tuple[dict, str, float]:
+    async def post(self, path: str, payload: dict, key: str | None = None) -> tuple[dict, str, float]:
         tried: set[int] = set()
         delay = 2.0
         for attempt in range(self.max_retries + 1):
             i = self._pick(tried)
             ep = self.endpoints[i]
             ep.inflight += 1
+            rank, hdrs = None, None
+            if self.dp_ranks and key is not None:
+                rank = pick_rank(key, ep.rank_inflight, self.affinity_slack)
+                ep.rank_inflight[rank] += 1
+                hdrs = {"X-data-parallel-rank": str(rank)}
             t0 = time.perf_counter()
+            args = (ep, path, payload) if hdrs is None else (ep, path, payload, hdrs)   # old 3-arg _post stays valid
             try:
                 if self.sem is not None:
                     async with self.sem:
-                        out = await self._post(ep, path, payload)
+                        out = await self._post(*args)
                 else:
-                    out = await self._post(ep, path, payload)
+                    out = await self._post(*args)
                 return out, ep.url, time.perf_counter() - t0
             except ServerError as e:
                 if e.status < 500 and e.status != 429:
@@ -179,6 +239,8 @@ class OpenAIClient:
                     raise
             finally:
                 ep.inflight -= 1
+                if rank is not None:
+                    ep.rank_inflight[rank] -= 1
             ep.failures += 1
             tried.add(i)
             if attempt < self.max_retries:
@@ -203,7 +265,8 @@ class OpenAIClient:
         if adapter is not None:
             msgs, payload = adapter.adapt_request(payload.pop("messages"), payload)
             payload["messages"] = msgs
-        out, url, dt = await self.post("/chat/completions", payload)
+        key = affinity_key(payload["messages"]) if self.dp_ranks else None
+        out, url, dt = await self.post("/chat/completions", payload, key=key)
         choices = [parse_choice(c) for c in sorted(out.get("choices", []), key=lambda c: c.get("index", 0))]
         if adapter is not None:
             for ch in choices:

@@ -348,7 +348,15 @@ class TeacherProxy:
                 await writer.drain()
             import asyncio
 
-            task = asyncio.ensure_future(self.client.post("/chat/completions", req))
+            # DP session affinity (OpenAIClient.dp_ranks, off unless $OELLM_DP_AFFINITY_RANKS): pi's tool loop
+            # re-sends its history every turn, so keep it on one engine's prefix cache
+            if getattr(self.client, "dp_ranks", 0):
+                from .client import affinity_key
+
+                task = asyncio.ensure_future(self.client.post("/chat/completions", req,
+                                                              key=affinity_key(req.get("messages") or [])))
+            else:
+                task = asyncio.ensure_future(self.client.post("/chat/completions", req))
             while stream and not task.done():
                 await asyncio.wait({task}, timeout=15.0)
                 if not task.done():
