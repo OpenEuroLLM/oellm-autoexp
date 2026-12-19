@@ -62,8 +62,12 @@ def topic(tax: Mapping, rng: random.Random, key: str = "domains") -> tuple[str, 
     return d, _pick(rng, doms[d])
 
 
-def facet_item(tax: Mapping, family: str, seed: int, k: int, version: str = "v1") -> dict:
-    """Item k of ``family`` (pure function of the arguments)."""
+def facet_item(tax: Mapping, family: str, seed: int, k: int, version: str = "v1",
+               langs: Mapping[str, float] | None = None, scenario_set: str = "") -> dict:
+    """Item k of ``family`` (pure function of the arguments). ``langs`` (language -> weight): add a ``lang`` facet,
+    the language the USER writes in (rc_longctx_tools_wave2.md §4.2); ``scenario_set``: api_domain draws its
+    scenario (and, if the section has ``<set>_sizes``, its size) from that list of the taxonomy instead of
+    ``scenarios``. Both default off: items without them are unchanged (same draws, same facets)."""
     if family not in FAMILIES:
         raise ValueError(f"unknown session family {family!r} (known: {FAMILIES})")
     f = tax[family]
@@ -89,8 +93,10 @@ def facet_item(tax: Mapping, family: str, seed: int, k: int, version: str = "v1"
                    page=rng("page").getrandbits(62), tone=_pick(rng("tone"), f["tones"]))
     elif family == "api_domain":
         dom = _pick(rng("dom"), f["service_domains"])
+        scen_key = scenario_set or "scenarios"
+        size_key = f"{scenario_set}_sizes" if scenario_set and f.get(f"{scenario_set}_sizes") else "sizes"
         fac.update(service=dom, policies=sorted(rng("pol").sample(f["policies"], 2)),
-                   scenario=_pick(rng("scn"), f["scenarios"]), size=_pick(rng("size"), f["sizes"]),
+                   scenario=_pick(rng("scn"), f[scen_key]), size=_pick(rng("size"), f[size_key]),
                    locale=_pick(rng("loc"), f["locales"]))
     elif family == "recovery":
         fac.update(base=_pick(rng("base"), f["bases"]), faults=sorted(rng("faults").sample(f["faults"], 2)),
@@ -109,6 +115,14 @@ def facet_item(tax: Mapping, family: str, seed: int, k: int, version: str = "v1"
         else:
             fac.update(org=_pick(rng("org"), f["orgs"]), collection=_pick(rng("coll"), f["collections"]),
                        library_docs=int(_pick(rng("lib"), f["library_docs"])))
+    if langs:
+        keys = sorted(langs)
+        x = rng("lang").random() * sum(float(langs[k2]) for k2 in keys)
+        for k2 in keys:
+            x -= float(langs[k2])
+            if x < 0:
+                break
+        fac["lang"] = k2
     return {"id": f"sessfam/{family}/{version}/{seed}/{k}", "family": family, "facets": fac}
 
 
@@ -126,6 +140,11 @@ class FacetSourceConfig(ConfigInterface):
     shards: int = 64
     part_format: str = "S{:02d}"
     weights: dict[str, float] = field(default_factory=dict)   # unused (facets are drawn uniformly); kept for symmetry
+    # wave 2 (rc_longctx_tools_wave2.md §4): the user's language (language -> weight; empty = no lang facet) and the
+    # api_domain scenario list of the taxonomy ("" = `scenarios`). Use a new `seed` / `version` with them, so the
+    # items differ from the existing pools'.
+    langs: dict[str, float] = field(default_factory=dict)
+    scenario_set: str = ""
 
 
 @register
@@ -145,6 +164,10 @@ class FacetSource(ItemSourceInterface):
         tax = load_taxonomy(c.taxonomy)
         if c.family not in tax:
             raise ValueError(f"taxonomy {c.taxonomy} has no section {c.family!r}")
+        if c.scenario_set and (c.family != "api_domain" or not tax[c.family].get(c.scenario_set)):
+            raise ValueError(f"scenario_set {c.scenario_set!r}: needs family api_domain and a taxonomy list of that name")
+        if any(float(w) < 0 for w in c.langs.values()) or (c.langs and sum(map(float, c.langs.values())) <= 0):
+            raise ValueError("langs weights must be >= 0 with a positive sum")
 
     @property
     def passthrough(self):
@@ -156,7 +179,7 @@ class FacetSource(ItemSourceInterface):
 
     def build(self, k: int) -> dict:
         c = self.config
-        return facet_item(load_taxonomy(c.taxonomy), c.family, c.seed, k, c.version)
+        return facet_item(load_taxonomy(c.taxonomy), c.family, c.seed, k, c.version, c.langs or None, c.scenario_set)
 
     def _select(self, ks: list[int], seed: int, name: str) -> list[dict]:
         ranked = sorted(ks, key=lambda k: (seeds.item_rank(seed, name or "FacetSource", self.item_id(k)), k))

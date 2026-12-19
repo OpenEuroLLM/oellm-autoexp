@@ -40,6 +40,20 @@ KIND_DESC = {
     "parallel": "the user asks for several independent look-ups in one message (several calls in one turn are "
                 "natural), then one action based on them",
     "follow_up": "after a first request is done, the user makes a second request that refers back to the first",
+    # wave 2 (BFCL-style multi-turn state, long-horizon planning; session_facets_v1.yaml scenarios_mt / _plan)
+    "long_state": "a session of 4-6 user requests that build on each other and on the state the earlier requests "
+                  "changed (\"now move the second one too\", \"undo the last change\", \"what is the total now?\"); "
+                  "the first request goes in the goal, the later ones in follow_ups (in order); the reference plan "
+                  "and the check cover the final state after ALL requests",
+    "missing_tool": "the user asks for two things in the session, and one of them is impossible with the available "
+                    "tools (no tool covers it); the assistant must do the possible part, clearly say that it cannot "
+                    "do the other part with its tools, and never pretend or invent a call; the check covers the "
+                    "possible part only",
+    "long_output": "the look-up tools return long result lists (30-150 records with many fields); the goal needs "
+                   "the right records to be found / filtered / compared in those results before acting",
+    "long_horizon": "one goal that needs 8-15 dependent calls across several entities (look things up, check "
+                    "constraints, act in the right order, verify); the user states the whole goal in the first "
+                    "message and expects the assistant to plan and carry it out step by step",
 }
 
 DESIGN = """You design a small but realistic backend API for testing an AI assistant that serves users of a \
@@ -223,11 +237,18 @@ class Design:
 
 
 def design_prompt(item: Mapping, kind: str | None = None) -> str:
+    from .common import lang_design_note
+
     f = item["facets"]
     k = kind or f.get("scenario") or "multi_step"
     return DESIGN.format(service=f["service"], locale=f["locale"], policies="; ".join(f["policies"]),
                          size=f.get("size") or "5-7 tools", kind_desc=KIND_DESC.get(k, KIND_DESC["multi_step"]),
-                         persona=f["persona"])
+                         persona=f["persona"]) + lang_design_note(f, LANG_NOTE_API)
+
+
+LANG_NOTE_API = ("\n\nLanguage: the user writes in {lang}. Write the scenario (goal, follow_ups, the user's facts) so "
+                 "that the simulated user writes every message in {lang}; the reference reply and must_mention strings "
+                 "are in {lang} where they are words (ids, codes and amounts stay as the API returns them).")
 
 
 def parse_design(text: str) -> tuple[Design | None, str]:
@@ -461,6 +482,11 @@ async def converse_api(d: Design, item: Mapping, ctx, cfg, *, gen: str, wrap=Non
         user = user_simulator(ctx.aux)
         persona0, goal, fu, facts = scenario_texts(d)
         persona = persona or persona0
+        lang = (item.get("facets") or {}).get("lang")
+        if lang and lang != "en":
+            from oellm_autoexp.traces.synth.common import lang_name
+
+            goal += f" Write every message in {lang_name(lang)}."
         conv, info = await converse(iface, user, user.system(persona, goal, fu, facts), conv, toolset, ToolContext(),
                                     fcfg, usage, seeds)
         transcript = "\n".join(visible_texts(conv))
@@ -483,6 +509,9 @@ async def converse_api(d: Design, item: Mapping, ctx, cfg, *, gen: str, wrap=Non
         reasons.append(f"end_{info['end']}")
     if fails:
         reasons.append("verify_failed")
+    from .common import lang_problems_conv
+
+    reasons += lang_problems_conv(conv, (item.get("facets") or {}).get("lang"))
     stats["api_calls"] = env.calls
     rec.update(conversation=conv, tools=schemas, verify={"ok": not fails, "failures": fails[:5],
                                                          "segments": info["segments"], "end": info["end"]},

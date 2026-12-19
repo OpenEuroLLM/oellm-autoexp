@@ -153,7 +153,15 @@ def cluster(path: str, draw: int, n_pages: int = 6, min_chars: int = 600) -> lis
 def design_prompt(item: Mapping, pages: list[dict], page_chars: int) -> str:
     f = item["facets"]
     shown = "\n\n".join(f"[P{i + 1}] {p['title']}\n{p['text'][:page_chars]}" for i, p in enumerate(pages))
-    return DESIGN.format(kind_desc=KIND_DESC[f["kind"]], persona=f["persona"], tone=f["tone"], pages=shown)
+    from .common import lang_design_note
+
+    return DESIGN.format(kind_desc=KIND_DESC[f["kind"]], persona=f["persona"], tone=f["tone"], pages=shown) + \
+        lang_design_note(f, LANG_NOTE_WEB)
+
+
+LANG_NOTE_WEB = ("\n\nLanguage: the user writes in {lang}. Write the question and the follow-up question in {lang}; "
+                 "evidence quotes stay verbatim in the language of the pages; answers and aliases may be given in "
+                 "{lang} and in the pages' language.")
 
 
 def quote_in(quote: str, text: str) -> bool:
@@ -319,6 +327,9 @@ async def run_item(item: Mapping, ctx, cfg) -> dict:
     system = pick(SYSTEMS, item["id"], "system")
     rec = await solve_session(session, ctx, gen=GEN, env=cfg.env, sandbox_cfg=cfg.sandbox, web=web_backend(store),
                               client_config=cfg.client_config, wrap_toolset=hook, system=system)
+    from .common import lang_check
+
+    lang_check(rec, item)
     return finish(rec, item, usage_tool_format(u), opening=session["segments"][0]["prompt"][:300],
                   pages=[p["url"] for p in pages], evidence_urls=session["meta"]["urls"], validation=info,
                   n_segments=len(session["segments"]), seed_url=pages[0]["url"])

@@ -184,6 +184,12 @@ api_domain:
   scenarios: [multi_step, multi_step, clarify, error, refusal, parallel, follow_up]
   sizes: [4-5 tools, 5-7 tools, 6-8 tools]
   locales: [a European city, a mid-sized town, a university campus, a large company, a small family business, an online-only service]
+  # wave 2 (rc_longctx_tools_wave2.md §4.3; FacetSource scenario_set): BFCL-style multi-turn function calling with
+  # state carried across turns, and long-horizon planning. Not used by the wave-1 tasks (their items are unchanged).
+  scenarios_mt: [long_state, long_state, long_state, missing_tool, missing_tool, long_output, clarify, follow_up]
+  scenarios_mt_sizes: [5-7 tools, 6-8 tools, 7-9 tools]
+  scenarios_plan: [long_horizon, long_horizon, long_horizon, long_state, multi_step]
+  scenarios_plan_sizes: [6-8 tools, 7-9 tools, 8-10 tools]
 
 recovery:
   bases: [designed, designed, mock]

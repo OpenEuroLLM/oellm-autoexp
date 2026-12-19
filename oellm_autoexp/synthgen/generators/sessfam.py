@@ -99,6 +99,23 @@ class DataTaskGenerator(SessionFamilyGenerator):
         return datatask
 
 
+@dataclass(kw_only=True)
+class RealDataGeneratorConfig(SessionFamilyConfig):
+    """Data-analysis sessions over REAL tables (sessfam/realdata.py; items: the rclong ``data_tables`` pool)."""
+
+    class_name: str = "RealDataGenerator"
+
+
+@register
+class RealDataGenerator(SessionFamilyGenerator):
+    config: RealDataGeneratorConfig
+
+    def module(self):
+        from ..sessfam import realdata
+
+        return realdata
+
+
 # ------------------------------------------------------------------------------------------------ family 2
 
 
@@ -253,5 +270,5 @@ class ExploreDocsGenerator(SessionFamilyGenerator):
 
 SESSION_GENERATORS = {c.__name__: c for c in (DataTaskGenerator, SynthRepoGenerator, WebTaskGenerator,
                                                ApiDomainGenerator, RecoveryGenerator, ExploreCodeGenerator,
-                                               ExploreDocsGenerator)}
+                                               ExploreDocsGenerator, RealDataGenerator)}
 _ = dataclasses

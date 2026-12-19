@@ -261,6 +261,52 @@ SYSTEM_VARIANTS = (
 )
 
 
+# ------------------------------------------------------------------------------------------------ user language
+
+LANG_NOTE = ("\n\nLanguage: the user writes in {lang}. Write every message of the user (and any follow-up) in {lang}, "
+             "naturally, as a native speaker would; file contents, code and identifiers stay as they would be for "
+             "such a user.")
+
+
+def lang_design_note(facets: Mapping | None, template: str = LANG_NOTE) -> str:
+    """The designer-prompt suffix of a ``lang`` facet (rc_longctx_tools_wave2.md §4.2); "" without one or for
+    English, so the prompts of items without the facet are byte-identical."""
+    lang = (facets or {}).get("lang")
+    if not lang or lang == "en":
+        return ""
+    from oellm_autoexp.traces.synth.common import lang_name
+
+    return template.format(lang=lang_name(lang))
+
+
+def lang_problems_conv(conv: Sequence[Mapping], lang: str | None) -> list[str]:
+    """``lang:<x>`` when a user turn or the final assistant reply of a session is not in ``lang`` (LID on prose;
+    tool results and system prompts are not checked). [] without a lang facet or for English."""
+    if not lang or lang == "en":
+        return []
+    from oellm_autoexp.traces.synth.common import lang_problems
+
+    texts = [str(m.get("content") or "") for m in conv if m.get("role") == "user"]
+    finals = [m for m in conv if m.get("role") == "assistant" and str(m.get("content") or "").strip()
+              and not m.get("tool_calls")]
+    if finals:
+        texts.append(str(finals[-1]["content"]))
+    for t in texts:
+        p = [x for x in lang_problems(t, lang, check_script=False) if x.startswith("lang:")]
+        if p:
+            return [p[0]]
+    return []
+
+
+def lang_check(rec: dict, item: Mapping) -> dict:
+    """Drop a solved session (``lang:<x>``) whose user turns / final reply miss the item's ``lang`` facet."""
+    p = lang_problems_conv(rec.get("conversation") or [], (item.get("facets") or {}).get("lang"))
+    if p:
+        rec["drop_reasons"] = list(rec.get("drop_reasons") or []) + p
+        rec["keep"] = False
+    return rec
+
+
 def pick(seq: Sequence, *key) -> Any:
     return seq[stable_hash(*key) % len(seq)]
 

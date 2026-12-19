@@ -15,8 +15,8 @@ import math
 import re
 from typing import Any, Mapping
 
-from .common import (Heldout, drop_record, exec_files, finish, parse_files, parse_json_tag, pick, safe_relpath,
-                     solve_session, usage_tool_format, SYSTEM_VARIANTS)
+from .common import (Heldout, drop_record, exec_files, finish, lang_check, parse_files, parse_json_tag, pick,
+                     safe_relpath, solve_session, usage_tool_format, SYSTEM_VARIANTS)
 
 GEN = "sess_data"
 
@@ -62,10 +62,12 @@ MAX_FILE = 1_200_000
 
 
 def design_prompt(it: Mapping) -> str:
+    from .common import lang_design_note
+
     f = it["facets"]
     return DESIGN.format(persona=f["persona"], domain=f["domain"], topic=f["topic"], shape=f["shape"], fmt=f["fmt"],
                          rows=f["rows"], mess="; ".join(f["mess"]), questions="; ".join(f["questions"]),
-                         n=f["n_questions"])
+                         n=f["n_questions"]) + lang_design_note(f)
 
 
 def parse_design(text: str) -> tuple[dict | None, str]:
@@ -223,6 +225,7 @@ async def run_item(item: Mapping, ctx, cfg) -> dict:
     rec = await solve_session(session, ctx, gen=GEN, env=cfg.env, sandbox_cfg=cfg.sandbox,
                               client_config=cfg.client_config,
                               system=pick(SYSTEM_VARIANTS, item["id"], "system"))
+    lang_check(rec, item)
     return finish(rec, item, usage_tool_format(u), validation=info,
                   opening=session["segments"][0]["prompt"][:300], files=info.get("files"),
                   n_segments=len(session["segments"]))
