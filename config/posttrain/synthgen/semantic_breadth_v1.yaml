@@ -1,0 +1,104 @@
+# Semantic breadth of the generated prompts (docs/nucleus_hybrid_posttraining/semantic_breadth.md): typed config of
+# scripts/posttrain/traces/semantic_breadth.py (SemanticBreadthConfig, strict).
+#   python scripts/posttrain/traces/semantic_breadth.py snippets --config config/posttrain/synthgen/semantic_breadth_v1.yaml
+#   python scripts/posttrain/traces/semantic_breadth.py probe    --config ...   # DS TEST endpoint, writer only
+#   python scripts/posttrain/traces/semantic_breadth.py measure  --config ...
+# Inputs are workstation copies: output/semantic_breadth/items/<pool>.jsonl.gz = the head of S00 of the MN5 pool
+# (_items_cool2t, 12-18 build; the small pools: the whole S00), refs/ = chat_sft oasst2 / aya (human prompts,
+# Apache-2.0) and the head of nemo_v1_math; the probe records of output/cool2t_spec_probe, bridge_lang_probe,
+# sessfam_probe and explore_probe (cool2t_items.md §8, session_families.md §4).
+out: output/semantic_breadth
+# paraphrase-trained, multilingual (50+ languages), Apache-2.0: a cosine of ~0.85-0.9 = the same request reworded
+embedder: {kind: hf, model: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2, max_length: 256,
+           batch_size: 128}
+match_n: [40, 100, 1000]
+reps: 30
+thresholds: [0.7, 0.8, 0.85, 0.9]
+
+sets:
+  # ---- teacher-written prompts (the 12-17 / 12-18 probes, DS-V4.1-Flash writer; kept + dropped records)
+  - {name: w_nothink, files: [output/cool2t_spec_probe/nothink_spec/spec_nothink.jsonl], kind: written}
+  - {name: w_if, files: [output/cool2t_spec_probe/if_spec/spec_if.jsonl], kind: written}
+  - {name: w_bridge, files: [output/cool2t_spec_probe/bridge_spec/spec_bridge.jsonl], kind: written,
+     note: "24 EU languages (the 12-18 re-probe wrote the SAME items again: not mixed in, see twice)"}
+  - {name: w_mtif, files: [output/cool2t_spec_probe/mtif_spec/spec_mtif.jsonl], kind: written}
+  - {name: w_safety_edgy, files: [output/cool2t_spec_probe/safety_edgy/spec_safety.jsonl], kind: written}
+  - {name: w_safety_unsafe, files: [output/cool2t_spec_probe/safety_unsafe/spec_safety.jsonl], kind: written}
+  - {name: w_chat_opening, files: [output/cool2t_spec_probe/chat/chat.jsonl], kind: written,
+     note: "first user turn of the simulated chat (ChatGenerator on chat spec scenarios)"}
+  - {name: w_sessfam_opening, files: ["output/sessfam_probe/sess_*/sess_*.jsonl", "output/explore_probe/sess_explore_*/sess_explore_*.jsonl"],
+     kind: written, note: "first user turn of the teacher-designed sessions (all five families + explore)"}
+  - {name: w_regen_wildchat, files: [output/cool2t_spec_probe/regen_wildchat/regen.jsonl], kind: written,
+     note: "RegenGenerator rewrites of WildChat seeds (seed-only)"}
+  # ---- item pools (prompts that exist before generation)
+  - {name: i_levels_math, files: [output/semantic_breadth/items/levels_math.jsonl.gz], kind: items,
+     note: "B2 levels: NuminaMath / OMR / AceReason / MATH / GSM8K problems after MinHash near-dup"}
+  - {name: i_if_human, files: [output/semantic_breadth/items/if_human.jsonl.gz], kind: items}
+  - {name: i_regen_think, files: [output/semantic_breadth/items/regen_think.jsonl.gz], kind: items,
+     note: "seed-only Dolci reasoning seeds after MinHash near-dup (templated puzzles collapse lexically)"}
+  # ---- human references (the baseline: how diverse is diverse)
+  - {name: h_oasst2_en, files: [output/semantic_breadth/refs/oasst2.jsonl.gz], langs: [en], kind: human,
+     limit: 5000, note: "OASST2 English first turns (chat_sft_v1 source, Apache-2.0)"}
+  - {name: h_oasst2_eu, files: [output/semantic_breadth/refs/oasst2.jsonl.gz],
+     langs: [bg, cs, da, de, el, es, et, fi, fr, ga, hr, hu, it, lt, lv, mt, nl, "no", pl, pt, ro, sk, sl, sv],
+     kind: human, limit: 5000, note: "OASST2 first turns in the 24 EU languages"}
+  - {name: h_aya_eu, files: [output/semantic_breadth/refs/aya.jsonl.gz],
+     langs: [bg, cs, da, de, el, es, et, fi, fr, ga, hr, hu, it, lt, lv, mt, nl, "no", pl, pt, ro, sk, sl, sv],
+     kind: human, limit: 5000, note: "Aya dataset prompts in the EU languages (Apache-2.0)"}
+  - {name: h_wildchat, files: [output/cool2t_spec_probe/items/regen_nothink_wildchat.jsonl], kind: human,
+     note: "200 WildChat first turns (Dolci seeds; seed-only, used here as a measurement reference only)"}
+  - {name: h_regen_nothink_wildchat, files: [output/semantic_breadth/items/regen_nothink.jsonl.gz], kind: human,
+     limit: 5000, note: "the regen_nothink pool sample (WildChat + Dolci instruct seeds, seed-only; reference only)"}
+  - {name: h_nemo_math, files: [output/semantic_breadth/refs/nemo_v1_math_head.jsonl.gz], kind: human,
+     note: "Nemotron v1 math prompts (chat_sft_v1 ref): math baseline for levels"}
+
+# the two runs of the nothink writer on the SAME items (12-17 probe, 12-18 re-probe): how much a full spec fixes
+twice: [output/cool2t_spec_probe/nothink_spec/spec_nothink.jsonl, output/bridge_lang_probe/nothink_spec/spec_nothink.jsonl]
+
+snippets:
+  docs: [output/explore_probe/corpus/longctx_docs.jsonl]       # 1,500 FinePDFs-Edu eng_Latn docs (ODC-By)
+  out: output/semantic_breadth/snippets.jsonl.gz
+  words: 160
+  min_words: 80
+  per_doc: 4
+
+probe:
+  items: output/semantic_breadth/items/nothink_spec.jsonl.gz
+  n_random: 100
+  per_combo: 8
+  # (task, domain, topic): one fixed facet combination each; persona / trait / age / style / length vary
+  combos:
+    - [math_word, cooking, weeknight dinners]
+    - [compare, personal finance, credit cards]
+    - [howto, home and garden, fixing a leaking tap]
+    - [email, career, asking for a raise]
+    - [explain, science, photosynthesis]
+    - [code_write, programming, Python scripts]
+    - [plan, travel, train travel in Europe]
+    - [recipe, food and nutrition, vegetarian diets]
+    - [advice, psychology and wellbeing, procrastination]
+    - [troubleshoot, technology, home Wi-Fi]
+    - [story, pets and animals, adopting a dog]
+    - [brainstorm, events and celebrations, "children's birthday"]
+  arms:
+    base: {}
+    doc: {snippets: output/semantic_breadth/snippets.jsonl.gz}
+    doc_persona: {snippets: output/semantic_breadth/snippets.jsonl.gz, persona_from_doc: true}
+  client_config: config/posttrain/traces/synth_v0.yaml
+  aux_teacher: ds41flash_api_nothink
+  url: http://10.6.0.30:8000/v1
+  concurrency: 16
+
+# planned spec pools of cool2t_v1.yaml: [items, facet combinations that fix the request's subject]
+#   nothink 40 tasks x 480 topics; if 24 x 480; bridge 40 x 480 x 24 languages; mtif 22 x 480;
+#   chat 12 goals x 480; edgy 10 x 480; unsafe 12 x 6 framings x 480 settings
+extrapolate:
+  arm: base
+  pools:
+    nothink_spec: [10000000, 19200]
+    if_spec: [7988068, 11520]
+    bridge_spec: [7000000, 460800]
+    mtif_spec: [5992634, 10560]
+    chat_spec: [2892101, 5760]
+    safety_edgy_spec: [2950979, 4800]
+    safety_unsafe_spec: [2993053, 34560]
