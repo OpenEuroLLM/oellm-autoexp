@@ -173,3 +173,162 @@ The generation pipeline needs `nltk` (official instruction checkers) plus `emoji
 `fasttext` and `nltk_data` in `posttrain_ifdeps/pylibs`. `nltk` was missing (every IF sample dropped with
 `exception:ImportError`), and `regex` must be the **cp312** wheel: the cp311 build fails in the container's
 Python 3.12 with `ImportError: cannot import name '_regex' … circular import`.
+
+## Real-workload replay: serving DS-V4.1-Flash for the fleet's actual mix (2026-12-19)
+
+The numbers above are synthetic: 12 short prompts, 512 output tokens, `ignore_eos`. The wave-1 fleet
+([`synthgen_mn5.md`](synthgen_mn5.md) §8) sends something else: multi-turn chats, tool loops that re-send a growing
+history every turn, long reasoning, user-simulator / writer / judge / designer calls. This section characterises that
+workload from the probe records, names the serving knobs that matter for it, and sets up the A/B that measures them on
+the first generation host.
+
+### Workload per task group [V, from probe records]
+
+`scripts/posttrain/traces/workload_trace.py profile` rebuilds every teacher request of 527 probe records (DS-V4.1-Flash,
+the wave-1 tasks):
+- the assistant turns are cut from the recorded conversations;
+- the user-simulator and prompt-writer prompts are rebuilt with the real templates;
+- designer and judge calls become count-matched fillers;
+- the recorded resamples are repeated, so the completion tokens match the records' `usage` (ratio 0.8-1.03 per task
+  and role, except bridge_spec 0.59: its dropped records carry no messages).
+
+Prompts are rendered with the fork's own encoder (`vllm/tokenizers/deepseek_v41_encoding.py`) and the 1214
+`tokenizer.json`. Prefix-cache hits are simulated with chained 64-token block hashes; prompt plus reply are cached
+after each request, and the cache is infinite per DP engine.
+
+| task (group) | requests / session | assistant turns p50 | prompt tok mean / p90 | output tok mean / p90 | prompt : output |
+|---|---:|---:|---:|---:|---:|
+| chat (g1) | 8.0 | 4 | 1,089 / 2,477 | 716 / 2,513 | 1.52 |
+| bridge_spec (g1) | 2.9 | 1 | 222 / 427 | 1,607 / 5,293 | 0.14 |
+| nothink_spec / if_spec (g1) | 2.0 / 1.9 | 1 | ~175 / ~400 | ~390 / ~950 | 0.45 |
+| safety_edgy (g1) | 3.0 | 1 | 509 / 1,505 | 861 / 2,411 | 0.59 |
+| pushback (g1) | 7.3 (resamples) | 5 | 197 / 281 | 2,923 / 4,018 | 0.07 |
+| mtif_spec (g2) | 3.4 | 2 | 408 / 1,068 | 873 / 2,560 | 0.47 |
+| sess_data (g2) | 15.9 | 14 | 7,223 / 16,202 | 628 / 1,207 | **11.5** |
+| sess_repo (g2) | 13.4 | 15 | 11,582 / 22,817 | 1,482 / 2,198 | **7.8** |
+| sess_web (g2) | 8.1 | 5 | 6,700 / 18,286 | 358 / 768 | **18.7** |
+| sess_api / sess_recovery (g2) | 14.8 / 8.1 | 10 / 3 | 1,720 / 2,566 | 504 / 1,242 | 3.4 / 2.1 |
+
+**g1 is decode-bound** (0.28 prompt tokens per output token). **g2 is prefill-heavy** (6.85 prompt tokens per output
+token): the tool sessions re-send 7-12k tokens of history on every one of their ~15 turns. The fleet estimate in
+synthgen_mn5.md §8.4 assumed a prefill factor of 1.2 for every server, so g2's real throughput is below that estimate
+until this prefill is cached.
+
+### Prefix sharing and where it can be cached
+
+Share of all prompt tokens that a prefix cache could serve. Block 64; block 256 is within 0.01-0.1.
+
+| group | routing | hit (all) | within session | across items of a task | across tasks | computed prefill per output token |
+|---|---|---:|---:|---:|---:|---:|
+| g1 | least-loaded DP8 (**wave 1**) | 0.10 | 0.10 | 0 | 0 | 0.25 |
+| g1 | session affinity DP8 | 0.40 | 0.40 | 0 | 0 | 0.17 |
+| g2 | least-loaded DP8 (**wave 1**) | 0.49 | 0.42 | 0.04 | 0.04 | **3.47** |
+| g2 | session affinity DP8 | 0.88 | 0.84 | 0.01 | 0.02 | **0.86** |
+| g2 | one cache (upper bound) | 0.88 | 0.80 | 0.04 | 0.03 | 0.84 |
+
+- **Within-session reuse is the only sizeable kind.** Prefixes shared across items are small:
+  - writer templates have ~15 tokens before the persona, below one block;
+  - the user simulator's system prompt is item-specific after ~25 tokens;
+  - only sess_data shares its system prompt and tool schemas across items, 11 % of its prompt tokens.
+- **Reasoning is dropped from history.** DeepSeek's template drops earlier reasoning in thinking chats without tools
+  (`_drop_thinking_messages`). A new chat turn therefore hits only up to the previous assistant turn. Tool sessions
+  keep their reasoning (`drop_thinking` is off when tools are present), so the whole history hits.
+- **DP routing is load-only, so most of the reuse is lost today.** A fork read-through ([V]):
+  - The one API server fronts 8 DP engines (`DPLBAsyncMPClient`, `vllm/v1/engine/core_client.py:1642-1697`).
+  - It sends every request to the engine with the lowest `waiting + running` score. Nothing considers prefix, session
+    or `user`.
+  - The engines' prefix caches are separate. A turn reaches the engine that holds its history only by chance; the
+    simulation gives 49 % of g2's prompt tokens instead of 88 %.
+  - The front end honours **`X-data-parallel-rank`** on `/v1/chat/completions`
+    (`entrypoints/openai/chat_completion/serving.py:327`, read in `generate/base/serving.py:220-232`, validated
+    against the DP size). Megatron's RL client uses the same header (`megatron/rl/inference/vllm_remote.py`): a
+    blake2b hash of the key picks the slot, with a least-loaded fallback above a slack of 16.
+- **Prefix caching is already on in wave 1.** `enable_prefix_caching` defaults to the model's
+  `is_prefix_caching_supported`, which is True for DSv4.1 (`engine/arg_utils.py:3021`). Nothing turns it off for this
+  model on CUDA. The sliding-window KV stays out of the cache, and its last window is recomputed after a hit
+  (`cache.swa_bounded_replay`, needs `VLLM_USE_V2_MODEL_RUNNER=1`, which is set). The 12-15 note above ("dropped prefix
+  caching") only removed the explicit flag.
+- **FP8 KV is not an arm.** `--kv-cache-dtype fp8` is already in the serve args, and the fork rewrites both `auto` and
+  `fp8` into the model's packed `fp8_ds_mla` layout on Hopper (584 B per token, `models/deepseek_v41/attention.py:150-171`).
+- `--max-num-seqs` and `--max-num-batched-tokens` apply **per DP engine**. The fleet's 384 client slots are ~48 per
+  engine, far below `--max-num-seqs 128`, so the binding limits are KV room and the per-step token budget, not the
+  sequence cap.
+
+### The change: DP session affinity in our client (opt-in)
+
+- **`OpenAIClient`.** When `$OELLM_DP_AFFINITY_RANKS` > 1 (or `dp_ranks=`), `oellm_autoexp/traces/client.py` sends
+  `X-data-parallel-rank` on every chat request:
+  - the rank is `blake2b(key) % 8`;
+  - the key is the first system message plus the first non-system message, which stays the same for every turn of one
+    conversation;
+  - it falls back to this client's least-loaded rank when the preferred rank has 16 more requests in flight.
+  - The pi proxy (`pi_harness.py`) routes the same way.
+  - It is off by default; never set it for a server without DP.
+- **Serve profiles.** `teachers.yaml` `serve.profiles` carries `args`, `env` and `client_env`. They are applied by
+  `pool_teacher.py --profile` and `synthgen_run.py --serve-profile`. A profile's args replace the DSpark-budget
+  defaults; explicit `--extra-args` replace the profile's.
+  - **`gen2`**: affinity for every client (`OELLM_DP_AFFINITY_RANKS=8`), `--enable-prefix-caching` pinned on,
+    `--enable-prompt-tokens-details` (records' usage gets `cached_tokens`, so a fleet's hit rate is visible per record),
+    and the wave-1 budget unchanged.
+  - **`gen2_mnbt4096`**: `gen2` plus `--max-num-batched-tokens 4096`.
+- Tests: `tests/unit/traces/test_serve_opt.py`.
+
+### The A/B (enqueued 2026-12-19; runs at the start of the next e264 host)
+
+Pool runs `mn5-pool-e264.0656` (`gen2`) and `mn5-pool-e264.0654` (`gen2_mnbt4096`), enqueued 05:59 from
+`autoexp_srvopt1` (SYNC_STAMP `edc7e3ce`). Enqueue log: `$R/monitor_logs/srvopt1_replay_enqueue.log`.
+
+`config/experiments/korbi/posttrain/teacher_bench_ds41flash_replay_mn5.yaml`:
+- two 2-node runs, `yield_only` on healthy nodes, priority 6 (placed before the fleet's 5), ≤ 2 h, snapshot
+  `autoexp_srvopt1`;
+- the server is exactly the fleet's: fork, DP8 x EP, DSpark 5, Engram across DP, warm cache;
+- `bench_client.py --replay replay_v1.jsonl` (`scripts/posttrain/infer/replay_bench.py`) replays the recorded
+  sessions as the fleet runs them: 384 slots split over the tasks by the wave-1 weights, the requests of a session in
+  order, `max_tokens` = the recorded reply and `ignore_eos`, so every arm does identical work;
+- each arm runs 90 s of warm-up, then 330 s measured from the server's `/metrics` counters summed over the 8 engines.
+
+| run | server | client arms |
+|---|---|---|
+| `gen2` | profile gen2, `--max-num-batched-tokens 2048` (= the wave-1 server + explicit flags) | g2: `lb` (= wave 1), `aff`, `off` (unique `cache_salt` per request = no reuse); g1: `lb`, `aff`; `aff@768` for g2 and g1 |
+| `gen2_mnbt4096` | profile gen2_mnbt4096 | g2 / g1 `aff`, `aff@768`; g2 `lb` |
+
+Per arm the run records:
+- output, prompt and computed-prefill tok/s;
+- prefix hit rate;
+- DSpark mean acceptance and acceptance per position, which gives the k = 3 / 5 / 7 decision on long reasoning without
+  a reload;
+- KV usage, running / waiting requests, preemptions and TTFT;
+- output tok/s per task.
+
+Results go to `/gpfs/scratch/ehpc533/hybrid_nucleus/traces/serve_opt/<srv>/replay_<srv>.bench.json`.
+
+Expected [est.], to be replaced by the measurement:
+- **g2**: affinity cuts computed prefill from 3.5 to 0.9 tokens per output token. At 4-8k prefill tok/s per H100
+  against the measured ~790 decode tok/s per H100, that is **+20-40 % g2 output tok/s**.
+- **g1**: ≤ +3 %.
+- **Fleet**: +10-20 % with the same nodes.
+- `@768` helps only if KV room allows; the C = 192 curve was still rising.
+- `mnbt4096` helps only where prefill still dominates, i.e. the `lb` arm.
+
+**Before / after** (fill in from the bench json):
+
+| group | wave 1 (`lb`, mnbt 2048) | gen2 (`aff`) | gen2 `aff@768` | gen2_mnbt4096 `aff` | prefill-off reference (`off`) |
+|---|---|---|---|---|---|
+| g1 output tok/s | pending | pending | pending | pending | - |
+| g2 output tok/s | pending | pending | pending | pending | pending |
+
+Not covered by the trace: levels / longctx / identity (g1, 5.5 of 77.6 weight) and tool_env / tool_fc_* / tool_pi (g2,
+10.2 of 89.9; the session families are their closest stand-in). The replay has no tool latency between turns, so LRU
+eviction pressure on a session's history is somewhat lower than in the fleet.
+
+How to rebuild the trace (workstation; the tokenizer files come from `deepseek-ai/DeepSeek-V4.1-Flash-1214` @ `1589ebaa`):
+
+```bash
+python scripts/posttrain/traces/workload_trace.py profile --tokenizer <dir with tokenizer.json> --out profile.json
+python scripts/posttrain/traces/workload_trace.py export  --tokenizer <dir> --out replay_v1.jsonl   # 527 sessions, 9.5 MB
+# MN5 copy: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_bench/replay_v1.jsonl
+```
+
+JUPITER was not used. The DS serve env is the x86 fork venv (`setup_vllm_uv.sh`) with no aarch64 build for the GH200
+nodes, the login needs a TOTP window, and the existing testbed hosts belong to the recall-surgery work. The first MN5
+generation host gives the same hardware as the fleet.
