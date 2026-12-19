@@ -206,6 +206,40 @@ Rules:
    reach derivatives. Seed prompts from excluded prompt sources (Llama Magpie, NC sets, benchmark-derived
    sets) are skipped. Details: `docs/nucleus_hybrid_posttraining/synthetic_data.md` §3.
 
+6. **Document passages as prompt seeds; the release licence of the synthetic data (user decision 2026-12-19).**
+   The wave-2 spec prompts are written from passages of real documents, so the topics follow real text rather
+   than a fixed taxonomy (`docs/nucleus_hybrid_posttraining/semantic_breadth.md` §3.1, §5). The prompt writer
+   sees one ~160-word passage and writes a user message about its subject. It must not paste the passage: a
+   copy check rewrites or drops a prompt that shares ≥ 10 word 8-grams with it, except for paste-type tasks
+   such as summarize or proofread.
+   - **Sources:**
+     - FineWeb sample-100BT, FineWeb-2 (24 EU languages), FinePDFs, FinePDFs-Edu (≤ 20 %): all ODC-By 1.0,
+       subject to the Common Crawl terms of use;
+     - Wikipedia (HF `wikimedia/wikipedia` 20231101, English + 24 EU languages): CC BY-SA 4.0 (text also GFDL).
+     - Revisions are pinned in `config/posttrain/synthgen/passages/passage_corpus_v1.yaml`.
+   - **Decision (user, 2026-12-19): Wikipedia is allowed, because the generated data is released under
+     CC BY-SA.** A prompt written from a Wikipedia passage may be an adaptation of CC BY-SA text, and so may the
+     answer that follows it. Share-alike is met by releasing the synthetic chat data (the cool2t generation
+     outputs: prompts and answers) under **CC BY-SA 4.0**. ODC-By passages only need attribution, which the
+     same release carries.
+   - **Attribution handling:**
+     - every passage in `_passages_v1/corpus.jsonl.gz` carries `id`, `source`, `dataset`, `revision`,
+       `licence`, `url` and (Wikipedia) `title`;
+     - every generated record carries `meta.doc_seed.id`, and the item carries the passage itself in
+       `spec.doc`;
+     - the release ships the passage table (`id`, `url` / title, `licence`, dataset + revision) with the data,
+       plus a NOTICE that credits Wikipedia contributors (CC BY-SA 4.0, a link to each article URL),
+       FineWeb / FineWeb-2 / FinePDFs (ODC-By 1.0, Hugging Face) and Common Crawl;
+     - the dataset card states the CC BY-SA 4.0 licence and that the rows are model-generated (teacher, revision).
+   - **Scope:**
+     - Share-alike attaches to the released synthetic data; it is not a restriction on fields of use.
+     - Whether a model trained on CC BY-SA text is itself an adaptation is the same open question as for any
+       pretraining on Wikipedia, which the base model already did. Nothing new for the model licence.
+     - ODC-By and CC BY-SA are both FOSS-compatible (no non-commercial or field-of-use limits, Guidelines
+       para. 83).
+   - **Decontamination:** passages are checked against the eval-reference 13-gram index of the item pools
+     (run ≥ 25 words or ≥ 50 % of the windows) before they enter the corpus.
+
 ## 5. Point of contact and complaints (CoP Measure 1.5)
 
 - **Contact:** **TODO (DECISION Q7).** One electronic address, e.g. a functional mailbox at the provider.
