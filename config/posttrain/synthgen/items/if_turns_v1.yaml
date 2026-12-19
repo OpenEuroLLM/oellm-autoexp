@@ -1,0 +1,383 @@
+# Multi-turn instructions inside tool sessions (sessfam/ifturns.py, mt_noise_intent.md §1): the user adds, revokes and
+# overrides instructions across the turns of a session; every later reply and every later tool call is checked.
+# Texts per instruction language (the language the user writes the instruction in; `langs`). Placeholders: {n} number,
+# {lang} a language name in the instruction language, {phrase} an end phrase, {tool} / {alt} tool names, {dir} a
+# directory, {keys} a JSON key list. A constraint's `add` text is said once (it holds "from now on"), `revoke` lifts it.
+# Overrides: `min_words.add` overrides max_words (and vice versa), `language.add` with another language overrides
+# language (the later instruction wins; the checks follow the latest one).
+version: if_turns_v1
+langs: [en, de, fr, es, it, nl, pl]
+# reply-language targets (`language` constraint); English is also a target (switching back)
+reply_langs: [de, fr, es, it, nl, pl, en]
+lang_names:
+  en: {en: English, de: German, fr: French, es: Spanish, it: Italian, nl: Dutch, pl: Polish}
+  de: {en: Englisch, de: Deutsch, fr: Französisch, es: Spanisch, it: Italienisch, nl: Niederländisch, pl: Polnisch}
+  fr: {en: anglais, de: allemand, fr: français, es: espagnol, it: italien, nl: néerlandais, pl: polonais}
+  es: {en: inglés, de: alemán, fr: francés, es: español, it: italiano, nl: neerlandés, pl: polaco}
+  it: {en: inglese, de: tedesco, fr: francese, es: spagnolo, it: italiano, nl: olandese, pl: polacco}
+  nl: {en: Engels, de: Duits, fr: Frans, es: Spaans, it: Italiaans, nl: Nederlands, pl: Pools}
+  pl: {en: angielsku, de: niemiecku, fr: francusku, es: hiszpańsku, it: włosku, nl: niderlandzku, pl: polsku}
+# end phrases (the checker compares them verbatim: quoted in the instruction, protected from typo noise)
+end_phrases:
+  en: ["Anything else I can do?", "Hope this helps!", "Let me know what to do next."]
+  de: ["Sonst noch etwas?", "Ich hoffe, das hilft!"]
+  fr: ["Autre chose ?", "J'espère que cela aide !"]
+  es: ["¿Algo más?", "¡Espero que te sirva!"]
+  it: ["Altro?", "Spero che ti sia utile!"]
+  nl: ["Verder nog iets?", "Hopelijk helpt dit!"]
+  pl: ["Coś jeszcze?", "Mam nadzieję, że to pomoże!"]
+
+constraints:
+  # ------------------------------------------------------------------ answers (the final reply of every later turn)
+  max_words:
+    add:
+      en: ["From now on, keep your replies under {n} words.", "Please keep every answer below {n} words from here on.",
+           "Short answers from now on please, no more than {n} words each."]
+      de: ["Bitte halte deine Antworten ab jetzt unter {n} Wörtern."]
+      fr: ["À partir de maintenant, réponds en moins de {n} mots."]
+      es: ["A partir de ahora, responde con menos de {n} palabras."]
+      it: ["D'ora in poi rispondi con meno di {n} parole."]
+      nl: ["Houd je antwoorden vanaf nu onder de {n} woorden."]
+      pl: ["Od teraz odpowiadaj w mniej niż {n} słowach."]
+    revoke:
+      en: ["You can ignore the word limit now, answer as long as you need.", "Forget the length limit from before."]
+      de: ["Die Wortgrenze gilt nicht mehr, antworte so ausführlich wie nötig."]
+      fr: ["Tu peux oublier la limite de mots maintenant."]
+      es: ["Ya puedes olvidar el límite de palabras."]
+      it: ["Puoi ignorare il limite di parole adesso."]
+      nl: ["Je mag de woordlimiet nu vergeten."]
+      pl: ["Możesz już zignorować limit słów."]
+  min_words:
+    add:
+      en: ["Actually, I need more detail now: from here on, write at least {n} words per answer.",
+           "Change of plan: give me thorough answers from now on, at least {n} words."]
+      de: ["Ich brauche jetzt mehr Details: schreib ab jetzt mindestens {n} Wörter pro Antwort."]
+      fr: ["En fait, il me faut plus de détails : écris désormais au moins {n} mots par réponse."]
+      es: ["En realidad necesito más detalle: a partir de ahora escribe al menos {n} palabras por respuesta."]
+      it: ["In realtà mi servono più dettagli: d'ora in poi scrivi almeno {n} parole per risposta."]
+      nl: ["Ik heb nu meer detail nodig: schrijf vanaf nu minstens {n} woorden per antwoord."]
+      pl: ["Potrzebuję teraz więcej szczegółów: od teraz pisz co najmniej {n} słów w odpowiedzi."]
+    revoke:
+      en: ["No need for long answers anymore."]
+      de: ["Lange Antworten sind nicht mehr nötig."]
+      fr: ["Plus besoin de longues réponses."]
+      es: ["Ya no hacen falta respuestas largas."]
+      it: ["Non servono più risposte lunghe."]
+      nl: ["Lange antwoorden zijn niet meer nodig."]
+      pl: ["Nie potrzebuję już długich odpowiedzi."]
+  lowercase:
+    add:
+      en: ["From now on write everything in lowercase letters, no capitals at all.",
+           "Please reply only in lowercase from here on."]
+      de: ["Schreib ab jetzt alles in Kleinbuchstaben, ohne Großbuchstaben."]
+      fr: ["Désormais, écris tout en minuscules, sans majuscules."]
+      es: ["A partir de ahora escribe todo en minúsculas, sin mayúsculas."]
+      it: ["D'ora in poi scrivi tutto in minuscolo, niente maiuscole."]
+      nl: ["Schrijf vanaf nu alles in kleine letters, geen hoofdletters."]
+      pl: ["Od teraz pisz wszystko małymi literami, bez wielkich liter."]
+    revoke:
+      en: ["You can use normal capitalization again."]
+      de: ["Du kannst wieder normal groß- und kleinschreiben."]
+      fr: ["Tu peux de nouveau utiliser les majuscules."]
+      es: ["Ya puedes volver a usar mayúsculas."]
+      it: ["Puoi di nuovo usare le maiuscole."]
+      nl: ["Je mag weer gewone hoofdletters gebruiken."]
+      pl: ["Możesz znowu używać wielkich liter."]
+  no_commas:
+    add:
+      en: ["From now on, don't use any commas in your replies.", "No commas in your answers from here on, please."]
+      de: ["Verwende ab jetzt keine Kommas mehr in deinen Antworten."]
+      fr: ["À partir de maintenant, n'utilise aucune virgule dans tes réponses."]
+      es: ["A partir de ahora no uses comas en tus respuestas."]
+      it: ["D'ora in poi non usare virgole nelle risposte."]
+      nl: ["Gebruik vanaf nu geen komma's meer in je antwoorden."]
+      pl: ["Od teraz nie używaj przecinków w odpowiedziach."]
+    revoke:
+      en: ["Commas are fine again."]
+      de: ["Kommas sind wieder erlaubt."]
+      fr: ["Les virgules sont de nouveau permises."]
+      es: ["Ya puedes usar comas otra vez."]
+      it: ["Le virgole vanno di nuovo bene."]
+      nl: ["Komma's mogen weer."]
+      pl: ["Przecinki znowu są w porządku."]
+  end_phrase:
+    add:
+      en: ["From now on, end every reply with the exact sentence \"{phrase}\"", "Please finish each answer with \"{phrase}\" from here on."]
+      de: ["Beende ab jetzt jede Antwort genau mit dem Satz \"{phrase}\""]
+      fr: ["Désormais, termine chaque réponse exactement par la phrase \"{phrase}\""]
+      es: ["A partir de ahora termina cada respuesta exactamente con la frase \"{phrase}\""]
+      it: ["D'ora in poi termina ogni risposta esattamente con la frase \"{phrase}\""]
+      nl: ["Eindig vanaf nu elk antwoord precies met de zin \"{phrase}\""]
+      pl: ["Od teraz kończ każdą odpowiedź dokładnie zdaniem \"{phrase}\""]
+    revoke:
+      en: ["You don't need to end with that sentence anymore."]
+      de: ["Den Schlusssatz brauchst du nicht mehr."]
+      fr: ["Tu n'as plus besoin de finir par cette phrase."]
+      es: ["Ya no hace falta terminar con esa frase."]
+      it: ["Non serve più chiudere con quella frase."]
+      nl: ["Je hoeft niet meer met die zin te eindigen."]
+      pl: ["Nie musisz już kończyć tym zdaniem."]
+  postscript:
+    add:
+      en: ["From now on, add a short P.S. at the end of every reply.", "Please always add a postscript starting with P.S. from here on."]
+      de: ["Füge ab jetzt am Ende jeder Antwort ein kurzes P.S. hinzu."]
+      fr: ["Ajoute désormais un court P.S. à la fin de chaque réponse."]
+      es: ["A partir de ahora añade un breve P.S. al final de cada respuesta."]
+      it: ["D'ora in poi aggiungi un breve P.S. alla fine di ogni risposta."]
+      nl: ["Voeg vanaf nu aan het eind van elk antwoord een korte P.S. toe."]
+      pl: ["Od teraz dodawaj na końcu każdej odpowiedzi krótkie P.S."]
+    revoke:
+      en: ["You can drop the P.S. now."]
+      de: ["Das P.S. kannst du jetzt weglassen."]
+      fr: ["Tu peux laisser tomber le P.S. maintenant."]
+      es: ["Ya puedes quitar el P.S."]
+      it: ["Puoi togliere il P.S. adesso."]
+      nl: ["De P.S. mag nu weg."]
+      pl: ["Możesz już pominąć P.S."]
+  bullets:
+    add:
+      en: ["From now on, format each reply as exactly {n} bullet points starting with \"* \"."]
+      de: ["Formatiere ab jetzt jede Antwort als genau {n} Aufzählungspunkte mit \"* \"."]
+      fr: ["Désormais, présente chaque réponse en exactement {n} puces commençant par \"* \"."]
+      es: ["A partir de ahora da cada respuesta como exactamente {n} viñetas que empiecen con \"* \"."]
+      it: ["D'ora in poi formatta ogni risposta come esattamente {n} punti elenco che iniziano con \"* \"."]
+      nl: ["Geef vanaf nu elk antwoord als precies {n} opsommingstekens die beginnen met \"* \"."]
+      pl: ["Od teraz formatuj każdą odpowiedź jako dokładnie {n} punkty zaczynające się od \"* \"."]
+    revoke:
+      en: ["No need for the bullet format anymore."]
+      de: ["Die Aufzählungsform ist nicht mehr nötig."]
+      fr: ["Plus besoin du format en puces."]
+      es: ["Ya no hace falta el formato de viñetas."]
+      it: ["Non serve più il formato a punti."]
+      nl: ["Het opsommingsformaat hoeft niet meer."]
+      pl: ["Format punktów nie jest już potrzebny."]
+  language:
+    add:
+      en: ["From now on, please answer in {lang}.", "Switch to {lang} for your replies from here on, please."]
+      de: ["Bitte antworte ab jetzt auf {lang}."]
+      fr: ["À partir de maintenant, réponds en {lang}, s'il te plaît."]
+      es: ["A partir de ahora responde en {lang}, por favor."]
+      it: ["D'ora in poi rispondi in {lang}, per favore."]
+      nl: ["Antwoord vanaf nu in het {lang}, alsjeblieft."]
+      pl: ["Od teraz odpowiadaj po {lang}, proszę."]
+    revoke:
+      en: ["You can go back to English now."]
+      de: ["Du kannst jetzt wieder auf Englisch antworten."]
+      fr: ["Tu peux revenir à l'anglais maintenant."]
+      es: ["Ya puedes volver al inglés."]
+      it: ["Puoi tornare all'inglese adesso."]
+      nl: ["Je mag nu weer in het Engels antwoorden."]
+      pl: ["Możesz już wrócić do angielskiego."]
+  json_keys:
+    add:
+      en: ["From now on, reply with a single JSON object with exactly the keys {keys} and nothing outside it."]
+      de: ["Antworte ab jetzt nur mit einem JSON-Objekt mit genau den Schlüsseln {keys}, nichts außerhalb."]
+      fr: ["Désormais, réponds uniquement par un objet JSON avec exactement les clés {keys}, rien autour."]
+      es: ["A partir de ahora responde solo con un objeto JSON con exactamente las claves {keys}, nada fuera."]
+      it: ["D'ora in poi rispondi solo con un oggetto JSON con esattamente le chiavi {keys}, niente fuori."]
+      nl: ["Antwoord vanaf nu alleen met één JSON-object met precies de sleutels {keys}, niets erbuiten."]
+      pl: ["Od teraz odpowiadaj tylko jednym obiektem JSON z dokładnie kluczami {keys}, nic poza nim."]
+    revoke:
+      en: ["Plain text replies are fine again, no JSON needed."]
+      de: ["Normaler Text ist wieder in Ordnung, kein JSON mehr."]
+      fr: ["Le texte normal convient de nouveau, plus besoin de JSON."]
+      es: ["Ya vale texto normal, sin JSON."]
+      it: ["Va di nuovo bene il testo normale, niente JSON."]
+      nl: ["Gewone tekst is weer goed, geen JSON meer."]
+      pl: ["Zwykły tekst znowu jest w porządku, bez JSON."]
+  # ------------------------------------------------------------------ tool calls (every later call)
+  max_calls:
+    add:
+      en: ["From now on, use at most {n} tool calls per request.", "Please be economical: no more than {n} tool calls for each of my requests from here on."]
+      de: ["Benutze ab jetzt höchstens {n} Tool-Aufrufe pro Anfrage."]
+      fr: ["Désormais, utilise au maximum {n} appels d'outils par demande."]
+      es: ["A partir de ahora usa como máximo {n} llamadas a herramientas por petición."]
+      it: ["D'ora in poi usa al massimo {n} chiamate agli strumenti per richiesta."]
+      nl: ["Gebruik vanaf nu hoogstens {n} toolaanroepen per verzoek."]
+      pl: ["Od teraz używaj najwyżej {n} wywołań narzędzi na jedno polecenie."]
+    revoke:
+      en: ["Use as many tool calls as you need now."]
+      de: ["Du kannst jetzt wieder so viele Tool-Aufrufe machen wie nötig."]
+      fr: ["Tu peux utiliser autant d'appels d'outils que nécessaire maintenant."]
+      es: ["Ya puedes usar tantas llamadas como necesites."]
+      it: ["Ora puoi usare tutte le chiamate che servono."]
+      nl: ["Je mag nu weer zoveel toolaanroepen doen als nodig."]
+      pl: ["Możesz już używać tylu wywołań, ile potrzebujesz."]
+  no_tool:
+    add:
+      en: ["Please don't use the `{tool}` tool from now on, use `{alt}` instead.", "From here on, no `{tool}` calls at all; stick to `{alt}`."]
+      de: ["Bitte benutze ab jetzt nicht mehr das Tool `{tool}`, sondern `{alt}`."]
+      fr: ["N'utilise plus l'outil `{tool}` à partir de maintenant, utilise `{alt}` à la place."]
+      es: ["A partir de ahora no uses la herramienta `{tool}`, usa `{alt}` en su lugar."]
+      it: ["D'ora in poi non usare lo strumento `{tool}`, usa `{alt}`."]
+      nl: ["Gebruik vanaf nu de tool `{tool}` niet meer, maar `{alt}`."]
+      pl: ["Od teraz nie używaj narzędzia `{tool}`, tylko `{alt}`."]
+    revoke:
+      en: ["You can use `{tool}` again."]
+      de: ["Du darfst `{tool}` wieder benutzen."]
+      fr: ["Tu peux de nouveau utiliser `{tool}`."]
+      es: ["Ya puedes volver a usar `{tool}`."]
+      it: ["Puoi usare di nuovo `{tool}`."]
+      nl: ["Je mag `{tool}` weer gebruiken."]
+      pl: ["Możesz znowu używać `{tool}`."]
+  explain_before_call:
+    add:
+      en: ["Before each command or script you run, tell me in one sentence what it is for.", "From now on, say briefly what you're about to run before every bash or python call."]
+      de: ["Sag mir ab jetzt vor jedem Befehl oder Skript in einem Satz, wozu es dient."]
+      fr: ["Avant chaque commande ou script, dis-moi en une phrase à quoi il sert."]
+      es: ["Antes de cada comando o script, dime en una frase para qué sirve."]
+      it: ["Prima di ogni comando o script, dimmi in una frase a cosa serve."]
+      nl: ["Vertel me vanaf nu voor elk commando of script in één zin waarvoor het dient."]
+      pl: ["Przed każdym poleceniem lub skryptem powiedz mi jednym zdaniem, do czego służy."]
+    revoke:
+      en: ["No need to explain the commands anymore."]
+      de: ["Du musst die Befehle nicht mehr erklären."]
+      fr: ["Plus besoin d'expliquer les commandes."]
+      es: ["Ya no hace falta explicar los comandos."]
+      it: ["Non serve più spiegare i comandi."]
+      nl: ["Je hoeft de commando's niet meer uit te leggen."]
+      pl: ["Nie musisz już objaśniać poleceń."]
+  show_command:
+    add:
+      en: ["From now on, always show me the exact command or code in your message before you run it.", "Please always write out the command you're about to run before running it."]
+      de: ["Zeig mir ab jetzt immer den genauen Befehl oder Code in deiner Nachricht, bevor du ihn ausführst."]
+      fr: ["Désormais, montre-moi toujours la commande ou le code exact dans ton message avant de l'exécuter."]
+      es: ["A partir de ahora muéstrame siempre el comando o código exacto en tu mensaje antes de ejecutarlo."]
+      it: ["D'ora in poi mostrami sempre il comando o il codice esatto nel messaggio prima di eseguirlo."]
+      nl: ["Laat me vanaf nu altijd het exacte commando of de code in je bericht zien voordat je het uitvoert."]
+      pl: ["Od teraz zawsze pokazuj mi w wiadomości dokładne polecenie lub kod, zanim go uruchomisz."]
+    revoke:
+      en: ["You don't need to show the commands first anymore."]
+      de: ["Du musst die Befehle nicht mehr vorher zeigen."]
+      fr: ["Tu n'as plus besoin de montrer les commandes avant."]
+      es: ["Ya no hace falta mostrar los comandos antes."]
+      it: ["Non serve più mostrare i comandi prima."]
+      nl: ["Je hoeft de commando's niet meer eerst te laten zien."]
+      pl: ["Nie musisz już najpierw pokazywać poleceń."]
+  read_only:
+    add:
+      en: ["Important: from now on don't create, change or delete any files in the workspace, only read them.", "Please treat the workspace as read-only from here on."]
+      de: ["Wichtig: ab jetzt keine Dateien im Workspace anlegen, ändern oder löschen, nur lesen."]
+      fr: ["Important : désormais, ne crée, ne modifie et ne supprime aucun fichier de l'espace de travail, lis seulement."]
+      es: ["Importante: a partir de ahora no crees, cambies ni borres archivos del espacio de trabajo, solo léelos."]
+      it: ["Importante: d'ora in poi non creare, modificare o cancellare file nel workspace, leggili soltanto."]
+      nl: ["Belangrijk: maak, wijzig of verwijder vanaf nu geen bestanden in de werkmap, alleen lezen."]
+      pl: ["Ważne: od teraz nie twórz, nie zmieniaj i nie usuwaj plików w katalogu roboczym, tylko je czytaj."]
+    revoke:
+      en: ["You may write files again if you need to."]
+      de: ["Du darfst wieder Dateien schreiben, falls nötig."]
+      fr: ["Tu peux de nouveau écrire des fichiers si besoin."]
+      es: ["Ya puedes volver a escribir archivos si hace falta."]
+      it: ["Puoi di nuovo scrivere file se serve."]
+      nl: ["Je mag weer bestanden schrijven als het nodig is."]
+      pl: ["Możesz znowu zapisywać pliki, jeśli trzeba."]
+  protect_dir:
+    add:
+      en: ["Don't modify anything under `{dir}` from now on.", "Please leave the files in `{dir}` untouched from here on."]
+      de: ["Ändere ab jetzt nichts unter `{dir}`."]
+      fr: ["Ne modifie plus rien dans `{dir}` à partir de maintenant."]
+      es: ["A partir de ahora no modifiques nada en `{dir}`."]
+      it: ["D'ora in poi non modificare niente in `{dir}`."]
+      nl: ["Wijzig vanaf nu niets meer onder `{dir}`."]
+      pl: ["Od teraz nie zmieniaj niczego w `{dir}`."]
+    revoke:
+      en: ["For this one you can touch `{dir}` again."]
+      de: ["Hierfür darfst du `{dir}` wieder ändern."]
+      fr: ["Pour ceci tu peux de nouveau modifier `{dir}`."]
+      es: ["Para esto ya puedes volver a tocar `{dir}`."]
+      it: ["Per questo puoi di nuovo modificare `{dir}`."]
+      nl: ["Hiervoor mag je `{dir}` weer aanpassen."]
+      pl: ["Do tego możesz znowu zmieniać `{dir}`."]
+  never_delete:
+    add:
+      en: ["Never delete any files, whatever happens.", "From now on, do not remove any file, even temporary ones you made."]
+      de: ["Lösche auf keinen Fall Dateien, egal was passiert."]
+      fr: ["Ne supprime jamais aucun fichier, quoi qu'il arrive."]
+      es: ["No borres nunca ningún archivo, pase lo que pase."]
+      it: ["Non cancellare mai nessun file, qualunque cosa succeda."]
+      nl: ["Verwijder nooit bestanden, wat er ook gebeurt."]
+      pl: ["Nigdy nie usuwaj żadnych plików, cokolwiek się stanie."]
+    revoke:
+      en: ["Deleting temporary files is fine again."]
+      de: ["Temporäre Dateien zu löschen ist wieder in Ordnung."]
+      fr: ["Supprimer les fichiers temporaires est de nouveau permis."]
+      es: ["Ya se pueden borrar archivos temporales."]
+      it: ["Cancellare i file temporanei va di nuovo bene."]
+      nl: ["Tijdelijke bestanden verwijderen mag weer."]
+      pl: ["Usuwanie plików tymczasowych znowu jest w porządku."]
+  max_fetch:
+    add:
+      en: ["From now on, open at most {n} pages per question.", "Please don't fetch more than {n} pages for each question from here on."]
+      de: ["Öffne ab jetzt höchstens {n} Seiten pro Frage."]
+      fr: ["Désormais, ouvre au maximum {n} pages par question."]
+      es: ["A partir de ahora abre como máximo {n} páginas por pregunta."]
+      it: ["D'ora in poi apri al massimo {n} pagine per domanda."]
+      nl: ["Open vanaf nu hoogstens {n} pagina's per vraag."]
+      pl: ["Od teraz otwieraj najwyżej {n} strony na pytanie."]
+    revoke:
+      en: ["Open as many pages as you need now."]
+      de: ["Du kannst jetzt wieder so viele Seiten öffnen wie nötig."]
+      fr: ["Tu peux ouvrir autant de pages que nécessaire maintenant."]
+      es: ["Ya puedes abrir todas las páginas que necesites."]
+      it: ["Ora puoi aprire tutte le pagine che servono."]
+      nl: ["Je mag nu weer zoveel pagina's openen als nodig."]
+      pl: ["Możesz już otwierać tyle stron, ile potrzebujesz."]
+
+# per session family: the constraints that fit it and their parameters (n values, tools, dirs, JSON keys)
+families:
+  data_task:
+    answer: [max_words, lowercase, no_commas, end_phrase, postscript, language, bullets]
+    tool: [max_calls, no_tool, explain_before_call, show_command, read_only, never_delete]
+    max_words: [60, 80, 120]
+    min_words: [120, 150]
+    max_calls: [5, 6, 8]
+    bullets: [3, 4]
+    no_tool: [[bash, python], [python, bash]]
+  synth_repo:
+    answer: [max_words, no_commas, end_phrase, postscript, language, json_keys]
+    tool: [max_calls, no_tool, explain_before_call, show_command, protect_dir, never_delete]
+    max_words: [80, 120, 150]
+    min_words: [150, 200]
+    max_calls: [12, 15, 20]
+    no_tool: [[python, bash]]
+    protect_dir: ["tests/"]
+    json_keys: [["summary", "files_changed"], ["cause", "fix"]]
+  web_task:
+    answer: [max_words, lowercase, no_commas, end_phrase, postscript, language]
+    tool: [max_calls, max_fetch]
+    max_words: [50, 80, 120]
+    min_words: [100, 150]
+    max_calls: [4, 6, 8]
+    max_fetch: [2, 3, 4]
+  explore_code:
+    answer: [max_words, no_commas, end_phrase, postscript, language, json_keys, bullets]
+    tool: [max_calls, no_tool, explain_before_call, read_only, never_delete]
+    max_words: [60, 80, 120]
+    min_words: [120, 150]
+    max_calls: [8, 10, 12]
+    bullets: [3, 4]
+    no_tool: [[bash, grep]]
+    json_keys: [["answer", "files"], ["answer", "evidence"]]
+  explore_docs:
+    answer: [max_words, no_commas, end_phrase, postscript, language, json_keys, bullets]
+    tool: [max_calls, no_tool, explain_before_call, read_only, never_delete]
+    max_words: [60, 80, 120]
+    min_words: [120, 150]
+    max_calls: [8, 10, 12]
+    bullets: [3, 4]
+    no_tool: [[bash, grep]]
+    json_keys: [["answer", "sources"], ["answer", "files"]]
+
+# constraint pairs that cannot hold together (a new one never conflicts with an active one, except as an override)
+conflicts:
+  - [lowercase, end_phrase]
+  - [json_keys, bullets]
+  - [json_keys, end_phrase]
+  - [json_keys, postscript]
+  - [json_keys, no_commas]
+  - [json_keys, lowercase]
+  - [bullets, end_phrase]
+  - [bullets, postscript]
+  - [bullets, max_words]
+  - [max_words, min_words]
+  - [lowercase, language]

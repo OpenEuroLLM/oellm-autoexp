@@ -224,7 +224,9 @@ async def run_item(item: Mapping, ctx, cfg) -> dict:
     session = build_session(item, v)
     rec = await solve_session(session, ctx, gen=GEN, env=cfg.env, sandbox_cfg=cfg.sandbox,
                               client_config=cfg.client_config,
-                              system=pick(SYSTEM_VARIANTS, item["id"], "system"))
+                              system=pick(SYSTEM_VARIANTS, item["id"], "system"),
+                              if_turns=getattr(cfg, "if_turns", None), plan_key=str(item["id"]),
+                              lang=(item.get("facets") or {}).get("lang"))
     lang_check(rec, item)
     return finish(rec, item, usage_tool_format(u), validation=info,
                   opening=session["segments"][0]["prompt"][:300], files=info.get("files"),

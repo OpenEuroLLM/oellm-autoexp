@@ -344,11 +344,25 @@ def user_simulator(aux, max_tokens: int = 2048):
 
 async def solve_session(session: Mapping[str, Any], ctx, *, gen: str, env: Mapping | None = None,
                         sandbox_cfg: Mapping | None = None, web=None, client_config: str | None = None,
-                        wrap_toolset: Callable | None = None, system: str | None = None) -> dict:
+                        wrap_toolset: Callable | None = None, system: str | None = None, if_turns=None,
+                        lang: str | None = None, plan_key: str | None = None) -> dict:
     """The teacher (as the assistant) solves a session (tool_sessions.py layout) with real tools; every segment is
-    verified (``env_followups.run_env_session``). Returns the tool record (``generator`` = ``gen``)."""
+    verified (``env_followups.run_env_session``). Returns the tool record (``generator`` = ``gen``).
+
+    ``if_turns`` (ifturns.IfTurnsConfig, share > 0): user instructions added / revoked / overridden across the turns,
+    checked on every later reply and tool call (mt_noise_intent.md §1); ``plan_key`` (default the session id) keys
+    the plan, so several solves of one design get the same instructions. ``ctx.user_noise``: generation-time typo
+    noise on the user turns (usernoise.py). ``lang``: the user's language facet. Both off = the session as before."""
     from oellm_autoexp.traces.env_followups import EnvConfig, run_env_session
 
+    from . import ifturns as IT
+
+    plan = None
+    if if_turns is not None and float(getattr(if_turns, "share", 0) or 0) > 0:
+        plan = IT.plan_session(str(plan_key or session["id"]), str(session.get("family") or gen),
+                               len(session["segments"]), if_turns, session["segments"], base_lang=lang or "en")
+        session = IT.apply_plan(session, plan)
+    session, noise_meta = noise_session(session, ctx, lang=lang or "en", key=str(plan_key or session["id"]))
     ecfg = EnvConfig.from_dict({"rephrase": False, "free_followup": 0.0, **dict(env or {})})
     if system:
         ecfg = dataclasses.replace(ecfg, system=system)
@@ -359,7 +373,31 @@ async def solve_session(session: Mapping[str, Any], ctx, *, gen: str, env: Mappi
     rec["generator"] = gen
     rec.setdefault("meta", {})["family"] = gen
     rec["meta"]["kind"] = gen
+    if plan is not None:
+        probs, res = IT.check_conversation(rec.get("conversation") or [], plan) if rec.get("conversation") else ([], [])
+        rec["meta"]["if_turns"] = {**IT.summary(plan), "results": res}
+        if probs and rec.get("keep"):
+            rec["keep"] = False
+            rec["drop_reasons"] = list(rec.get("drop_reasons") or []) + probs
+    if noise_meta is not None:
+        rec["meta"]["user_noise"] = noise_meta
     return rec
+
+
+def noise_session(session: Mapping[str, Any], ctx, *, lang: str = "en", key: str = "") -> tuple[dict, dict | None]:
+    """Generation-time typo noise (``ctx.user_noise``) on the segment prompts (must-keep strings protected)."""
+    cfg = getattr(ctx, "user_noise", None)
+    if cfg is None or not getattr(cfg, "enabled", False):
+        return dict(session), None
+    from ..usernoise import merge_meta, noise_user_text
+
+    segs, meta = [], None
+    for k, seg in enumerate(session["segments"]):
+        text, m = noise_user_text(cfg, seg["prompt"], key=key or str(session["id"]), lang=lang, turn=k,
+                                  protect=[str(x) for x in seg.get("must_keep") or []])
+        segs.append({**seg, "prompt": text})
+        meta = merge_meta(meta, m)
+    return {**session, "segments": segs}, meta
 
 
 def finish(rec: dict, item: Mapping, design_usage: Mapping, **meta) -> dict:
@@ -438,5 +476,6 @@ async def design_loop(ctx, cfg, item: Mapping, prompt: str, parse, validate, u) 
 
 
 __all__ = ["parse_files", "parse_tag", "parse_json_tag", "safe_relpath", "exec_files", "ExecOut", "Heldout",
-           "solve_session", "tool_teacher", "user_simulator", "drop_record", "usage_tool_format", "merge_usage",
+           "solve_session", "noise_session", "tool_teacher", "user_simulator", "drop_record", "usage_tool_format",
+           "merge_usage",
            "SYSTEM_VARIANTS", "pick", "finish", "design_loop", "PLANNING_EVAL_TOOLS", "PLANNING_EVAL_WORDS", "sha", "norm_ws"]

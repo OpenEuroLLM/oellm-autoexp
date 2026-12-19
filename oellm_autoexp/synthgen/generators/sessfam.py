@@ -19,6 +19,7 @@ from typing import Any, ClassVar
 from compoconf import register
 
 from ..sessfam import facets  # noqa: F401  (registers FacetSource)
+from ..sessfam.ifturns import IfTurnsConfig
 from . import BaseGenerator, GeneratorConfig
 
 
@@ -38,6 +39,9 @@ class SessionFamilyConfig(GeneratorConfig):
     sandbox: dict[str, Any] = field(default_factory=dict)
     env: dict[str, Any] = field(default_factory=dict)
     heldout: str | None = None
+    # multi-turn user instructions checked on every later reply / tool call (sessfam/ifturns.py, mt_noise_intent.md
+    # §1); share 0 = off (the session as before). Families: data / repo / web / explore (solve_session).
+    if_turns: IfTurnsConfig = field(default_factory=IfTurnsConfig)
 
 
 class SessionFamilyGenerator(BaseGenerator):
@@ -54,6 +58,8 @@ class SessionFamilyGenerator(BaseGenerator):
         super().validate()
         if self.config.runner not in ("tool", "synth_container"):
             raise ValueError(f"{type(self).__name__}: the sandbox needs the training image (runner: tool)")
+        if float(self.config.if_turns.share) > 0:
+            self.config.if_turns.check()
 
     async def generate(self, items: list[dict], ctx) -> list[dict]:
         from oellm_autoexp.traces.synth.common import gather_limited

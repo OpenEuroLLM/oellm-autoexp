@@ -529,7 +529,9 @@ async def run_item(item: Mapping, ctx, cfg) -> dict:
     recs = []
     for k in range(max(1, int(cfg.samples))):
         rec = await solve_session(build_session(item, v, gen, k), ctx, gen=gen, env=cfg.env, sandbox_cfg=cfg.sandbox,
-                                  client_config=cfg.client_config, system=system)
+                                  client_config=cfg.client_config, system=system,
+                                  if_turns=getattr(cfg, "if_turns", None), plan_key=str(item["id"]),
+                                  lang=(item.get("facets") or {}).get("lang"))
         st = search_stats(rec.get("conversation") or [], v["segments"]) if rec.get("conversation") else {}
         if rec.get("keep") and st:
             extra = process_problems(st, int(cfg.max_calls_per_question))

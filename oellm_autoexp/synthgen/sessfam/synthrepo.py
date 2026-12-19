@@ -284,7 +284,9 @@ async def run_item(item: Mapping, ctx, cfg) -> dict:
         return drop_record(GEN, item, [why], usage_tool_format(u), validation=info)
     session = build_session(item, v)
     rec = await solve_session(session, ctx, gen=GEN, env=cfg.env, sandbox_cfg=cfg.sandbox,
-                              client_config=cfg.client_config, system=pick(SYSTEM_VARIANTS, item["id"], "system"))
+                              client_config=cfg.client_config, system=pick(SYSTEM_VARIANTS, item["id"], "system"),
+                              if_turns=getattr(cfg, "if_turns", None), plan_key=str(item["id"]),
+                              lang=(item.get("facets") or {}).get("lang"))
     return finish(rec, item, usage_tool_format(u), validation=info, opening=session["segments"][0]["prompt"][:300],
                   files=sorted(d["src"]), n_segments=len(session["segments"]),
                   file_sha=sorted({hashlib.sha256(t.encode()).hexdigest()[:16] for t in d["src"].values()}))

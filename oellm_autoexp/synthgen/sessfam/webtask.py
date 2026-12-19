@@ -326,7 +326,9 @@ async def run_item(item: Mapping, ctx, cfg) -> dict:
     hook = report_hook(cfg.sandbox) if item["facets"].get("mode") == "report" else None
     system = pick(SYSTEMS, item["id"], "system")
     rec = await solve_session(session, ctx, gen=GEN, env=cfg.env, sandbox_cfg=cfg.sandbox, web=web_backend(store),
-                              client_config=cfg.client_config, wrap_toolset=hook, system=system)
+                              client_config=cfg.client_config, wrap_toolset=hook, system=system,
+                              if_turns=getattr(cfg, "if_turns", None), plan_key=str(item["id"]),
+                              lang=(item.get("facets") or {}).get("lang"))
     from .common import lang_check
 
     lang_check(rec, item)
