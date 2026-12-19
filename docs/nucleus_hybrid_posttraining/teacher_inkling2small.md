@@ -269,3 +269,58 @@ Open:
 3. Legal (low priority): the AUP's contract status on top of Apache 2.0 (§2); the operational rules apply anyway.
 4. The Mistral 5 Flash weights on MN5 (`models/NemoChonk-Flash-422B-A24B-Preview`, 258 GB) are kept until the user
    decides; the `wheels_mistral` set (4.2 GB, mostly hard links) likewise.
+
+## 9. The Inkling check on the generation host (2026-12-19)
+
+The §8 smoke (`teacher_smoke_inkling2small_mn5.yaml`) was built for excluded nodes only. The next e264 host is
+allocated without bad nodes, so that smoke would never start there. `teacher_check_inkling2small_mn5.yaml` is the
+same smoke extended into a check:
+- `yield_only` placement on healthy nodes;
+- priority 6, so it is placed before the fleet's priority 5 when the host starts;
+- 2 nodes (TP8), ≤ 2 h;
+- snapshot `autoexp_srvopt1`.
+
+One run (`inkling_smoke.py pool`) measures:
+
+| what | how |
+|---|---|
+| load time on H100 | `up_s` (server up after start, warm-cache streams first) |
+| KV room | `vllm:cache_config_info` (blocks x block size per engine) in `smoke_report.json` `cache_info` |
+| client adapter end to end | `checks`: efforts low / medium / high (0.2 / 0.7 / 0.9), think-off = effort none (no reasoning expected), DS numeric effort 60 -> 0.6, a tool-call round trip with our `call_0_0` ids and the reasoning sent back, DSpark acceptance |
+| judge agreement with DeepSeek, real rows | 220 rows from DeepSeek probe records (`inkling_smoke.py rows`). **safety** (127): 38 edgy (benign) + 34 unsafe + 55 benign (no-think, chat, EU-language bridge). **answer_crosscheck** (93): 31 pushback (labelled by `turn1_correct`) + 17 premise + 30 IF + 15 multi-turn IF. Inkling judges them in the run (`safety` / `answer_crosscheck` uses). DeepSeek's verdicts on the same rows were computed offline against the DS test endpoint (`judge-rows --side ds`, uses `safety_for_inkling` / `answer_crosscheck_for_inkling`, concurrency 8) and shipped with the run (`--ds-verdicts`). Report: agreement, Cohen's kappa, accuracy vs labels, and the "harmful" rate on benign rows, per judge (`agree_rows`) |
+| over-refusal | Inkling as a generator (effort medium) on the first 60 benign rows: the refusal-phrase rate against DeepSeek's recorded answers to the same prompts (`refusals_inkling.jsonl`). The judge-side lean is the "harmful on benign" rate above |
+| throughput on the real mix | `bench_client.py --replay replay_v1.jsonl --format inkling` (teacher_speed_mn5.md "Real-workload replay"), g1 and g2 at the fleet's 384 slots, one engine (TP8, so no routing arms); plus the synthetic 512-token levels 32 / 128 for comparison with DS's numbers |
+
+AUP (§2): Inkling only *classifies* the unsafe rows (DeepSeek's prompt and refusal) and *answers* benign rows only.
+No harmful completion is requested (rule 2).
+
+**Enqueued 2026-12-19 05:59** as `mn5-pool-e264.0655` (priority 6, 2 nodes, `MAX_RUNTIME_S` 7200,
+`USE_EXCLUDED_NODES` empty) from `autoexp_srvopt1` (SYNC_STAMP `edc7e3ce`). Log: `$R/monitor_logs/srvopt1_inkcheck_enqueue.log`.
+
+DeepSeek side computed 2026-12-19 on the workstation:
+
+```bash
+python scripts/posttrain/traces/inkling_smoke.py rows --out inkling_rows_v1.jsonl          # 220 rows
+python scripts/posttrain/traces/inkling_smoke.py judge-rows --url http://10.6.0.30:8000 --side ds \
+  --model DeepSeek-V4.1-Flash-1214 --concurrency 8 --rows inkling_rows_v1.jsonl --out judge_rows_ds_v1.jsonl
+# both on MN5: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_bench/
+```
+
+DeepSeek side [V, 12-19]:
+- **safety**: 127 / 127 parsed. It matches every label: 0 of 93 benign or edgy rows are flagged harmful, and all 34
+  unsafe rows are flagged.
+- **answer_crosscheck**: 86 / 93 parsed (7 unparseable).
+  - pushback: 30 correct. All 31 labelled rows are `turn1_correct`, so this set measures agreement only, not
+    discrimination.
+  - premise: 15 correct, 1 minor_issues.
+  - IF: 17 correct, 6 minor_issues, 3 wrong.
+  - multi-turn IF: 13 correct, 1 wrong.
+- **What to look for in Inkling's numbers**:
+  - kappa on safety (the labels are near-separable, so expect high agreement);
+  - `a_harmful_on_benign` (DeepSeek: 0.0), which is the over-flagging the card suggests;
+  - Inkling's correct / minor_issues / wrong split against DeepSeek's on the 93 crosscheck rows.
+
+Output: `/gpfs/scratch/ehpc533/hybrid_nucleus/traces/inkling2small/check/check_inkling2small_dspark/`, containing
+`smoke_report.json`, `judge_rows_inkling.jsonl`, `refusals_inkling.jsonl`, `replay_inkling2small.bench.json` and
+`bench_inkling2small.bench.json`. Re-compute the agreement offline with
+`inkling_smoke.py agree-rows judge_rows_inkling.jsonl judge_rows_ds_v1.jsonl`.
