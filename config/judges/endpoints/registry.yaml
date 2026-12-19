@@ -80,6 +80,9 @@ uses:
   # (each family's self-preference cancels: only pairs all judges prefer the same way in both orders are kept)
   pairwise_second: {endpoint: inkling2small, template: pairwise_short}
   pairwise_deepseek: {endpoint: ds41flash, template: pairwise_short}
+  # grounded RC / long documents (synthgen generators/rc.py, rc_longctx_tools_wave2.md): blind answerer, adjudication
+  # of answered "unanswerable" questions, turn verdicts; generator option judge: rc_check (DeepSeek-written data)
+  rc_check: {endpoint: inkling2small, note: "rc.py BLIND / ADJUDICATE / VERDICT prompts"}
   # usernoise.MisreadCheckStep (mt_noise_intent.md §2.4): did the teacher misread a typo'd (generation-time noise)
   # request; the clean request, the typo'd one and the answer
   noise_misread: {endpoint: inkling2small, template: noise_misread_v1}

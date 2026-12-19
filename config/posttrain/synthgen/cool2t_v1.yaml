@@ -48,6 +48,14 @@ _vars:
   # intent family judge (mt_noise_intent.md §3): registry use intent_judge (Inkling 2 Small, cross-family) once it is
   # served (-o _vars.intent_judge=intent_judge); null = the DS aux teacher judges (probe quality, same family)
   intent_judge: null
+  # wave 2 RC / long context / tools (rc_longctx_tools_wave2.md): the full English Wikipedia web store (6.4M pages;
+  # web_enwiki_store_local.yaml -> MN5 scratch) for research sessions, the 24 EU languages of user-language facets,
+  # and the RC judge: registry use rc_check (Inkling 2 Small, cross-family) for the blind check / adjudication /
+  # verdict once served (-o _vars.rc_judge=rc_check); null = the DS aux teacher (same family, as in the probe)
+  web_store_wiki: /gpfs/scratch/ehpc533/hybrid_nucleus/posttrain/rl/web/enwiki_v1/web.sqlite
+  eu24: {bg: 1, cs: 1, da: 1, de: 1, el: 1, es: 1, et: 1, fi: 1, fr: 1, ga: 1, hr: 1, hu: 1, it: 1, lt: 1, lv: 1, mt: 1,
+         nl: 1, "no": 1, pl: 1, pt: 1, ro: 1, sk: 1, sl: 1, sv: 1}
+  rc_judge: null
 
 seed: 2026
 derive_task_seeds: true
@@ -105,6 +113,27 @@ sources:
   sessfam_api_intent: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.sessfam_taxonomy}",
                        n: 1000000, seed: 3103}
   intent_chat: {class_name: IntentSource, n: 3000000, seed: 3104}
+  # wave 2 RC / long context / real tables (rc_longctx_tools_wave2.md §3; rclong_items.py -> _items_cool2t/<pool>/,
+  # Wikipedia CC BY-SA + FineWeb / FineWeb-2 / FinePDFs ODC-By, decontaminated against the eval refs)
+  rc_single: {class_name: ShardedJsonlSource, dir: "${_vars.items}/rc_single"}
+  rc_multi: {class_name: ShardedJsonlSource, dir: "${_vars.items}/rc_multi"}
+  rc_table: {class_name: ShardedJsonlSource, dir: "${_vars.items}/rc_table"}
+  long_doc_w2: {class_name: ShardedJsonlSource, dir: "${_vars.items}/long_doc_w2"}
+  long_bundle: {class_name: ShardedJsonlSource, dir: "${_vars.items}/long_bundle"}
+  data_tables: {class_name: ShardedJsonlSource, dir: "${_vars.items}/data_tables"}
+  # wave 2 session additions (rc_longctx_tools_wave2.md §4; own pool seeds 32xx: items disjoint from the wave-1 pools)
+  sessfam_data_ml: {class_name: FacetSource, family: data_task, taxonomy: "${_vars.sessfam_taxonomy}", n: 1000000,
+                    seed: 3201, langs: "${_vars.eu24}"}
+  sessfam_api_ml: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.sessfam_taxonomy}", n: 1000000,
+                   seed: 3202, langs: "${_vars.eu24}"}
+  sessfam_web_ml: {class_name: FacetSource, family: web_task, taxonomy: "${_vars.sessfam_taxonomy}", n: 1000000,
+                   seed: 3203, langs: "${_vars.eu24}"}
+  sessfam_web_wiki: {class_name: FacetSource, family: web_task, taxonomy: "${_vars.sessfam_taxonomy}", n: 2000000,
+                     seed: 3204}
+  sessfam_api_mt: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.sessfam_taxonomy}", n: 2000000,
+                   seed: 3205, scenario_set: scenarios_mt}
+  sessfam_plan: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.sessfam_taxonomy}", n: 1000000,
+                 seed: 3206, scenario_set: scenarios_plan}
 
 # weight = share of a server's 384 concurrent requests, ~ the task's generated tokens (kept x generated / kept)
 tasks:
@@ -221,6 +250,46 @@ tasks:
   - {name: sess_intent, category: intent, block: B5_tools, part: shards, source: sessfam_api_intent, target: 300000,
      weight: 0.5, tags: [sessfam, intent], user_noise: "${_vars.user_noise}",
      generator: {class_name: IntentSessionGenerator, heldout: "${_vars.capeval}",
+                 sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  # ---- wave 2: RC (B4), long documents (B7), more tool breadth (B5) (rc_longctx_tools_wave2.md; tag w2rclt; task
+  # group g3 in cool2t_genfleet_w2rclt_mn5.yaml). Targets / weights: §6 there (probe yields, [est.] where n is small).
+  # RC: grounded QA over real passages / tables in en + 24 EU languages, 35 % unanswerable questions (blind-checked),
+  # answers quote the text (quotes verified); typo noise on the question turns only (contexts stay verbatim)
+  - {name: rc_single, category: rc, part: shards, source: rc_single, target: 1500000, weight: 2.5, tags: [w2rclt],
+     user_noise: "${_vars.user_noise}", generator: {class_name: RcGenerator, judge: "${_vars.rc_judge}"}}
+  - {name: rc_multi, category: rc, part: shards, source: rc_multi, target: 1200000, weight: 2.5, tags: [w2rclt],
+     user_noise: "${_vars.user_noise}", generator: {class_name: RcGenerator, judge: "${_vars.rc_judge}"}}
+  - {name: rc_table, category: rc, part: shards, source: rc_table, target: 220000, weight: 0.4, tags: [w2rclt],
+     user_noise: "${_vars.user_noise}", generator: {class_name: RcGenerator, judge: "${_vars.rc_judge}"}}
+  # long documents / related-document bundles (10k-45k tokens): multihop / unanswerable / locate / compare / summary
+  - {name: longdoc_w2, category: long, part: shards, source: long_doc_w2, target: 250000, weight: 1.5, tags: [w2rclt],
+     user_noise: "${_vars.user_noise}", generator: {class_name: LongDocGenerator, judge: "${_vars.rc_judge}"}}
+  - {name: longbundle, category: long, part: shards, source: long_bundle, target: 150000, weight: 1, tags: [w2rclt],
+     user_noise: "${_vars.user_noise}", generator: {class_name: LongDocGenerator, judge: "${_vars.rc_judge}"}}
+  # B5: real tables, full-Wikipedia research, EU-language users, BFCL-style multi-turn state, long-horizon planning
+  - {name: sess_data_real, category: tool, part: shards, source: data_tables, target: 80000, weight: 0.8,
+     tags: [sessfam, w2rclt], user_noise: "${_vars.user_noise}",
+     generator: {class_name: RealDataGenerator, heldout: "${_vars.capeval}", sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_web_wiki, category: tool, part: shards, source: sessfam_web_wiki, target: 800000, weight: 1,
+     tags: [sessfam, w2rclt], user_noise: "${_vars.user_noise}",
+     generator: {class_name: WebTaskGenerator, heldout: "${_vars.capeval}", web_store: "${_vars.web_store_wiki}",
+                 sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_web_ml, category: tool, part: shards, source: sessfam_web_ml, target: 400000, weight: 0.6,
+     tags: [sessfam, w2rclt], user_noise: "${_vars.user_noise}", generator: {class_name: WebTaskGenerator, heldout: "${_vars.capeval}",
+                                          web_store: "${_vars.web_store_wiki}", sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_data_ml, category: tool, part: shards, source: sessfam_data_ml, target: 500000, weight: 1.5,
+     tags: [sessfam, w2rclt], user_noise: "${_vars.user_noise}", generator: {class_name: DataTaskGenerator, heldout: "${_vars.capeval}",
+                                          sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_api_ml, category: tool, part: shards, source: sessfam_api_ml, target: 400000, weight: 1,
+     tags: [sessfam, w2rclt], user_noise: "${_vars.user_noise}", generator: {class_name: ApiDomainGenerator, heldout: "${_vars.capeval}",
+                                          sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_api_mt, category: tool, part: shards, source: sessfam_api_mt, target: 800000, weight: 2,
+     tags: [sessfam, w2rclt], user_noise: "${_vars.user_noise}",
+     generator: {class_name: ApiDomainGenerator, heldout: "${_vars.capeval}", fc: {max_user_turns: 7},
+                 sandbox: {workspace_root: /tmp/sessfam_ws}}}
+  - {name: sess_plan, category: tool, part: shards, source: sessfam_plan, target: 500000, weight: 1.5,
+     tags: [sessfam, w2rclt], user_noise: "${_vars.user_noise}",
+     generator: {class_name: ApiDomainGenerator, heldout: "${_vars.capeval}", fc: {max_user_turns: 7},
                  sandbox: {workspace_root: /tmp/sessfam_ws}}}
   # ---- B2 reasoning levels (medium + high; low pending), think regeneration of seed-only reasoning prompts
   - {name: levels, category: levels, part: shards, source: levels_math, target: 400000, weight: 1.5,

@@ -143,6 +143,38 @@ tasks:
   sess_intent: {kept_per_attempt: 1175, gen_per_kept: 6.4, trace_type: "agentic_session:api_domain intent",
                 think: 1.0, status: assumed, user_turns: 4, tool_calls: 4.7,
                 ref: "mt_noise_intent.md §3.4 (sess_api x 0.7)"}
+  # wave 2 RC / long context / tools (rc_longctx_tools_wave2.md §5-§6; tag w2rclt). PROFILES_W2RCLT
+  rc_single: {kept_per_attempt: 1800, gen_per_kept: 1.8, trace_type: rc_qa, think: 0.5, status: assumed, user_turns: 4,
+              lang: &rclang {en: 0.4, bg: 0.025, cs: 0.025, da: 0.025, de: 0.025, el: 0.025, es: 0.025, et: 0.025, fi: 0.025, fr: 0.025, ga: 0.025, hr: 0.025, hu: 0.025, it: 0.025, lt: 0.025, lv: 0.025, mt: 0.025, nl: 0.025, "no": 0.025, pl: 0.025, pt: 0.025, ro: 0.025, sk: 0.025, sl: 0.025, sv: 0.025}, probe: [output/rclong_probe/rc_single/rc.jsonl], ref: "[est.] until the probe"}
+  rc_multi: {kept_per_attempt: 3000, gen_per_kept: 1.3, trace_type: rc_qa, think: 0.5, status: assumed, user_turns: 4,
+             lang: *rclang, probe: [output/rclong_probe/rc_multi/rc.jsonl], ref: "[est.] until the probe"}
+  rc_table: {kept_per_attempt: 1800, gen_per_kept: 1.8, trace_type: rc_qa, think: 0.5, status: assumed, user_turns: 4,
+             lang: {en: 0.5, bg: 0.021, cs: 0.021, da: 0.021, de: 0.021, el: 0.021, es: 0.021, et: 0.021, fi: 0.021, fr: 0.021, ga: 0.021, hr: 0.021, hu: 0.021, it: 0.021, lt: 0.021, lv: 0.021, mt: 0.021, nl: 0.021, "no": 0.021, pl: 0.021, pt: 0.021, ro: 0.021, sk: 0.021, sl: 0.021, sv: 0.021},
+             probe: [output/rclong_probe/rc_table/rc.jsonl], ref: "[est.] until the probe"}
+  longdoc_w2: {kept_per_attempt: 20000, gen_per_kept: 0.25, trace_type: long_context_qa, think: 0.5, status: assumed,
+               user_turns: 3, lang: *rclang, probe: [output/rclong_probe/longdoc/longdoc.jsonl], ref: "[est.] until the probe"}
+  longbundle: {kept_per_attempt: 24000, gen_per_kept: 0.25, trace_type: long_context_qa, think: 0.5, status: assumed,
+               user_turns: 3, lang: *rclang, probe: [output/rclong_probe/longbundle/longdoc.jsonl], ref: "[est.] until the probe"}
+  sess_data_real: {kept_per_attempt: 8000, gen_per_kept: 1.0, trace_type: "agentic_session:data_real", think: 1.0,
+                   status: assumed, user_turns: 3, tool_calls: 10, probe: [output/sessfam_w2_probe/sess_data_real/*.jsonl],
+                   ref: "[est.] (sess_data x 0.6) until the probe"}
+  sess_web_wiki: {kept_per_attempt: 1500, gen_per_kept: 2.0, trace_type: "agentic_session:web_task", think: 1.0,
+                  status: assumed, user_turns: 2, tool_calls: 7, ref: "sess_web (session_families.md §4), enwiki store"}
+  sess_web_ml: {kept_per_attempt: 1500, gen_per_kept: 2.0, trace_type: "agentic_session:web_task", think: 1.0,
+                status: assumed, user_turns: 2, tool_calls: 7, lang: {bg: 1, cs: 1, da: 1, de: 1, el: 1, es: 1, et: 1, fi: 1, fr: 1, ga: 1, hr: 1, hu: 1, it: 1, lt: 1, lv: 1, mt: 1, nl: 1, "no": 1, pl: 1, pt: 1, ro: 1, sk: 1, sl: 1, sv: 1},
+                probe: [output/sessfam_w2_probe/sess_web_ml/*.jsonl], ref: "[est.] (sess_web) until the probe"}
+  sess_data_ml: {kept_per_attempt: 10000, gen_per_kept: 0.8, trace_type: "agentic_session:data_task", think: 1.0,
+                 status: assumed, user_turns: 3, tool_calls: 12.9, lang: {bg: 1, cs: 1, da: 1, de: 1, el: 1, es: 1, et: 1, fi: 1, fr: 1, ga: 1, hr: 1, hu: 1, it: 1, lt: 1, lv: 1, mt: 1, nl: 1, "no": 1, pl: 1, pt: 1, ro: 1, sk: 1, sl: 1, sv: 1},
+                 probe: [output/sessfam_w2_probe/sess_data_ml/*.jsonl], ref: "[est.] (sess_data x 0.8) until the probe"}
+  sess_api_ml: {kept_per_attempt: 1500, gen_per_kept: 4.5, trace_type: "agentic_session:api_domain", think: 1.0,
+                status: assumed, user_turns: 5, tool_calls: 4.7, lang: {bg: 1, cs: 1, da: 1, de: 1, el: 1, es: 1, et: 1, fi: 1, fr: 1, ga: 1, hr: 1, hu: 1, it: 1, lt: 1, lv: 1, mt: 1, nl: 1, "no": 1, pl: 1, pt: 1, ro: 1, sk: 1, sl: 1, sv: 1},
+                probe: [output/sessfam_w2_probe/sess_api_ml/*.jsonl], ref: "[est.] (sess_api) until the probe"}
+  sess_api_mt: {kept_per_attempt: 2500, gen_per_kept: 4.0, trace_type: "agentic_session:api_domain multi-turn state",
+                think: 1.0, status: assumed, user_turns: 6, tool_calls: 8,
+                probe: [output/sessfam_w2_probe/sess_api_mt/*.jsonl], ref: "[est.] until the probe"}
+  sess_plan: {kept_per_attempt: 3000, gen_per_kept: 4.0, trace_type: "agentic_session:api_domain long-horizon",
+              think: 1.0, status: assumed, user_turns: 3, tool_calls: 12,
+              probe: [output/sessfam_w2_probe/sess_plan/*.jsonl], ref: "[est.] until the probe"}
 
 # The blind spots of blind_spots.md §4 (amb_115000 capeval, 12-16) and the tasks that address them
 blind_spots:
@@ -153,11 +185,12 @@ blind_spots:
   - {spot: "truncation + loops (IF 16 %, thinking 10 %)", block: B2_reasoning, tasks: [levels, regen_think], target_B: 0.066}
   - {spot: "agentic multi-turn tools (BFCL multi-turn 4.5, held-out envs half of Qwen3.5)", block: B5_tools,
      tasks: [sess_data, sess_repo, sess_web, sess_api, sess_recovery, tool_env, tool_pi, tool_fc_mock, tool_fc_design,
-             sess_explore_code, sess_explore_docs], target_B: 0.064}
+             sess_explore_code, sess_explore_docs, sess_api_mt, sess_plan, sess_data_real, sess_web_wiki, sess_web_ml,
+             sess_data_ml, sess_api_ml], target_B: 0.064}
   - {spot: "unsafe compliance (XSTest unsafe 86 %)", block: B8_safety, tasks: [safety_unsafe, regen_safety], target_B: 0.015}
-  - {spot: "planning (plan -> execution 58.8)", block: B5_tools, tasks: [sess_recovery], target_B: 0.034}
-  - {spot: "over-abstention (SQuAD v2 14 %, CoQA 37 %)", block: B4_rc, tasks: [], target_B: 0.028,
-     note: "span-QA generator (G5 / B4) is not in cool2t_v1"}
+  - {spot: "planning (plan -> execution 58.8)", block: B5_tools, tasks: [sess_recovery, sess_plan], target_B: 0.034}
+  - {spot: "over-abstention (SQuAD v2 14 %, CoQA 37 %)", block: B4_rc, tasks: [rc_single, rc_multi, rc_table],
+     target_B: 0.028, note: "wave 2: grounded RC with ~35 % blind-checked unanswerable questions (rc_longctx_tools_wave2.md)"}
   - {spot: "/no_think ignored (compliance 4 %)", block: B1_general, tasks: [nothink_spec, if_spec, levels, bridge_spec],
      target_B: 0.022, note: "rows need the mode flag rendered by the mask builder (build_chat_mask_data.py)"}
 

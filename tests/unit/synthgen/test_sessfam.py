@@ -573,7 +573,11 @@ def test_cool2t_v1_session_family_tasks():
     assert {t.name for t in sess} == {"sess_data", "sess_repo", "sess_web", "sess_api", "sess_recovery",
                                       "sess_explore_code", "sess_explore_docs",
                                       # wave 2 (mt_noise_intent.md): IF turns in sessions, intent in API sessions
-                                      "sess_data_if", "sess_repo_if", "sess_intent"}
+                                      "sess_data_if", "sess_repo_if", "sess_intent",
+                                      # wave 2 (rc_longctx_tools_wave2.md §4): real tables, Wikipedia research,
+                                      # EU-language users, BFCL-style multi-turn state, long-horizon planning
+                                      "sess_data_real", "sess_web_wiki", "sess_web_ml", "sess_data_ml", "sess_api_ml",
+                                      "sess_api_mt", "sess_plan"}
     assert all(t.part == "shards" and sp.generator_of(t).runner == "tool" for t in sess)
     errors, _w = sp.validate_plan(plan)
     assert not errors, errors

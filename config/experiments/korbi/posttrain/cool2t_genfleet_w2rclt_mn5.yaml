@@ -1,0 +1,45 @@
+# @package _global_
+# Task group g3 of the 2T-cooldown generation fleet: the wave-2 RC (B4), long-document (B7) and tool-breadth (B5)
+# tasks of config/posttrain/synthgen/cool2t_v1.yaml (tag w2rclt) + the folded-in sess_explore_* / prob_tool
+# (docs/nucleus_hybrid_posttraining/rc_longctx_tools_wave2.md §6-§7). Same fleet mechanics as
+# cool2t_genfleet_wave1_mn5.yaml (64 shard parts, one two-node DS-V4.1-Flash server per part and group, yield_only
+# placement, priority 5, one segment per host allocation, staggered loading); only the group differs, so seeds /
+# items / outputs are those of the full plan and later waves resume the same files.
+# NOT ENQUEUED. Prerequisites (§7 of the doc): a snapshot synced from a commit that has generators/rc.py and the
+# sessfam wave-2 code (autoexp_gen2 or later: ./sync_to_marenostrum.sh gen2, never re-sync a snapshot with queued
+# runs), the rclong pools pushed to _items_cool2t (rclong_items_local.yaml aux.stages='build shard push'), the web
+# store web/enwiki_v1 (web_enwiki_store_local.yaml) and the explore library (explore_docs_corpus_local.yaml).
+# g3 needs 128 nodes of its own (64 x 2): on a second host, or folded into g1 / g2 instead (the task / weight lists
+# below are written so they can be appended to the wave-1 groups' aux.tasks / aux.weights).
+#   R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_gen2
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C $S/config \
+#       --config-name experiments/korbi/posttrain/cool2t_genfleet_w2rclt_mn5 aux.snapshot=$S --yes
+#   # a few shards first: ... 'aux.only_servers=[0,1]'
+# Weights = expected generated tokens per task (B) at the plan targets (doc §6), sessions x1.3 for sandbox time.
+defaults:
+  - cool2t_genfleet_wave1_mn5
+  - _self_
+
+aux:
+  snapshot: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_gen2
+  serve_profile: gen2
+  group: g3
+  gidx: 0
+
+job:
+  name: cool2t_w2_${aux.group}_${aux.part}
+  base_output_dir: ${aux.work}/pool/w2_${aux.part}_${aux.group}
+
+sweep:
+  groups:
+    - params:
+        aux.server: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+                     28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52,
+                     53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+    - type: list
+      configs:
+        - aux.group: g3
+          aux.gidx: 0
+          aux.tasks: rc_single,rc_multi,rc_table,longdoc_w2,longbundle,sess_data_real,sess_web_wiki,sess_web_ml,sess_data_ml,sess_api_ml,sess_api_mt,sess_plan,sess_explore_code,sess_explore_docs,prob_tool
+          aux.weights: rc_single=4,rc_multi=5,rc_table=0.5,longdoc_w2=2,longbundle=1.5,sess_data_real=1.5,sess_web_wiki=2,sess_web_ml=1,sess_data_ml=6,sess_api_ml=3,sess_api_mt=5,sess_plan=4,sess_explore_code=1.5,sess_explore_docs=1.5,prob_tool=0.3
