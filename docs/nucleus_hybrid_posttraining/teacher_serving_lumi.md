@@ -65,34 +65,55 @@ Launch flags (in `serve_lumi.sh`):
   - `--engram-config '{"cpu_offload":true}'`.
   - `--enable-expert-parallel`: at TP8 every rank slices every expert out of the whole 475 GiB checkpoint, about 50 GB per rank in 2 h [V].
 
-## 4. Results (2026-12-18)
+## 4. Results (2026-12-18/19)
 
 **Mistral 5 Flash, 1 node, TP8 [V]**
 - **Correctness:** answers are correct (Canberra, 37·43 = 1591, iterative Fibonacci, German translation, 3 h 35 min). The reasoning has Mistral's terse style.
-- **Start time:** weights load in 466 s. HIP graph capture takes 88 s.
+- **Start time:** weights load in ~230 s with the squashfs env and warm caches (466 s cold). Engine init takes ~4 min (Inductor + graph capture).
 
-| mode | concurrency | decode tok/s per node |
-|---|---|---|
-| eager | 1 / 8 / 32 / 64 | 5.2 / 36 / 135 / 246 |
-| HIP graphs | 1 | 24.5 |
-| HIP graphs | ~100 (steady state) | ~1,020 |
-| HIP graphs | 128 (steady state, 600-token generations) | **1,250–1,330** |
+| config | c=1 | c=32 | c=128 end to end | c=128 steady (engine log) |
+|---|---|---|---|---|
+| eager | 5.2 | – | – | – |
+| HIP graphs (FULL_AND_PIECEWISE), default MoE tiles | 26.0 | 414 | 930 | 1,344 |
+| + MTP3 (mode 0, FULL_DECODE_ONLY) | 31.7 | 344 | – (c=64: 417) | – |
+| + gfx90a MoE tiles (16×64×256 up to 4096 rows) | **34.3** | **451** | **977** | **1,433–1,446** |
 
-**DeepSeek V4.1 Flash:** the model constructs on gfx90a [V]. The first two runs stalled in weight loading (mmap and TP slicing, above). The EP run is pending; see §6.
+- **MTP3:** mean acceptance length 1.77 (draft acceptance 25 %) on random-temperature stories. It helps only at concurrency 1 and loses at batch ≥ 32, so it stays off for bulk generation. It may be worth revisiting for low-concurrency agentic sessions.
+- **API server:** the Mistral detokenizer (tekken, slow incremental path) saturates one core at ~1.4k tok/s. That throttles request intake (~3 new requests/s) and streaming. `serve_lumi.sh` now passes `--api-server-count 4` for Mistral [not yet measured].
+- **CPU vs GPU:** at c=128 the engine core waits on the GPU 84 % of the time (py-spy), so the engine is GPU-bound in steady state.
+
+**DeepSeek V4.1 Flash 1214, 1 node, TP8 + EP [V]**
+- **Load time:** 305–340 s with `--enable-expert-parallel` + `VLLM_SAFETENSORS_PREFETCH_WINDOW=2`. Without them: 1,815 s (EP only), and TP-sliced experts over mmap did not finish in 2 h.
+- **Memory:** 37.1 GiB weights per GCD. With `--max-num-batched-tokens 1024 --max-num-seqs 64 --gpu-memory-utilization 0.95`: 19.5 GiB KV per GCD = 5.86M tokens (compressed CSA2 cache).
+- **Correctness:** correct answers (Canberra, 1591, Fibonacci with docstring, German translation, 3 h 35 min) with normal DeepSeek reasoning.
+- **Throughput:** c=1: 10 tok/s (HIP graphs). Larger batches are still to be measured (§6).
+- **OOM at larger prefill chunks:** `--max-num-batched-tokens 4096` OOMs in the warmup profile run. ~22 GB per GCD appears outside PyTorch's allocator at the first MoE layer of the profile forward. It is **not RCCL**: two communicators plus an all-gather cost 0.85 GiB, measured with `rccl_mem.py`. The cause is open. Prefill chunks of 1024 are fine for data generation.
 
 ## 5. Profile and what is next for speed
 
 Mistral, decode, rank 0 (`prof_summary.py`):
-- **RCCL all-reduce:** 130 per decode step, averaging 0.5–0.7 ms each including skew wait. That is 43–68 % of GPU time.
-- **MXFP4 MoE** (`_matmul_NNT_bf16xbf16xmxfp4`): ~31 ms per step at batch ~90, about 870 GB/s of expert reads, which is reasonable.
-- **CPU gaps:** at batch ~90 under the profiler the GPU was idle most of the window. The GDP (FLA) and indexer ops are graph split points in piecewise mode.
+- **RCCL all-reduce:** 130 per step, 0.5–0.7 ms each in the server, including skew wait. In isolation RCCL needs 50–140 µs for 8 KiB–1 MiB (`ar_bench.py`), so most of that is rank skew, not RCCL. vLLM's custom all-reduce faults on gfx90a (memory access fault in IPC buffers); left off.
+- **MXFP4 MoE:** about 1/3 of GPU time per step (≈870 GB/s of expert reads). Pinned decode tiles fixed part of it (+7 % steady state).
+- **Graph modes:** FULL decode graphs are used (25 sizes captured); piecewise graphs cover mixed batches.
+
+Kernels added for gfx90a (all in the `lumi-gfx90a` branch, tests under `tests/rocm_gfx90a/`):
+
+| kernel | result |
+|---|---|
+| paged indexer logits (decode, NORMAL + SHUFFLE layouts) | matches torch to ~1e-5, graph-safe |
+| prefill indexer logits (bf16 dot, per-head accumulation, causal window skip) | 4–11× faster than torch, no [H, M, N] intermediate |
+| torch prefill fallback | head-chunked |
 
 Next, in order:
-1. **Custom all-reduce on gfx90a** (`ar_bench.py`: RCCL vs CustomAllreduce latency on 8 GCDs).
-2. **Batch / KV:** batch 256 and an fp8 KV for Mistral (KV is replicated per rank because MQA has 1 KV head).
-3. **DeepSeek EP run:** correctness, then throughput.
-4. **MTP / DSpark speculative decoding** once 1–3 are done.
-5. **MoE tiles for gfx90a** (`triton_kernels` opt flags; only gfx942 has pinned tiles).
+1. DeepSeek throughput at c=16/64 (HOLD job), then MAXSEQS 128.
+2. DSpark speculative decoding for DeepSeek (5 drafts; 1.4–1.5× on H100 in deepinfer_hopper.md) at low/mid batch.
+3. Mistral `--api-server-count 4`, then batch 192/256.
+4. The 22 GB non-PyTorch allocation at large prefill chunks.
+
+**Operational notes**
+- `serve_lumi.sh HOLD=1` keeps the allocation. Write extra args to `$B/ctl/<jobid>.args` (and env to `.env`), then `touch $B/ctl/<jobid>.restart`; the server process group is killed and restarted with them.
+- dev-g allows only one job per user, so iterate inside a HOLD job.
+- `sbatch --export` splits on commas: pass lists as `1:16:64`.
 
 ## 6. Open items
 - Push the `lumi-gfx90a` branch (e.g. to the OpenEuroLLM vllm fork) so `$B/src` has a provenance.

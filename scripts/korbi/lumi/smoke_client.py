@@ -64,7 +64,7 @@ async def main():
     r = await one(c, a.which, PROMPTS[-1], 2048, think=True)
     print(json.dumps({k: (v[:600] if isinstance(v, str) else v) for k, v in r.items()}, ensure_ascii=False))
     print("== throughput (decode-heavy: %d output tokens/request)" % a.bench_tokens)
-    for conc in [int(x) for x in a.conc.split(",")]:
+    for conc in [int(x) for x in a.conc.replace(":", ",").split(",")]:
         t = time.time()
         rs = await asyncio.gather(*[
             c.chat.completions.create(

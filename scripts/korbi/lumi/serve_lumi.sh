@@ -15,12 +15,13 @@ ds41)
   ARGS=(--tokenizer-mode deepseek_v41 --reasoning-parser deepseek_v41 --tool-call-parser deepseek_v41
         --enable-auto-tool-choice --language-model-only --kv-cache-dtype fp8
         --engram-config '{"cpu_offload":true}' --max-model-len ${MAXLEN:-32768}
-        --enable-expert-parallel) ;;
+        --enable-expert-parallel --max-num-batched-tokens ${MAXBT:-4096}) ;;
 m5f)
   M=$B/models/NemoChonk-Flash-422B-A24B-Preview
   ARGS=(--tokenizer-mode mistral --config-format mistral --load-format mistral
         --reasoning-parser mistral --tool-call-parser mistral --enable-auto-tool-choice
-        --kv-cache-dtype bfloat16 --limit-mm-per-prompt '{"image":0}' --max-model-len ${MAXLEN:-32768}) ;;
+        --kv-cache-dtype bfloat16 --limit-mm-per-prompt '{"image":0}' --max-model-len ${MAXLEN:-32768}
+        --api-server-count ${APISERVERS:-4}) ;;
 *) echo "unknown model $WHICH"; exit 2 ;;
 esac
 EAGER=${EAGER:-1}; [ "$EAGER" = 1 ] && ARGS+=(--enforce-eager)
@@ -39,12 +40,33 @@ if [ "${SQFS:-1}" = 1 ] && [ -f $B/sif/src_vllm_m5.sqfs ]; then
           -B $B/sif/src_vllm_m5.sqfs:$P/src/vllm-m5:image-src=/)
 fi
 echo "node $(hostname) model $M args ${ARGS[*]} $* binds ${BINDS[*]}"; date
-singularity exec "${BINDS[@]}" $SIF env "${ENVV[@]}" \
+setsid singularity exec "${BINDS[@]}" $SIF env "${ENVV[@]}" \
   $V/bin/python -m vllm.entrypoints.cli.main serve $M --served-model-name teacher \
   --tensor-parallel-size 8 --port $PORT --gpu-memory-utilization ${UTIL:-0.92} \
   --max-num-seqs ${MAXSEQS:-128} --no-enable-prefix-caching --safetensors-load-strategy ${LOAD_STRATEGY:-prefetch} "${ARGS[@]}" "$@" &
 SRV=$!
-if [ "${SMOKE:-0}" = 1 ]; then
+if [ "${HOLD:-0}" = 1 ]; then
+  # HOLD=1: keep the allocation; when the server exits, restart it with the extra args in
+  # $B/ctl/$SLURM_JOB_ID.args (one line; env assignments via $B/ctl/$SLURM_JOB_ID.env). Stop: touch $B/ctl/$SLURM_JOB_ID.stop
+  mkdir -p $B/ctl; C=$B/ctl/$SLURM_JOB_ID
+  # touch $C.restart: kill the whole server process group (then the .args restart applies)
+  ( while true; do
+      if [ -f $C.restart ]; then rm -f $C.restart; P=$(cat $C.pid 2>/dev/null)
+        [ -n "$P" ] && { kill -TERM -- -$P 2>/dev/null; sleep 20; kill -KILL -- -$P 2>/dev/null; }; fi
+      [ -f $C.stop ] && break; sleep 5; done ) &
+  while true; do
+    echo $SRV > $C.pid
+    wait $SRV; echo "server exited $(date)"
+    [ -f $C.stop ] && break
+    until [ -f $C.args ] || [ -f $C.stop ]; do sleep 10; done
+    [ -f $C.stop ] && break
+    EXTRA=$(cat $C.args); rm -f $C.args; ENV2=(); [ -f $C.env ] && read -r -a ENV2 < $C.env
+    echo "restart with: $EXTRA env: ${ENV2[*]}"; date
+    eval "set -- $EXTRA"
+    setsid singularity exec "${BINDS[@]}" $SIF env "${ENVV[@]}" "${ENV2[@]}"       $V/bin/python -m vllm.entrypoints.cli.main serve $M --served-model-name teacher       --tensor-parallel-size 8 --port $PORT --gpu-memory-utilization ${UTIL:-0.92}       --max-num-seqs ${MAXSEQS:-128} --no-enable-prefix-caching --safetensors-load-strategy ${LOAD_STRATEGY:-prefetch} "${ARGS[@]}" "$@" &
+    SRV=$!
+  done
+elif [ "${SMOKE:-0}" = 1 ]; then
   until curl -s localhost:$PORT/v1/models >/dev/null; do sleep 15; kill -0 $SRV 2>/dev/null || { echo "server died"; exit 1; }; done
   date; echo SERVER_UP
   singularity exec -B /pfs,/scratch $SIF $V/bin/python $B/smoke_client.py --url http://localhost:$PORT --which $WHICH ${CLIENT_ARGS:-}

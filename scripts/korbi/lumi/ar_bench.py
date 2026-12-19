@@ -33,11 +33,24 @@ def bench(fn, x, iters=200, graph=False):
     return (time.perf_counter() - t) / iters * 1e6
 
 
+import sys
+modes = sys.argv[1].split(",") if len(sys.argv) > 1 else ["rccl", "rccl_graph", "custom"]
 res = {}
+
+
+def show(k, s, v):
+    if rank == 0:
+        print(f"{k:13s} {s//1024:6d} KiB  {v:9.1f} us", flush=True)
+
+
 for s in sizes:
     x = torch.randn(s // 2, device="cuda", dtype=torch.bfloat16)
-    res[("rccl", s)] = bench(lambda t: dist.all_reduce(t), x)
-    res[("rccl_graph", s)] = bench(lambda t: dist.all_reduce(t), x, graph=True)
+    if "rccl" in modes:
+        show("rccl", s, bench(lambda t: dist.all_reduce(t), x))
+    if "rccl_graph" in modes:
+        show("rccl_graph", s, bench(lambda t: dist.all_reduce(t), x, graph=True))
+if "custom" not in modes:
+    dist.destroy_process_group(); sys.exit(0)
 
 try:
     from vllm.distributed.device_communicators.custom_all_reduce import CustomAllreduce
@@ -49,9 +62,10 @@ try:
         ref = x.clone(); dist.all_reduce(ref)
         out = ca.custom_all_reduce(x)
         ok = out is not None and torch.allclose(out.float(), ref.float(), atol=1e-1, rtol=2e-2)
-        res[("custom_ok", s)] = float(ok)
+        if rank == 0:
+            print("custom ok", s, ok, flush=True)
         with ca.capture():
-            res[("custom_graph", s)] = bench(lambda t: ca.custom_all_reduce(t), x, graph=True)
+            show("custom_graph", s, bench(lambda t: ca.custom_all_reduce(t), x, graph=True))
 except Exception as e:  # noqa: BLE001
     if rank == 0:
         print("custom allreduce failed:", repr(e)[:400])
