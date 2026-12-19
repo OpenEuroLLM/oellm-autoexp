@@ -1,0 +1,72 @@
+#!/bin/bash
+#SBATCH --account=project_465002530 --partition=standard-g --nodes=1 --gpus-per-node=8 --ntasks=1 --cpus-per-task=56 --mem=0 --time=12:00:00 --job-name=pk_synth -o /scratch/project_465002530/poppelko_serve/logs/synth_%A_%a.out
+# LUMI generation fleet: one LUMI-G node per array element serves DS-V4.1-Flash (serve_lumi.sh, TP8+EP) and runs
+# synthgen_run.py --url against it for ONE shard part of a typed plan (the MN5 interface: --plan --part --tasks).
+# docs/nucleus_hybrid_posttraining/teacher_serving_lumi.md §7.
+#
+#   # production (placement.yaml must place every task x part on lumi), parts S00..S07:
+#   sbatch --array=0-7 --export=ALL,TASKS=prob_math,PARTS=S00:S01:S02:S03:S04:S05:S06:S07 synthgen_lumi.sh
+#   # smoke of any task (separate out_root under out_smoke/, never merged), short segment:
+#   sbatch --array=0 --time=02:00:00 --export=ALL,MODE=smoke,TASKS=chat,PARTS=S00,SEGMENT_S=2400 synthgen_lumi.sh
+#
+# env: TASKS (comma list of plan task names), PARTS (colon list, element i = SLURM_ARRAY_TASK_ID i), MODE prod|smoke,
+#      PLAN (repo-relative, default cool2t_v1), SEGMENT_S (default: until the allocation ends - margin),
+#      CONC (client concurrency, default 256), MAXSEQS (server, default 256), MAXLEN (server, default 32768),
+#      LIMIT (smoke: max items per task via -o tasks.N.target is not used; the segment bounds a smoke instead).
+# ',' is reserved by sbatch --export: lists use ':' (PARTS) -- TASKS may use ':' too.
+set -uo pipefail
+B=/scratch/project_465002530/poppelko_serve
+R=$B/repo; G=$B/env/gen
+MODE=${MODE:-prod}; PLAN=${PLAN:-config/posttrain/synthgen/cool2t_v1.yaml}
+TASKS=${TASKS:?TASKS}; TASKS=${TASKS//:/,}
+IFS=: read -r -a PARTS_A <<< "${PARTS:?PARTS}"
+PART=${PARTS_A[${SLURM_ARRAY_TASK_ID:-0}]}
+CONC=${CONC:-256}
+export MAXSEQS=${MAXSEQS:-256} UTIL=${UTIL:-0.95} MAXBT=${MAXBT:-1024} SQFS=${SQFS:-1}
+export VLLM_SAFETENSORS_PREFETCH_WINDOW=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-2}
+STEM=$(basename "$PLAN" .yaml)
+OUT=$B/out/$STEM; [ "$MODE" = smoke ] && OUT=$B/out_smoke/$STEM
+echo "synth: mode $MODE plan $PLAN part $PART tasks $TASKS out $OUT node $(hostname) $(date)"
+
+# placement rule (prod): every task x part must be placed on lumi
+if [ "$MODE" = prod ]; then
+  $G/bin/python - "$R/config/posttrain/synthgen/placement.yaml" "$PLAN" "$TASKS" "$PART" <<'EOF' || exit 3
+import sys, yaml
+pl, plan, tasks, part = sys.argv[1], sys.argv[2], sys.argv[3].split(","), sys.argv[4]
+cfg = (yaml.safe_load(open(pl)).get("plans") or {}).get(plan) or {}
+lumi = (cfg.get("sites") or {}).get("lumi") or {}
+bad = [t for t in tasks if not (lumi.get(t) == "all" or part in (lumi.get(t) or []))]
+if bad:
+    sys.exit(f"placement: {bad} x {part} are not placed on lumi in {pl} (MODE=smoke for a test)")
+print(f"placement ok: {tasks} x {part} on lumi")
+EOF
+fi
+
+# LUMI copy of the plan: item pools + out_root on LUMI scratch (everything else unchanged)
+mkdir -p $B/plans $OUT
+LPLAN=$B/plans/$STEM.$MODE.yaml
+sed -e "s#^  items: .*#  items: $B/data/_items_cool2t#" -e "s#^out_root: .*#out_root: $OUT#" "$R/$PLAN" > $LPLAN
+grep -q "^  items: $B/data/_items_cool2t" $LPLAN && grep -q "^out_root: $OUT" $LPLAN || { echo "plan rewrite failed"; exit 4; }
+
+# server (background, same allocation)
+PORT=8400 HOLD=0 SMOKE=0 bash $B/serve_lumi.sh ds41 > $B/logs/synth_${SLURM_JOB_ID}_server.out 2>&1 &
+SRV=$!
+t0=$(date +%s)
+until curl -s -m 5 localhost:8400/v1/models > /dev/null; do
+  sleep 20
+  kill -0 $SRV 2>/dev/null || { echo "server died: $B/logs/synth_${SLURM_JOB_ID}_server.out"; exit 5; }
+  [ $(( $(date +%s) - t0 )) -gt 5400 ] && { echo "server not up after 90 min"; kill $SRV; exit 6; }
+done
+echo "server up after $(( $(date +%s) - t0 )) s"
+
+# generator (host python, no container: runner synth only; synth_container / tool runners need the MN5 image)
+SEG=${SEGMENT_S:-999999}
+cd $R
+PY=$G/bin/python IFDEPS=$B/deps/posttrain_ifdeps REPO=$R $G/bin/python -u scripts/posttrain/traces/synthgen_run.py \
+  --plan $LPLAN --part $PART --tasks "$TASKS" --teacher ds41flash --spec "" --url http://localhost:8400 --no-guard \
+  --segment-s $SEG --end-margin-s 600 --concurrency $CONC --state-dir $OUT/_runs/lumi --group lumi_$MODE
+RC=$?
+echo "generator rc $RC $(date)"
+pkill -TERM -u $USER -f "cli.main serve"; sleep 20; pkill -KILL -u $USER -f "VLLM::"; pkill -KILL -u $USER -f "cli.main serve"
+wait $SRV 2>/dev/null
+exit $RC

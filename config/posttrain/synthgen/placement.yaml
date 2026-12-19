@@ -1,0 +1,17 @@
+# Where each task x shard of a synthgen plan is generated: exactly ONE site per task x shard, so the MN5 fleet and the
+# LUMI fleet never attempt the same items (docs/nucleus_hybrid_posttraining/teacher_serving_lumi.md §7).
+#   - default: the site of every task x shard not listed under another site
+#   - sites.<site>.<task>: "all" (every shard part) or a list of shard parts ["S00", "S01", ...]
+# Launchers check this file before production runs: scripts/korbi/lumi/synthgen_lumi.sh (MODE=prod refuses any task x
+# shard not placed on lumi). Smoke runs of tasks owned elsewhere use a separate out_root and are never merged.
+# Change a task's site only when nothing has been generated for it at the old site (or hand over named shards).
+plans:
+  config/posttrain/synthgen/cool2t_v1.yaml:
+    default: mn5
+    sites:
+      lumi:
+        # RL problem seeds, not in MN5 wave 1 (cool2t_genfleet_wave1_mn5.yaml g1 owns prob_if only); first LUMI
+        # production (2026-12-19, agreed with the generation coordinator)
+        prob_math: all
+        # prob_code / prob_tool (runner synth_container: code execution in the training image + bwrap) need a
+        # LUMI container first -- not placed yet

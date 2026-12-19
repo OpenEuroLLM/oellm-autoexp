@@ -619,7 +619,8 @@ def main(argv: list[str] | None = None) -> int:
     CLIENT_ENV.clear()
     CLIENT_ENV.update(prof["client_env"])
     print(f"[synthgen] part {a.part} rank {rank}/{len(nodes)} nodes {nodes} placement {a.placement} "
-          f"cleanup {pt.kill_stale_workers()}",
+          # --url: a server the caller started on this node (LUMI launcher) -- no stale workers to kill
+          f"cleanup {[] if a.url else pt.kill_stale_workers()}",
           flush=True)
     if not a.no_guard:
         threading.Thread(target=watcher, args=(pool_dir, host, rid, a), daemon=True).start()
