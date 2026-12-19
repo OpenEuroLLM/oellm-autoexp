@@ -1,0 +1,34 @@
+# @package _global_
+# Passage corpus for document-grounded spec prompts (docs/nucleus_hybrid_posttraining/semantic_breadth.md §5):
+# scripts/posttrain/traces/passage_corpus.py over config/posttrain/synthgen/passages/passage_corpus_v1.yaml. On the
+# WORKSTATION (MN5 has no internet; the classify stage uses the local GPU), job.local = a detached local process, no
+# Slurm. Resumable: fetched row groups are recorded per source, finished decon / classify outputs are skipped; `push`
+# rsyncs corpus.jsonl.gz + manifest.json to MN5 (_passages_v1). From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config \
+#     --config-name experiments/korbi/posttrain/passage_corpus_local --yes [aux.args='--stages select push']
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  code: ${oc.env:PWD}
+  py: python
+  config: ${aux.code}/config/posttrain/synthgen/passages/passage_corpus_v1.yaml
+  args: ""
+
+backend:
+  command: cd ${aux.code} && PYTHONPATH=${aux.code} ${aux.py} scripts/posttrain/traces/passage_corpus.py run --config ${aux.config} ${aux.args}
+
+job:
+  local: true
+  name: passage_corpus
+  base_output_dir: ${aux.code}/output/passage_corpus/_runs
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+stage: posttrain
