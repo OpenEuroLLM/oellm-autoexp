@@ -66,6 +66,7 @@ probe:
   items: output/semantic_breadth/items/nothink_spec.jsonl.gz
   n_random: 100
   per_combo: 8
+  snippet_combos: 6            # doc arms: 6 passages x 8 items with the same task (explain / howto / advice)
   # (task, domain, topic): one fixed facet combination each; persona / trait / age / style / length vary
   combos:
     - [math_word, cooking, weeknight dinners]
@@ -94,6 +95,9 @@ probe:
 #   chat 12 goals x 480; edgy 10 x 480; unsafe 12 x 6 framings x 480 settings
 extrapolate:
   arm: base
+  doc_arm: doc
+  doc_snippets: 2000000        # planned snippet corpus (~500k documents x 4 passages)
+  doc_tasks: {nothink_spec: 10000000, if_spec: 7988068, bridge_spec: 7000000, mtif_spec: 5992634}
   pools:
     nothink_spec: [10000000, 19200]
     if_spec: [7988068, 11520]

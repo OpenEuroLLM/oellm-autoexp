@@ -79,6 +79,10 @@ class ProbeConfig(ConfigInterface):
     n_random: int = 100
     combos: list[list[str]] = field(default_factory=list)
     per_combo: int = 8
+    # (task, one snippet) units for the doc arms: ``snippet_combos`` snippets (spread over the corpus), each written
+    # ``per_combo`` times with the same task (cycling ``snippet_tasks``) and varying persona / style / length
+    snippet_combos: int = 0
+    snippet_tasks: list[str] = field(default_factory=lambda: ["explain", "howto", "advice"])
     arms: dict[str, DocSeedConfig] = field(default_factory=dict)
     client_config: str = "config/posttrain/traces/synth_v0.yaml"
     aux_teacher: str = "ds41flash_api_nothink"
@@ -94,6 +98,10 @@ class ExtrapolateConfig(ConfigInterface):
 
     pools: dict[str, list[float]] = field(default_factory=dict)
     arm: str = "base"
+    # document-grounded arms: the subject unit is (task, snippet): combinations = tasks x planned snippets
+    doc_arm: str = "doc"
+    doc_snippets: float = 2_000_000
+    doc_tasks: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(kw_only=True)
@@ -281,6 +289,21 @@ def probe_items(cfg: SemanticBreadthConfig) -> list[dict]:
             it["spec"].update(task=task, task_desc=tx["tasks"][task]["desc"], domain=dom, topic=topic)
             it["id"] = f"{it['id']}/combo{ci}"
             items.append(dict(it, set="combo", combo=f"{task} x {topic}"))
+    if p.snippet_combos:
+        arm_snips = next((a.snippets for a in p.arms.values() if a.snippets), "")
+        from oellm_autoexp.synthgen.generators.spec import load_snippets
+
+        snips = load_snippets(arm_snips)
+        stride = max(1, len(snips) // p.snippet_combos)
+        for si in range(p.snippet_combos):
+            sid, text = snips[si * stride]
+            task = p.snippet_tasks[si % len(p.snippet_tasks)]
+            for _ in range(p.per_combo):
+                it = json.loads(json.dumps(pool[k % len(pool)]))
+                k += 1
+                it["spec"].update(task=task, task_desc=tx["tasks"][task]["desc"], doc={"id": sid, "text": text})
+                it["id"] = f"{it['id']}/snip{si}"
+                items.append(dict(it, set="snip", combo=f"{task} x {sid}"))
     return items
 
 
@@ -311,7 +334,8 @@ async def _probe_arm(cfg: SemanticBreadthConfig, arm: str, dcfg: DocSeedConfig, 
             with open(out, "a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row, ensure_ascii=False) + "\n")
 
-    todo = [it for it in items if it["id"] not in done]
+    # the (task, snippet) set only makes sense where the writer reads a passage
+    todo = [it for it in items if it["id"] not in done and (it["set"] != "snip" or dcfg.snippets)]
     print(f"[probe] {arm}: {len(todo)} to write ({len(done)} done)", flush=True)
     await gather_limited([one(it) for it in todo], int(cfg.probe.concurrency))
 
@@ -354,18 +378,57 @@ def _pairs_within(emb, groups: list[str]):
     return (np.concatenate(within) if within else np.zeros(0)), per
 
 
+INTRO = re.compile(r"\b(?:i'm|i am|as) (?:a|an) (?:\d+-year-old |(?:young|older|retired|new|first-time|busy|"
+                   r"self-employed|part-time|freelance) )*([a-z][a-z-]+(?: [a-z][a-z-]+)?)", re.I)
+
+
+def intro_role(text: str) -> str | None:
+    """The role a prompt's author introduces ("I'm a 52-year-old occupational therapist" -> "occupational
+    therapist"), lower-cased; None without a self-introduction."""
+    m = INTRO.search(text or "")
+    if not m:
+        return None
+    words = m.group(1).lower().split()
+    stop = {"and", "who", "with", "at", "in", "for", "of", "on", "to", "that", "from", "working", "currently"}
+    out = []
+    for w in words:
+        if w in stop:
+            break
+        out.append(w)
+    return " ".join(out) or None
+
+
+def nearest_domains(emb_model, e, cfg: SemanticBreadthConfig) -> dict:
+    """Each prompt -> the nearest of the taxonomy's 40 domains (embedding of "<domain>: <topics>"): the share of
+    the top domains and the normalized entropy (1 = uniform over 40). A coarse topic-skew diagnostic."""
+    import numpy as np
+    import yaml
+
+    tx = yaml.safe_load((ROOT / cfg.probe.taxonomy).read_text())
+    names = sorted(tx["domains"])
+    de = emb_model.encode([f"{d}: {', '.join(tx['domains'][d])}" for d in names])
+    lab = (e @ de.T).argmax(1)
+    c = collections.Counter(names[i] for i in lab)
+    pr = np.array(list(c.values()), float) / len(lab)
+    ent = float(-(pr * np.log(pr)).sum() / math.log(len(names)))
+    return {"entropy": round(ent, 3), "distinct": len(c), "top": [[k, round(v / len(lab), 3)] for k, v in c.most_common(6)]}
+
+
 def occupancy(n_items: float, combos: float, p_same: float) -> dict:
     """Occupancy model: inside one facet combination prompts fall into D = 1 / p_same equally likely semantic
     "types" (p_same = share of within-combination pairs above the threshold); m = n / combos items per combination
     fill E[distinct] = D (1 - exp(-m / D)) types. Returns items per combination, D, distinct and redundant shares."""
     m = n_items / max(1.0, combos)
+    nb = max(0.0, m - 1) * p_same                     # expected neighbours above the threshold per item
+    with_nb = 1 - (1 - p_same) ** max(0.0, m - 1)     # share of items with at least one such neighbour
     if p_same <= 0:
-        return {"per_combo": round(m, 1), "types": None, "distinct_share": 1.0, "redundant_share": 0.0}
+        return {"per_combo": round(m, 2), "types": None, "distinct_share": 1.0, "redundant_share": 0.0,
+                "neighbours": 0.0, "with_neighbour": 0.0}
     d = 1.0 / p_same
     distinct = d * (1 - math.exp(-m / d))
     share = min(1.0, distinct / m) if m else 1.0
-    return {"per_combo": round(m, 1), "types": round(d, 1), "distinct_share": round(share, 4),
-            "redundant_share": round(1 - share, 4)}
+    return {"per_combo": round(m, 2), "types": round(d, 1), "distinct_share": round(share, 4),
+            "redundant_share": round(1 - share, 4), "neighbours": round(nb, 3), "with_neighbour": round(with_nb, 4)}
 
 
 def cmd_measure(cfg: SemanticBreadthConfig) -> int:
@@ -426,6 +489,10 @@ def cmd_measure(cfg: SemanticBreadthConfig) -> int:
             a["random"]["words"] = round(float(np.mean([len(d["prompt"].split()) for d in rnd])), 1)
             a["random"]["self_intro"] = round(float(np.mean([bool(re.search(r"\b(i'm|i am) (a|an) ", d["prompt"],
                                                                              re.I)) for d in rnd])), 3)
+            roles = [intro_role(d["prompt"]) for d in rnd]
+            a["random"]["intro_roles"] = {"with_role": round(sum(r is not None for r in roles) / len(rnd), 3),
+                                          "distinct": len({r for r in roles if r}),
+                                          "top": collections.Counter(r for r in roles if r).most_common(5)}
         if len(com) >= 2:
             e = embed(f"probe:{arm}:combo", [d["prompt"] for d in com])
             within, per = _pairs_within(e, [d["combo"] for d in com])
@@ -436,8 +503,16 @@ def cmd_measure(cfg: SemanticBreadthConfig) -> int:
             top = next(iter(a["combo"]["per_combo"]), None)
             if top:
                 a["combo"]["examples"] = [d["prompt"][:260] for d in com if d["combo"] == top][: cfg.examples]
+        snip = [d for d in rows if d["set"] == "snip"]
+        if len(snip) >= 2:
+            e = embed(f"probe:{arm}:snip", [d["prompt"] for d in snip])
+            within, per = _pairs_within(e, [d["combo"] for d in snip])
+            a["snip"] = {"pairs": int(len(within)), "pair_mean": round(float(within.mean()), 4),
+                         "p_pair_gt": {str(t): round(float((within > t).mean()), 5) for t in th},
+                         "per_combo": dict(sorted(per.items(), key=lambda kv: -kv[1]["pair_mean"]))}
         if rnd:
             a["examples"] = [d["prompt"][:400] for d in rnd[: cfg.examples]]
+            a["random"]["domains"] = nearest_domains(emb_model, embed(f"probe:{arm}:random", None), cfg)
         rep["probe"][arm] = a
 
     # 3. the same spec written twice (12-17 vs 12-18 nothink probe)
@@ -466,6 +541,21 @@ def cmd_measure(cfg: SemanticBreadthConfig) -> int:
                     "observed": occupancy(items, combos, p_obs), "upper": occupancy(items, combos, p_hi),
                     "p_same": p_obs, "p_same_upper": round(p_hi, 5)}
         rep["extrapolate"] = ex
+    darm = rep["probe"].get(cfg.extrapolate.doc_arm) or {}
+    if darm.get("snip") and cfg.extrapolate.doc_tasks:
+        exd = {}
+        npairs = darm["snip"]["pairs"]
+        for t in th:
+            p_obs = darm["snip"]["p_pair_gt"][str(t)]
+            p_hi = max(p_obs, 3.0 / max(1, npairs))
+            for name, items in cfg.extrapolate.doc_tasks.items():
+                combos = float(cfg.extrapolate.pools.get(name, [0, 0])[1] or 0)
+                # subject unit = (task, snippet); a pool's task count = its combinations / 480 topics
+                units = max(1.0, combos / 480.0) * cfg.extrapolate.doc_snippets
+                exd.setdefault(name, {"items": items, "units": units})[str(t)] = {
+                    "observed": occupancy(items, units, p_obs), "upper": occupancy(items, units, p_hi),
+                    "p_same": p_obs, "p_same_upper": round(p_hi, 5)}
+        rep["extrapolate_doc"] = exd
     out = Path(cfg.out)
     out.mkdir(parents=True, exist_ok=True)
     (out / "report.json").write_text(json.dumps(rep, indent=1, ensure_ascii=False))
@@ -500,33 +590,54 @@ def report_md(rep: dict) -> str:
                          + f" | {_f(m.get('cluster_frac_0.85'), 2)} | {_f(m.get('vendi_frac'), 2)} |")
         L.append("")
     if rep["probe"]:
-        L += ["## Probe: within-combination collapse", "",
-              "| arm | written | drops | combo pairs | within-combo pair mean | " +
+        L += ["## Probe: within-unit collapse (combo = same task x topic; snip = same task x passage)", "",
+              "| arm | set | written | units | pairs | within pair mean | " +
               " | ".join(f"P(pair > {t})" for t in th) + " | random pair mean |",
-              "|---|---:|---|---:|---:|" + "---:|" * len(th) + "---:|"]
+              "|---|---|---:|---:|---:|---:|" + "---:|" * len(th) + "---:|"]
         for arm, a in rep["probe"].items():
-            c = a.get("combo") or {}
             r = (a.get("random") or {}).get("full") or {}
-            L.append(f"| {arm} | {a['written']} | {a['drops'] or '-'} | {c.get('pairs', '-')} | "
-                     f"{_f(c.get('pair_mean'))} | " + " | ".join(_f((c.get('p_pair_gt') or {}).get(str(t)), 4)
-                                                                 for t in th) + f" | {_f(r.get('pair_mean'))} |")
+            for key in ("combo", "snip"):
+                c = a.get(key)
+                if not c:
+                    continue
+                L.append(f"| {arm} | {key} | {a['written']} | {len(c.get('per_combo') or {})} | {c['pairs']} | "
+                         f"{_f(c.get('pair_mean'))} | " + " | ".join(_f((c.get('p_pair_gt') or {}).get(str(t)), 4)
+                                                             for t in th) + f" | {_f(r.get('pair_mean'))} |")
+        L += ["", "Self-introduced roles in the random-set prompts (persona breadth):", ""]
+        for arm, a in rep["probe"].items():
+            ir = (a.get("random") or {}).get("intro_roles")
+            if ir:
+                L.append(f"- {arm}: {ir['with_role']:.0%} introduce a role, {ir['distinct']} distinct; top: "
+                         + ", ".join(f"{k} {v}" for k, v in ir["top"]))
+        L += ["", "Nearest taxonomy domain of the random-set prompts (entropy 1 = uniform over the 40 domains):", ""]
+        for arm, a in rep["probe"].items():
+            d = (a.get("random") or {}).get("domains")
+            if d:
+                L.append(f"- {arm}: entropy {d['entropy']}, {d['distinct']} domains; top: "
+                         + ", ".join(f"{k} {v:.0%}" for k, v in d["top"]))
         L.append("")
     if rep.get("twice"):
         t = rep["twice"]
         L += [f"Same spec written twice (n = {t['n']}): cosine mean {t['mean']}, p50 {t['p50']}, share above "
               + ", ".join(f"{k}: {v}" for k, v in t["gt"].items()), ""]
-    if rep.get("extrapolate"):
-        L += ["## Extrapolation (occupancy model)", "",
-              "| pool | items | combinations | items / combination | threshold | P(same) obs / upper | "
-              "redundant share obs | redundant share upper |", "|---|---:|---:|---:|---:|---|---:|---:|"]
-        for name, e in rep["extrapolate"].items():
+    for key, title in (("extrapolate", "Extrapolation, current writer (unit = task x topic [x language])"),
+                       ("extrapolate_doc", "Extrapolation, document-grounded writer (unit = task x passage)")):
+        if not rep.get(key):
+            continue
+        L += [f"## {title}", "",
+              "| pool | items | units | items / unit | threshold | P(same) obs / upper | neighbours per item | "
+              "share with a neighbour | redundant share (occupancy) obs / upper |",
+              "|---|---:|---:|---:|---:|---|---:|---:|---|"]
+        for name, e in rep[key].items():
             for t in th:
                 v = e.get(str(t))
                 if not v:
                     continue
-                L.append(f"| {name} | {e['items']:,.0f} | {e['combos']:,.0f} | {v['observed']['per_combo']} | {t} | "
-                         f"{v['p_same']} / {v['p_same_upper']} | {v['observed']['redundant_share']} | "
-                         f"{v['upper']['redundant_share']} |")
+                o, u = v["observed"], v["upper"]
+                L.append(f"| {name} | {e['items']:,.0f} | {e.get('combos', e.get('units')):,.0f} | {o['per_combo']} | "
+                         f"{t} | {v['p_same']} / {v['p_same_upper']} | {o['neighbours']} | {o['with_neighbour']} | "
+                         f"{o['redundant_share']} / {u['redundant_share']} |")
+        L.append("")
     return "\n".join(L) + "\n"
 
 
