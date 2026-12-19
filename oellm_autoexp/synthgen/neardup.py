@@ -30,8 +30,12 @@ from .itempool import NUM_PERM, band_keys, minhash32, neardup_labels
 
 
 def record_prompt(d: dict) -> str | None:
-    """The first user message of a record's first row (the written prompt), else ``meta.written_prompt``."""
+    """The first user message of a record's first row (the written prompt), else ``meta.written_prompt``. A typo-noised
+    first turn (``meta.user_noise.clean``, usernoise.py) is compared in its clean form."""
     for row in d.get("rows") or []:
+        clean = (((row.get("meta") or {}).get("user_noise") or {}).get("clean") or {}).get("0")
+        if clean:
+            return clean
         for m in row.get("messages") or []:
             if m.get("role") == "user":
                 return m.get("content") or None

@@ -62,6 +62,8 @@ class UserNoiseConfig(ConfigInterface):
     langs: list[str] = field(default_factory=list)
     skip_spec_tasks: list[str] = field(default_factory=lambda: list(SKIP_SPEC_TASKS))
     skip_constraints: list[str] = field(default_factory=lambda: list(SKIP_CONSTRAINTS))
+    # spec styles whose written prompts already carry typos (the writer was asked for them): left as written
+    skip_spec_styles: list[str] = field(default_factory=lambda: ["informal with a small typo"])
     salt: str = "user_noise_v1"
 
     def check(self) -> None:
@@ -247,18 +249,23 @@ def _lang_of(rec: Record, row: Mapping | None) -> str:
     return "en"
 
 
-def _spec_task(rec: Record, row: Mapping | None) -> str | None:
+def _spec_field(rec: Record, row: Mapping | None, key: str) -> str | None:
     for m in [(row or {}).get("meta") or {}, rec.meta]:
         spec = m.get("spec") if isinstance(m.get("spec"), Mapping) else None
-        if spec and spec.get("task"):
-            return str(spec["task"])
+        if spec and spec.get(key):
+            return str(spec[key])
     return None
+
+
+def _spec_task(rec: Record, row: Mapping | None) -> str | None:
+    return _spec_field(rec, row, "task")
 
 
 @dataclass(kw_only=True)
 class NoiseStepConfig(ConfigInterface):
     """Export-time user-turn noise (module docstring). ``noise``: the typed noise config (its ``enabled`` is ignored:
-    the step in ``task.steps`` is the switch; drop it with ``-o`` to export clean).
+    the step in ``task.steps`` is the switch; drop it with ``-o`` to export clean). ``keep_clean``: keep every clean
+    user turn in ``meta.user_noise.clean`` (default: the first only, for the written-prompt near-dup step).
     ``keep_clean``: store the clean user turns in ``meta.user_noise.clean`` (bytes; needed by MisreadCheckStep only
     for generation-time noise, so off by default)."""
 
@@ -303,6 +310,8 @@ class NoiseStep(BaseStep):
                 rmeta = row.get("meta") or {}
                 cons = constraint_dicts(rmeta)
                 why = skip_reason(c, cons, _spec_task(rec, row))
+                if not why and _spec_field(rec, row, "style") in set(c.skip_spec_styles):
+                    why = "spec_style"
                 if why:
                     stats["skipped"] += 1
                     continue
@@ -312,13 +321,19 @@ class NoiseStep(BaseStep):
                 if meta is not None:
                     row["messages"] = msgs
                     row["meta"] = {**rmeta, "user_noise": self._meta(meta)}
-                    rec.meta["user_noise"] = {k: v for k, v in self._meta(meta).items() if k != "clean"}
+                    rec.meta["user_noise"] = {k: v for k, v in meta.items() if k not in ("clean", "sent")}
                     stats["noised"] += 1
         print(f"[steps] {task.name}: user noise {stats}", flush=True)
         return records
 
     def _meta(self, meta: dict) -> dict:
-        return meta if self.config.keep_clean else {k: v for k, v in meta.items() if k != "clean"}
+        """Without ``keep_clean`` only the clean FIRST user turn stays (NearDupStep dedups written prompts on it)."""
+        if self.config.keep_clean:
+            return meta
+        out = {k: v for k, v in meta.items() if k not in ("clean", "sent")}
+        if "0" in (meta.get("clean") or {}):
+            out["clean"] = {"0": meta["clean"]["0"]}
+        return out
 
 
 # --------------------------------------------------------------------------------------------- misread check

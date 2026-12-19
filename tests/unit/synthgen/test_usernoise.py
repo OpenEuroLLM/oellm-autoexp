@@ -43,7 +43,10 @@ def test_noise_step_chat_rows():
     assert len(changed) >= 50
     r = changed[0]
     um = r.rows[0]["meta"]["user_noise"]
-    assert um["stage"] == "export" and um["severity"] in ("light", "medium", "heavy") and "clean" not in um
+    assert um["stage"] == "export" and um["severity"] in ("light", "medium", "heavy") and um["clean"] == {"0": PROMPT}
+    from oellm_autoexp.synthgen.neardup import record_prompt
+
+    assert record_prompt(r.to_dict()) == PROMPT                                 # near-dup on the clean prompt
     assert r.rows[0]["messages"][1]["content"] == ANSWER                      # assistant untouched
     # deterministic
     again = _step(share=1.0).apply([_rec(i) for i in range(60)], task=TASK, plan=None)
