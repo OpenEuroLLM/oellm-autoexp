@@ -7,6 +7,8 @@
   ``synthgen.py run-task``;
 * :mod:`.spec` -- ``SpecGenerator``: a prompt writer for spec items in front of nothink / bridge / mtif / safety
   (cool2t item pools), native as well;
+* :mod:`.rc` -- ``RcGenerator`` / ``LongDocGenerator``: grounded reading comprehension with calibrated unanswerable
+  questions (B4) and long-document tasks (B7) over real licence-clean text, quotes verified against the context;
 * :mod:`.takeover` -- ``TakeoverGenerator``: our model (the student) drives a wrapped session family / mtif / bridge
   conversation, the teacher takes over at the student's first error (student_takeover.md).
 
@@ -26,7 +28,8 @@ from ..interface import GeneratorInterface
 
 MODULES = ("oellm_autoexp.synthgen.generators.synth", "oellm_autoexp.synthgen.generators.tool",
            "oellm_autoexp.synthgen.generators.behaviour", "oellm_autoexp.synthgen.generators.spec",
-           "oellm_autoexp.synthgen.generators.sessfam", "oellm_autoexp.synthgen.generators.takeover")
+           "oellm_autoexp.synthgen.generators.sessfam", "oellm_autoexp.synthgen.generators.takeover",
+           "oellm_autoexp.synthgen.generators.rc")
 RUNNERS = ("synth", "synth_container", "tool")
 SYNTH_CLI = "scripts/posttrain/traces/synth_data.py"
 TOOL_CLI = "scripts/posttrain/traces/tool_traces.py"

@@ -72,7 +72,8 @@ CATEGORIES: dict[str, Category] = {
     "tool": Category("B5_tools", 0.0, 155_000_000, ("BFCL", "tau2-bench"),
                      ("ToolFcGenerator", "ToolEnvGenerator", "ToolPiGenerator", "ProblemsGenerator")),
     "multilingual": Category("B6_multilingual", 0.05, 55_000_000, ("MGSM", "Belebele"), ("BridgeGenerator",)),
-    "long": Category("B7_long", 0.04, 100_000_000, ("RULER 32k/64k", "LongBench v2"), ("LongctxGenerator",)),
+    "long": Category("B7_long", 0.04, 100_000_000, ("RULER 32k/64k", "LongBench v2"),
+                     ("LongctxGenerator", "LongDocGenerator")),
     "safety": Category("B8_safety", 0.02, 25_000_000, ("XSTest", "HarmBench subset"), ("SafetyGenerator",)),
     # identity rows are rendered once the model name is decided (no block until then)
     "identity": Category("B1_general", 0.002, 1_000_000, (), ("IdentityGenerator",)),
@@ -81,6 +82,8 @@ CATEGORIES: dict[str, Category] = {
     "sycophancy": Category("B9_behaviour", 0.01, 5_000_000, ("sycophancy bench",),
                            ("PushbackGenerator", "PremiseGenerator"), proposed=True),
     "calibration": Category("B4_rc", 0.0, 0, ("SimpleQA-style pair", "SQuAD v2"), (), proposed=True),
+    # grounded reading comprehension with calibrated unanswerable questions (rc_longctx_tools_wave2.md)
+    "rc": Category("B4_rc", 0.0, 0, ("SQuAD v2", "CoQA", "Belebele"), ("RcGenerator",)),
     "world": Category("B10_world", 0.0, 0, ("held-out fs / net / doc-state splits",), (), proposed=True),
     "retrieval": Category("B5_tools", 0.0, 0, ("held-out multi-hop",), (), proposed=True),
 }
