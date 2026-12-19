@@ -11,14 +11,14 @@
 # .0170, .0171, .0173, .0174). The monitor then kills the run as "Inactive Log".
 # Earlier evals at 120k..690k took ~17 s each.
 #
-# The pair of numbers is chosen so the VALID-split dataset size stays exactly
-# what the checkpoint was written with:
+# eval_interval 1,000,000 is above exit_interval 894,000, so
+# iteration % eval_interval == 0 never matches and no validation runs.
+# eval_iters is raised to keep the VALID-split dataset size exactly what the
+# checkpoint was written with:
 #   num_samples = (train_iters // eval_interval + 1) * eval_iters * GBS
-#               = (894000 // 600000 + 1) * 450 * 4096 = 3,686,400
+#               = (894000 // 1000000 + 1) * 900 * 4096 = 3,686,400
 # The valid index cache key includes num_samples (plus split/seed/tokenizer), so
 # the valid dataset is a cache HIT and nothing is rebuilt.
-# The eval gate is iteration % eval_interval == 0: after 600,000 the next
-# boundary is 1,200,000, beyond exit_interval 894,000, so no validation runs.
 # On resume, consumed_valid_samples is restored from the checkpoint args
 # (2,826,240 < 3,686,400), so the valid sampler assertion holds.
 #
@@ -31,5 +31,5 @@ defaults:
 
 backend:
   megatron:
-    eval_interval: 600000
-    eval_iters: 450
+    eval_interval: 1000000
+    eval_iters: 900
