@@ -57,6 +57,7 @@ from ...traces.synth.common import Usage, check_assistant, conv_row, lang_name, 
 from .. import seeds
 from ..record import DropReason
 from . import BaseGenerator, GeneratorConfig
+from ..usernoise import merge_meta, noise_user_text
 from .behaviour import new_record, run_native
 
 # --------------------------------------------------------------------------- question kinds
@@ -540,8 +541,22 @@ class RcGenerator(BaseGenerator):
             first = rng.choice(LAYOUTS).format(intro=intro, context=cx.text, q=qs[0]["question"])
         local: list[list[str]] = []
         quotes_meta: list[dict] = []
+        noise_meta = None
+        sent_q = []
         for i, q in enumerate(qs):
-            msgs.append(message("user", first if i == 0 else q["question"]))
+            # generation-time typo noise (task user_noise) on the QUESTION only: the context and the intro stay
+            # verbatim (quotes are checked against them); the blind check / verdict see the clean question
+            sq, nm = noise_user_text(getattr(ctx, "user_noise", None), q["question"], key=iid, lang=lang, turn=i)
+            noise_meta = merge_meta(noise_meta, nm)
+            sent_q.append(sq)
+        if use_system:
+            first = intro + "\n\n" + sent_q[0]
+        else:
+            if sent_q[0] != qs[0]["question"]:                 # the question's LAST occurrence (not inside the text)
+                head, sep, tail = first.rpartition(qs[0]["question"])
+                first = head + sent_q[0] + tail if sep else first
+        for i, q in enumerate(qs):
+            msgs.append(message("user", first if i == 0 else sent_q[i]))
             key = (iid, "answer", i)
             log.append(ctx.teacher.seed("assistant", *key))
             rep = await ctx.teacher.ask([{"role": m["role"], "content": m["content"]} for m in msgs], think=think,
@@ -583,6 +598,9 @@ class RcGenerator(BaseGenerator):
                        unanswerable_turns=n_un, outside=outside,
                        sources=[{k: u2.get(k) for k in ("id", "url", "title", "source", "licence")}
                                 for u2 in _units(it)])
+        if noise_meta:
+            row["meta"]["user_noise"] = noise_meta
+            meta["user_noise"] = {k: v for k, v in noise_meta.items() if k not in ("clean", "sent")}
         checks = {"rc_turns_kept": keep / max(1, len(qs)), "rc_unanswerable_share": n_un / max(1, keep)}
         meta.update(unanswerable_kept=n_un, answerable_kept=keep - n_un)
         return new_record(ctx, gen, iid, [row], [], u, checks=checks, **meta)

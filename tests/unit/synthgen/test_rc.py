@@ -221,3 +221,21 @@ def test_longdoc_tasks(tmp_path, fake_server):
                 {"class_name": "LongDocGenerator", "tasks": {"unanswerable": 1.0}, "n_questions": [3]}, kind="multi")
     assert recs and all(r["meta"]["task"] == "unanswerable" for r in recs)
     assert sum(r["keep"] for r in recs) >= 4
+
+
+def test_rc_user_noise_on_questions_only(tmp_path, fake_server):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    _srv, url = fake_server(rc_policy())
+    cc = write_client_config(tmp_path / "client.yaml", url)
+    plan = sp.plan_from_dict({"seed": 3, "out_root": str(tmp_path / "out"), "client_config": str(cc),
+                              "sources": {"s": {"class_name": "JsonlSource", "paths": [str(_items(tmp_path, 6))]}},
+                              "tasks": [{"name": "t", "category": "rc", "part": "P", "source": "s", "target": 6,
+                                         "export": False, "user_noise": {"enabled": True, "share": 1.0},
+                                         "generator": {"teacher": "fake", "class_name": "RcGenerator",
+                                                       "unanswerable_frac": 0.0, "n_questions": [3]}}]})
+    recs = sp.run_task(plan, plan.tasks[0], n=6, concurrency=3)
+    noised = [r for r in recs if r["keep"] and r["rows"][0]["meta"].get("user_noise")]
+    assert noised
+    for r in noised:
+        first = r["rows"][0]["messages"][0]["content"]
+        assert TEXT in first                                   # the context is untouched
