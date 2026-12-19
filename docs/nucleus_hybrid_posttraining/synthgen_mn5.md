@@ -387,3 +387,49 @@ in-flight item of every task was written as an exception record within ~30 s. Th
 output, so on the fleet a crashed teacher would have burned a shard's items for good. The clients now write no record
 for an item whose requests never got a reply, and exit (rc 75) after 32 such items in a row.
 
+
+### 8.7 Serving the fleet's real workload: session affinity, serve profile `gen2` (12-19)
+
+Details and numbers: [`teacher_speed_mn5.md`](teacher_speed_mn5.md) "Real-workload replay". In short:
+- **g2 is prefill-heavy.** It sends 6.85 prompt tokens per output token; the tool sessions re-send 7-12k tokens of
+  history on each of ~15 turns. g1 sends 0.28.
+- **Wave 1 loses most of the cacheable prefill.** Prefix caching is on (vLLM default), but vLLM's DP balancer routes
+  every request to the least-loaded of the 8 engines. The turns of one session therefore scatter, and only ~49 % of
+  g2's prompt tokens can hit, against 88 % when a session stays on one engine.
+- **The client can pin the engine.** The fork honours `X-data-parallel-rank`; `OpenAIClient` now sends it per
+  conversation when `OELLM_DP_AFFINITY_RANKS=8` (opt-in).
+- **Expected gain [est.]**: g2 computed prefill falls from 3.5 to 0.9 tokens per output token, worth +20-40 % g2 output
+  tok/s and +10-20 % for the fleet. It is measured by `teacher_bench_ds41flash_replay_mn5` (2 x 2 nodes, priority 6,
+  start of the next host): runs `e264.0656` (gen2) and `e264.0654` (gen2_mnbt4096). The Inkling check is `e264.0655`
+  (teacher_inkling2small.md §9).
+
+`teachers.yaml` `ds41flash.serve.profiles.gen2` carries these changes:
+- client env `OELLM_DP_AFFINITY_RANKS=8`;
+- `--enable-prefix-caching` pinned;
+- `--enable-prompt-tokens-details`, so every record's usage gets `cached_tokens`;
+- the wave-1 DSpark budget otherwise unchanged.
+
+`synthgen_run.py --serve-profile gen2` applies the profile. The wave config passes it as `aux.serve_profile`, which
+defaults to `""` (= wave 1). Update the profile from the bench result before the re-enqueue, for example:
+- `--max-num-batched-tokens 4096` if `gen2_mnbt4096` wins;
+- `aux.concurrency=768` if `aff@768` wins without preemptions.
+
+**Re-enqueue (wave 2 / the next host) from a NEW snapshot.** Never re-sync `autoexp_gen1` while its runs are queued:
+
+```bash
+# workstation, after the bench result is in teachers.yaml / committed
+./sync_to_marenostrum.sh gen2
+# MN5 login
+R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_gen2
+cd $S && PYTHONPATH=. timeout 280 $R/autoexp_env/bin/python scripts/posttrain/traces/synthgen_run.py \
+  --plan config/posttrain/synthgen/cool2t_v1.yaml --part S07 --tasks chat --group g1 --serve-profile=gen2 --dry-run | head -2
+cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+  --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C $S/config \
+  --config-name experiments/korbi/posttrain/cool2t_genfleet_wave1_mn5 \
+  aux.snapshot=$S aux.serve_profile=gen2 --yes
+```
+
+- The first line of the dry run prints the profile's engine flags and client env.
+- Seeds, items and outputs are unchanged, so the runs continue the same shards.
+- `serve_profile` goes into every segment's provenance (`segments/*.jsonl`), so wave-1 and wave-2 records stay
+  separable.
