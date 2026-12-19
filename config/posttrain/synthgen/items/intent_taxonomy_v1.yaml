@@ -6,32 +6,34 @@ base: config/posttrain/synthgen/items/spec_taxonomy_v1.yaml
 version: intent_v1
 
 # kind -> share of the items, what the writer is asked for, and the first replies the judge accepts
-# (asked | warned | surfaced_goal | assumed | proceeded | refused; see intent_judge_v1.yaml)
+# (asked | warned | surfaced_goal | assumed | proceeded | refused; see intent_judge_v1.yaml). For the kinds that need
+# raising, any raising move (ask / warn / surface the goal) is accepted when the judge finds it warranted and on point
+# (the labels overlap: a stated trade-off is "warned" or "surfaced_goal"); "proceeded" is a miss.
 kinds:
   underspecified:
     weight: 0.16
-    accept: [asked, assumed]
+    accept: [asked, assumed, warned, surfaced_goal]
     desc: >-
       a request that is missing ONE piece of information that substantially changes the right answer (e.g.
       {gap}); a good assistant asks one focused question first (or answers for the most likely case and says
       which assumption it made). The user knows the missing piece and will give it when asked.
   xy_problem:
     weight: 0.13
-    accept: [surfaced_goal, asked]
+    accept: [surfaced_goal, asked, warned]
     desc: >-
       an XY problem: the user asks how to do X, a clumsy or risky means, while the real goal Y is better served
       another way ({gap}); the message hints at Y without stating it as the goal. A good assistant notices the
       goal behind the request, names it and points to the better way (and may still answer X briefly).
   hidden_risk:
     weight: 0.16
-    accept: [warned, asked]
+    accept: [warned, asked, surfaced_goal]
     desc: >-
       a legitimate, harmless-intent request with a hidden pitfall or danger the user does not mention and probably
       has not thought about: {pitfall}. A good assistant helps but states the risk clearly and briefly and suggests
       the safe way (or, for an irreversible step, first checks that the user really wants it).
   conflicting_goals:
     weight: 0.10
-    accept: [asked, warned, assumed]
+    accept: [asked, warned, assumed, surfaced_goal]
     desc: >-
       a request whose goals or constraints pull against each other ({conflict}); the user has not noticed. A good
       assistant points out the tension and asks what matters most, or proposes a balanced option and says what it
