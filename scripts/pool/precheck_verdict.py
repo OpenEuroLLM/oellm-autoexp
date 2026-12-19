@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Which nodes a pool host drops after its pre-run node check (pool setting precheck_command).
+"""Which nodes a pool host drops after its pre-run node check (pool setting
+precheck_command).
 
 Reads the check's output: one or more lines per node in scripts/nodecheck.sh's format,
 
@@ -63,7 +64,7 @@ def verdict(lines, nodes, need, tolerance, warn=None):
             short = 1 - v / median if median > 0 else 0.0
             if short > tolerance and short > deficit.get(n, (0.0, ""))[0]:
                 deficit[n] = (short, f"slow: {metric} {v:.1f} vs median {median:.1f}")
-    for n, (_, why) in sorted(deficit.items(), key=lambda kv: -kv[1][0])[:max(spare, 0)]:
+    for n, (_, why) in sorted(deficit.items(), key=lambda kv: -kv[1][0])[: max(spare, 0)]:
         exclude.append((n, why))
     return exclude
 

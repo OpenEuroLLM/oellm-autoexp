@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Dummy trainer for the segment-end test of the monitor policy (1 node, no GPU, stdlib only).
+"""Dummy trainer for the segment-end test of the monitor policy (1 node, no
+GPU, stdlib only).
 
 Mimics what matters of Megatron's behaviour at the end of a SLURM segment:
   * the log lines the monitor policy reads (`iteration N/M | ...`, `saving checkpoint at iteration N`,
@@ -16,6 +17,7 @@ continue from the signal checkpoint. With `--iters` reached the run prints `[aft
 
   sigterm_dummy_trainer.py --ckpt-dir DIR --iters 600 --tick 1 --save-every 30 --save-seconds 3
 """
+
 import argparse
 import datetime
 import json
@@ -54,7 +56,9 @@ def save(ckpt_dir, it, seconds, tracker=True):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     ap.add_argument("--ckpt-dir", required=True)
     ap.add_argument("--iters", type=int, default=600)
     ap.add_argument("--tick", type=float, default=1.0, help="seconds per iteration")
@@ -74,15 +78,21 @@ def main():
         say(f"loading checkpoint from {a.ckpt_dir} at iteration {start}")
         with open(os.path.join(a.ckpt_dir, f"iter_{start:07d}", "state.json")) as fh:
             st = json.load(fh)
-        say(f"successfully loaded checkpoint from {a.ckpt_dir} [ t 0, p 0 ] at iteration {start} (saved by job {st.get('job')} at {st.get('saved_at')})")
+        say(
+            f"successfully loaded checkpoint from {a.ckpt_dir} [ t 0, p 0 ] at iteration {start} (saved by job {st.get('job')} at {st.get('saved_at')})"
+        )
     else:
         say(f"no checkpoint under {a.ckpt_dir}: starting at iteration 0")
-    say(f"job {os.environ.get('SLURM_JOB_ID')} on {os.uname().nodename}: iterations {start + 1}..{a.iters}, {a.tick}s each, persistent save every {a.save_every}")
+    say(
+        f"job {os.environ.get('SLURM_JOB_ID')} on {os.uname().nodename}: iterations {start + 1}..{a.iters}, {a.tick}s each, persistent save every {a.save_every}"
+    )
     it = start
     while it < a.iters:
         it += 1
         time.sleep(a.tick)
-        say(f"iteration {it:8d}/{a.iters:8d} | consumed samples: {it * 4096:12d} | elapsed time per iteration (ms): {a.tick * 1000:.1f} | lm loss: 1.500000E+00 | grad norm: 0.500")
+        say(
+            f"iteration {it:8d}/{a.iters:8d} | consumed samples: {it * 4096:12d} | elapsed time per iteration (ms): {a.tick * 1000:.1f} | lm loss: 1.500000E+00 | grad norm: 0.500"
+        )
         if _received:
             say("SIGTERM received at the iteration boundary: saving before exit")
             save(a.ckpt_dir, it, a.save_seconds)

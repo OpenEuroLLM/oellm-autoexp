@@ -1,4 +1,5 @@
 """Run inside the pinned BSC training container under torchrun."""
+
 import json
 import os
 from pathlib import Path
@@ -23,8 +24,10 @@ def probe():
     import torch.distributed as dist
     import transformer_engine
     from transformer_engine import pytorch as te
+
     # Import the exact native training module needed by both stages.
     from megatron.training import training
+
     assert callable(training.setup_model_and_optimizer)
 
     local_rank = int(os.environ["LOCAL_RANK"])
@@ -38,13 +41,25 @@ def probe():
         y.float().mean().backward()
         total = torch.ones(1, device="cuda")
         dist.all_reduce(total)
-        if total.item() != dist.get_world_size() or not torch.isfinite(layer.weight.grad).all().item():
+        if (
+            total.item() != dist.get_world_size()
+            or not torch.isfinite(layer.weight.grad).all().item()
+        ):
             raise RuntimeError("FP8 or NCCL runtime probe failed")
         if dist.get_rank() == 0:
-            print(json.dumps({"BSC_B1_RUNTIME": "passed", "world": dist.get_world_size(),
-                              "torch": torch.__version__, "cuda": torch.version.cuda,
-                              "transformer_engine": transformer_engine.__version__,
-                              "device": torch.cuda.get_device_name(local_rank)}), flush=True)
+            print(
+                json.dumps(
+                    {
+                        "BSC_B1_RUNTIME": "passed",
+                        "world": dist.get_world_size(),
+                        "torch": torch.__version__,
+                        "cuda": torch.version.cuda,
+                        "transformer_engine": transformer_engine.__version__,
+                        "device": torch.cuda.get_device_name(local_rank),
+                    }
+                ),
+                flush=True,
+            )
     finally:
         dist.destroy_process_group()
 
@@ -58,8 +73,11 @@ def main():
     if mode not in ("cache", "smoke"):
         raise ValueError(f"Unexpected worker mode: {mode}")
     repo = Path(source)
-    entry = (repo / "submodules/Megatron-LM/pretrain_gpt.py" if mode == "cache"
-             else repo / "annealing/b1_prelude/training.py")
+    entry = (
+        repo / "submodules/Megatron-LM/pretrain_gpt.py"
+        if mode == "cache"
+        else repo / "annealing/b1_prelude/training.py"
+    )
     sys.argv = [str(entry), *json.loads((Path(root) / f"{mode}-argv.json").read_text())]
     runpy.run_path(str(entry), run_name="__main__")
 

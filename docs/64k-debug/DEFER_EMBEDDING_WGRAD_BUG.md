@@ -177,8 +177,8 @@ The intervention resumes from the production run's own persistent
 defer_embedding_wgrad_compute: false
 ```
 
-The local experiment override is
-[`oellm_32b_dense_deferoff_3e-4.yaml`](../../config/experiments/oellm_32b_dense/oellm_32b_dense_deferoff_3e-4.yaml).
+<!-- The local experiment override is
+[`oellm_32b_dense_deferoff_3e-4.yaml`](../../config/experiments/oellm_32b_dense/oellm_32b_dense_deferoff_3e-4.yaml). -->
 The continuation-to-78k override exists in the production checkout used to
 submit the jobs.
 

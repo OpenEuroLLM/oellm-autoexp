@@ -1,4 +1,5 @@
-"""scripts/pool/precheck_verdict.py: which nodes a pool host drops after its pre-run check."""
+"""scripts/pool/precheck_verdict.py: which nodes a pool host drops after its
+pre-run check."""
 
 import importlib.util
 from pathlib import Path

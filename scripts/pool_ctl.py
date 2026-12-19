@@ -300,10 +300,14 @@ def render_hook(ids: set[str], adopt_dir: Path, hold_max_s: int) -> str:
 
 
 def cmd_attach(layout: PoolLayout, args) -> int:
-    """Attach to a RUNNING allocation, as `adopt` does to a queued one but without a hook: the
-    allocation must run nothing that uses its nodes (an idle host of another pool, kept alive with a
-    long idle_exit_s). The monitor starts this pool's supervisor into it as an --overlap step; it
-    stops its runs adopt_stop_margin_s before the allocation's end and never cancels it."""
+    """Attach to a RUNNING allocation, as `adopt` does to a queued one but
+    without a hook: the allocation must run nothing that uses its nodes (an
+    idle host of another pool, kept alive with a long idle_exit_s).
+
+    The monitor starts this pool's supervisor into it as an --overlap
+    step; it stops its runs adopt_stop_margin_s before the allocation's
+    end and never cancels it.
+    """
     import subprocess
 
     jid = str(args.job_id)

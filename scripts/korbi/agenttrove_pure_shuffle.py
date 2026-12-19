@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Continue a run on the decontaminated agenttrove WITHOUT changing its data order.
+"""Continue a run on the decontaminated agenttrove WITHOUT changing its data
+order.
 
 WHY
 ---
@@ -68,12 +69,15 @@ def doc_md5s(prefix):
     lens, off, tok = load_idx(prefix)
     out = np.empty((len(lens), 16), np.uint8)
     for i in range(len(lens)):
-        out[i] = np.frombuffer(hashlib.md5(tok[off[i] : off[i] + lens[i]].tobytes()).digest(), np.uint8)
+        out[i] = np.frombuffer(
+            hashlib.md5(tok[off[i] : off[i] + lens[i]].tobytes()).digest(), np.uint8
+        )
     return out
 
 
 def find_cache_base(cache, cls, split, match):
-    """Hash prefix of the one cache entry of class/split whose description satisfies match()."""
+    """Hash prefix of the one cache entry of class/split whose description
+    satisfies match()."""
     hits = []
     for p in Path(cache).glob(f"*-{cls}-{split}-description.txt"):
         d = json.loads(p.read_text())
@@ -84,7 +88,9 @@ def find_cache_base(cache, cls, split, match):
 
 def blend_base(cache):
     hits = find_cache_base(
-        cache, "BlendedDataset", "train",
+        cache,
+        "BlendedDataset",
+        "train",
         lambda d: any(ORIG in json.dumps(x) for x in d.get("datasets", [])),
     )
     assert len(hits) == 1, f"expected one train blend over agenttrove-0.0, found {hits}"
@@ -93,10 +99,14 @@ def blend_base(cache):
 
 def agent_base(cache, num_samples):
     hits = find_cache_base(
-        cache, "GPTDataset", "train",
+        cache,
+        "GPTDataset",
+        "train",
         lambda d: d.get("dataset_path") == ORIG and d.get("num_samples") == num_samples,
     )
-    assert len(hits) == 1, f"expected one agenttrove train index with {num_samples} samples, found {hits}"
+    assert len(hits) == 1, (
+        f"expected one agenttrove train index with {num_samples} samples, found {hits}"
+    )
     return hits[0]
 
 
@@ -111,8 +121,10 @@ def blend_info(cache):
 
 
 def paths(cache, base):
-    return {a: Path(cache) / f"{base}-{a}"
-            for a in ("description.txt", "document_index.npy", "sample_index.npy", "shuffle_index.npy")}
+    return {
+        a: Path(cache) / f"{base}-{a}"
+        for a in ("description.txt", "document_index.npy", "sample_index.npy", "shuffle_index.npy")
+    }
 
 
 def j0_for_iteration(cache, blend, k, iteration):
@@ -126,7 +138,9 @@ def j0_for_iteration(cache, blend, k, iteration):
         if len(sel):
             count += len(sel)
             last = int(si[a + sel[-1]])
-    assert last == count - 1, f"blend does not draw agenttrove samples in order ({last} vs {count - 1})"
+    assert last == count - 1, (
+        f"blend does not draw agenttrove samples in order ({last} vs {count - 1})"
+    )
     return count
 
 
@@ -172,13 +186,23 @@ def cmd_mask(args):
     bad = (cs[end + 1] - cs[beg]) > 0
     np.save(Path(WORK) / "bad_windows.npy", bad)
     json.dump(
-        {"blend": blend, "dataset_id": k, "num_samples": ns, "gpt_base": base,
-         "windows": int(len(bad)), "bad_windows": int(bad.sum()),
-         "removed_docs": int(len(removed)), "bad_doc_positions": int(bad_pos.sum())},
-        open(Path(WORK) / "mask.json", "w"), indent=2,
+        {
+            "blend": blend,
+            "dataset_id": k,
+            "num_samples": ns,
+            "gpt_base": base,
+            "windows": int(len(bad)),
+            "bad_windows": int(bad.sum()),
+            "removed_docs": int(len(removed)),
+            "bad_doc_positions": int(bad_pos.sum()),
+        },
+        open(Path(WORK) / "mask.json", "w"),
+        indent=2,
     )
-    print(f"[mask] agenttrove train index {base}: {len(bad)} windows, {int(bad.sum())} touch a removed "
-          f"document ({bad.mean():.4%}); blend {blend}, dataset id {k}, num_samples {ns}")
+    print(
+        f"[mask] agenttrove train index {base}: {len(bad)} windows, {int(bad.sum())} touch a removed "
+        f"document ({bad.mean():.4%}); blend {blend}, dataset id {k}, num_samples {ns}"
+    )
 
 
 def filtered(old, bad, j0):
@@ -192,8 +216,10 @@ def filtered(old, bad, j0):
 def cmd_build(args):
     done = Path(NEW_CACHE) / "build.json"
     if done.exists() and not args.force:
-        sys.exit(f"[build] {done} exists (switch at iteration {json.load(open(done))['iteration']}); a run "
-                 "already trains on this index -- rebuilding moves its switch point. --force to override.")
+        sys.exit(
+            f"[build] {done} exists (switch at iteration {json.load(open(done))['iteration']}); a run "
+            "already trains on this index -- rebuilding moves its switch point. --force to override."
+        )
     m = json.load(open(Path(WORK) / "mask.json"))
     bad = np.load(Path(WORK) / "bad_windows.npy")
     j0 = j0_for_iteration(OLD_CACHE, m["blend"], m["dataset_id"], args.iteration)
@@ -209,12 +235,22 @@ def cmd_build(args):
         new_p.unlink()
     os.replace(tmp, new_p)
     json.dump(
-        {"iteration": args.iteration, "gbs": GBS, "j0": int(j0), "kept_clean": int(kept),
-         "dropped_in_tail": int(len(old) - j0 - kept), "file": str(new_p), **m},
-        open(Path(NEW_CACHE) / "build.json", "w"), indent=2,
+        {
+            "iteration": args.iteration,
+            "gbs": GBS,
+            "j0": int(j0),
+            "kept_clean": int(kept),
+            "dropped_in_tail": int(len(old) - j0 - kept),
+            "file": str(new_p),
+            **m,
+        },
+        open(Path(NEW_CACHE) / "build.json", "w"),
+        indent=2,
     )
-    print(f"[build] iteration {args.iteration}: J0 = {j0} agenttrove samples drawn; "
-          f"{len(old) - j0 - kept} windows dropped from the tail; wrote {new_p}")
+    print(
+        f"[build] iteration {args.iteration}: J0 = {j0} agenttrove samples drawn; "
+        f"{len(old) - j0 - kept} windows dropped from the tail; wrote {new_p}"
+    )
 
 
 def cmd_verify(args):
@@ -235,24 +271,44 @@ def cmd_verify(args):
     check(not np_["shuffle_index.npy"].is_symlink(), "new shuffle_index is a real file")
     for a in ("description.txt", "document_index.npy", "sample_index.npy"):
         check(os.path.realpath(np_[a]) == os.path.realpath(op[a]), f"{a} is the old file")
-    check(new.dtype == old.dtype and new.shape == old.shape, f"dtype/shape unchanged {old.dtype} {old.shape}")
-    check(bool(np.array_equal(new[:j0], old[:j0])), f"first {j0} entries (drawn before the switch) identical")
+    check(
+        new.dtype == old.dtype and new.shape == old.shape,
+        f"dtype/shape unchanged {old.dtype} {old.shape}",
+    )
+    check(
+        bool(np.array_equal(new[:j0], old[:j0])),
+        f"first {j0} entries (drawn before the switch) identical",
+    )
     used = m["num_samples"]
     t = np.asarray(new[j0:used])
     check(not bool(bad[t].any()), f"no window touching a removed document among draws {j0}..{used}")
     tail = np.asarray(old[j0:])
-    check(bool(np.array_equal(t, tail[~bad[tail]][: used - j0])), "draws after the switch = old order minus bad windows")
+    check(
+        bool(np.array_equal(t, tail[~bad[tail]][: used - j0])),
+        "draws after the switch = old order minus bad windows",
+    )
     # independent token-level check: decode some windows and look for removed documents by id
     doc = np.load(op["document_index.npy"], mmap_mode="r")
     smp = np.load(op["sample_index.npy"], mmap_mode="r")
-    rs = np.random.default_rng(0).choice(np.arange(j0, used), size=min(20000, used - j0), replace=False)
+    rs = np.random.default_rng(0).choice(
+        np.arange(j0, used), size=min(20000, used - j0), replace=False
+    )
     rem = set(removed.tolist())
-    hit = sum(any(int(doc[i]) in rem for i in range(int(smp[w, 0]), int(smp[w + 1, 0]) + 1)) for w in new[rs])
-    check(hit == 0, f"20000 random draws after the switch, decoded by document ids: {hit} contain a removed doc")
+    hit = sum(
+        any(int(doc[i]) in rem for i in range(int(smp[w, 0]), int(smp[w + 1, 0]) + 1))
+        for w in new[rs]
+    )
+    check(
+        hit == 0,
+        f"20000 random draws after the switch, decoded by document ids: {hit} contain a removed doc",
+    )
     blend = m["blend"]
     for a in ("dataset_index.npy", "dataset_sample_index.npy", "description.txt"):
         f = Path(NEW_CACHE) / f"{blend}-{a}"
-        check(os.path.realpath(f) == os.path.realpath(Path(OLD_CACHE) / f.name), f"blend {a} is the old file")
+        check(
+            os.path.realpath(f) == os.path.realpath(Path(OLD_CACHE) / f.name),
+            f"blend {a} is the old file",
+        )
     zero = [p.name for p in Path(NEW_CACHE).iterdir() if p.is_file() and p.stat().st_size == 0]
     check(not zero, f"no 0-byte files in the cache ({len(zero)})")
     if args.megatron:
@@ -262,8 +318,9 @@ def cmd_verify(args):
 
 
 def megatron_check(m, j0, used, removed):
-    """Through Megatron's own GPTDataset: same cache hash (= cache hit, nothing rebuilt) and the
-    document ids it returns for draws after the switch contain no removed document."""
+    """Through Megatron's own GPTDataset: same cache hash (= cache hit, nothing
+    rebuilt) and the document ids it returns for draws after the switch contain
+    no removed document."""
     from megatron.core.datasets.gpt_dataset import GPTDataset
     from megatron.core.datasets.indexed_dataset import IndexedDataset
 
@@ -285,28 +342,39 @@ def megatron_check(m, j0, used, removed):
     ds.config = _C()
     ds._pad_token_id = -1
     rem = set(removed.tolist())
-    rs = np.random.default_rng(1).choice(np.arange(j0, used), size=min(2000, used - j0), replace=False)
+    rs = np.random.default_rng(1).choice(
+        np.arange(j0, used), size=min(2000, used - j0), replace=False
+    )
     hit = 0
     for j in rs:
         tokens, doc_ids, _ = ds._query_document_sample_shuffle_indices(int(j))
         assert len(tokens) == desc["sequence_length"] + 1
         hit += any(int(d) in rem for d in doc_ids)
     ok = hit == 0
-    print(("  OK   " if ok else "  FAIL ") + f"[megatron] 2000 draws via GPTDataset._query_document_sample_shuffle_indices: {hit} hit a removed doc")
+    print(
+        ("  OK   " if ok else "  FAIL ")
+        + f"[megatron] 2000 draws via GPTDataset._query_document_sample_shuffle_indices: {hit} hit a removed doc"
+    )
     return 0 if ok else 1
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("setup")
     sub.add_parser("mask")
     b = sub.add_parser("build")
-    b.add_argument("--iteration", type=int, required=True, help="iteration of the resume checkpoint")
+    b.add_argument(
+        "--iteration", type=int, required=True, help="iteration of the resume checkpoint"
+    )
     b.add_argument("--force", action="store_true", help="rebuild although build.json exists")
     v = sub.add_parser("verify")
     v.add_argument("--iteration", type=int, required=True)
-    v.add_argument("--megatron", action="store_true", help="also query through Megatron's GPTDataset")
+    v.add_argument(
+        "--megatron", action="store_true", help="also query through Megatron's GPTDataset"
+    )
     args = ap.parse_args()
     {"setup": cmd_setup, "mask": cmd_mask, "build": cmd_build, "verify": cmd_verify}[args.cmd](args)
 

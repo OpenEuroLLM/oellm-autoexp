@@ -21,21 +21,35 @@ import yaml
 
 from oellm_autoexp.monitor.actions import LogEvent, LogEventConfig, RestartActionConfig
 
-POLICY = Path(__file__).resolve().parents[2] / "config" / "job" / "auto_restart_ckptreset_faultscan.yaml"
+POLICY = (
+    Path(__file__).resolve().parents[2] / "config" / "job" / "auto_restart_ckptreset_faultscan.yaml"
+)
 
 # Verbatim shapes from the production logs (slurm-1486215.log etc.) and Megatron. NB the delivery of
 # `--signal=TERM@N` is itself logged as a STEP line (job 1691075, 2026-09-06), never as a JOB line.
-SIGNAL_STEP_LINE = "slurmstepd: error: *** STEP 1691075.0 ON jpbo-008-04 CANCELLED AT 2026-09-06T15:39:18 ***"
+SIGNAL_STEP_LINE = (
+    "slurmstepd: error: *** STEP 1691075.0 ON jpbo-008-04 CANCELLED AT 2026-09-06T15:39:18 ***"
+)
 SCANCEL_JOB_LINE = "srun: forcing job termination\nslurmstepd: error: *** JOB 1486215 ON jpbo-002-01 CANCELLED AT 2026-08-25T08:21:49 ***"
-SCANCEL_STEP_LINE = "slurmstepd: error: *** STEP 1486215.0 ON jpbo-002-01 CANCELLED AT 2026-08-25T08:21:49 ***"
+SCANCEL_STEP_LINE = (
+    "slurmstepd: error: *** STEP 1486215.0 ON jpbo-002-01 CANCELLED AT 2026-08-25T08:21:49 ***"
+)
 TIME_LIMIT_LINE = "slurmstepd: error: *** JOB 1537344 ON jpbo-002-01 CANCELLED AT 2026-08-30T22:59:07 DUE TO TIME LIMIT ***"
-SIGTERM_EXIT_LINE = "[default0]:[exiting program after receiving SIGTERM.] datetime: 2026-09-06 17:57:10 "
-DURATION_EXIT_LINE = "[default0]:[exiting program after 690.0159624854724 minutes] datetime: 2026-08-25 19:54:10 "
+SIGTERM_EXIT_LINE = (
+    "[default0]:[exiting program after receiving SIGTERM.] datetime: 2026-09-06 17:57:10 "
+)
+DURATION_EXIT_LINE = (
+    "[default0]:[exiting program after 690.0159624854724 minutes] datetime: 2026-08-25 19:54:10 "
+)
 
 
 def load_rules():
     cfg = yaml.safe_load(POLICY.read_text())
-    return [e for e in cfg["log_events"] if e.get("pattern") is not None or e.get("pattern_type") in ("inactivity", "progress")]
+    return [
+        e
+        for e in cfg["log_events"]
+        if e.get("pattern") is not None or e.get("pattern_type") in ("inactivity", "progress")
+    ]
 
 
 def rule(name):
@@ -43,16 +57,21 @@ def rule(name):
 
 
 def first_terminal(text):
-    """Name of the first rule (in policy order) whose pattern matches ``text`` and whose action is
-    terminal (Cancel/Finish/Restart), i.e. what _process_log_events returns on this log excerpt."""
+    """Name of the first rule (in policy order) whose pattern matches ``text``
+    and whose action is terminal (Cancel/Finish/Restart), i.e. what
+    _process_log_events returns on this log excerpt."""
     for e in load_rules():
         if e.get("pattern_type") in ("inactivity", "progress"):
             continue
         cls = (e.get("action") or {}).get("class_name")
         if cls not in ("CancelAction", "FinishAction", "RestartAction"):
             continue
-        cfg = LogEventConfig(name=e["name"], pattern=e["pattern"], pattern_type=e.get("pattern_type", "substring"),
-                             action=RestartActionConfig(reason="x"))
+        cfg = LogEventConfig(
+            name=e["name"],
+            pattern=e["pattern"],
+            pattern_type=e.get("pattern_type", "substring"),
+            action=RestartActionConfig(reason="x"),
+        )
         if LogEvent(cfg).check_triggers(text):
             return e["name"]
     return None
@@ -60,8 +79,21 @@ def first_terminal(text):
 
 def test_rules_present_in_the_right_order():
     names = [e["name"] for e in load_rules()]
-    i = {n: names.index(n) for n in ("operator_cancel", "sigterm_rollover", "time_limit_rollover", "exit_duration_rollover")}
-    assert i["operator_cancel"] < i["sigterm_rollover"] < i["time_limit_rollover"] < i["exit_duration_rollover"]
+    i = {
+        n: names.index(n)
+        for n in (
+            "operator_cancel",
+            "sigterm_rollover",
+            "time_limit_rollover",
+            "exit_duration_rollover",
+        )
+    }
+    assert (
+        i["operator_cancel"]
+        < i["sigterm_rollover"]
+        < i["time_limit_rollover"]
+        < i["exit_duration_rollover"]
+    )
     assert rule("operator_cancel")["action"]["class_name"] == "CancelAction"
     assert rule("sigterm_rollover")["action"]["class_name"] == "RestartAction"
     assert rule("time_limit_rollover")["action"]["class_name"] == "RestartAction"
@@ -71,8 +103,12 @@ def test_rules_present_in_the_right_order():
 def test_operator_cancel_pattern():
     pat = rule("operator_cancel")["pattern"]
     assert re.search(pat, SCANCEL_JOB_LINE)
-    assert re.search(pat, TIME_LIMIT_LINE) is None, "the wall-limit line must not read as an operator cancel"
-    assert re.search(pat, SCANCEL_STEP_LINE) is None, "only the JOB line is needed; STEP lines follow it"
+    assert re.search(pat, TIME_LIMIT_LINE) is None, (
+        "the wall-limit line must not read as an operator cancel"
+    )
+    assert re.search(pat, SCANCEL_STEP_LINE) is None, (
+        "only the JOB line is needed; STEP lines follow it"
+    )
 
 
 def test_time_limit_pattern():

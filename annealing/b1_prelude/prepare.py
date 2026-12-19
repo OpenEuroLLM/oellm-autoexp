@@ -1,4 +1,5 @@
 """Render a standalone B1 annealing arm in an isolated run directory."""
+
 import argparse
 import hashlib
 import json
@@ -21,7 +22,8 @@ TOKENS_PER_UPDATE = 4096 * 4096
 def checkpoint_files(seed):
     metadata = seed / ".metadata"
     shards = {
-        value for _, value, _ in pickletools.genops(metadata.read_bytes())
+        value
+        for _, value, _ in pickletools.genops(metadata.read_bytes())
         if isinstance(value, str) and value.endswith(".distcp")
     }
     if not shards:
@@ -60,15 +62,27 @@ def capped_events(job, root, limit):
                 continue
             conditions = [
                 {"class_name": "MaxAttemptsCondition", "max_attempts": limit},
-                {"class_name": "NotCondition", "condition": {
-                    "class_name": "FileExistsCondition", "path": str(root / "STOP"),
-                }},
+                {
+                    "class_name": "NotCondition",
+                    "condition": {
+                        "class_name": "FileExistsCondition",
+                        "path": str(root / "STOP"),
+                    },
+                },
             ]
             if event.get("condition"):
                 conditions.append(event["condition"])
-            conditions.append({"class_name": "CommandCondition", "command": [
-                sys.executable, str(Path(__file__).resolve()), "--check-resume", str(root),
-            ]})
+            conditions.append(
+                {
+                    "class_name": "CommandCondition",
+                    "command": [
+                        sys.executable,
+                        str(Path(__file__).resolve()),
+                        "--check-resume",
+                        str(root),
+                    ],
+                }
+            )
             event["condition"] = {"class_name": "AndCondition", "conditions": conditions}
 
 
@@ -132,67 +146,109 @@ def prepare(args):
     if args.smoke:
         smoke_end = start + 3
         megatron.update(
-            phase_transition_iterations=f"{start},{smoke_end}" if smoke_end < endpoint else str(start),
+            phase_transition_iterations=f"{start},{smoke_end}"
+            if smoke_end < endpoint
+            else str(start),
             exit_interval=smoke_end,
-            save=None, non_persistent_save_interval=None, exit_signal_handler=False,
-            eval_iters=1, eval_global_batch_size=16, eval_micro_batch_size=1,
-            log_interval=1, diagnostics_interval=100,
-            wgrad_deferral_limit=2, ddp_bucket_size=128000000,
+            save=None,
+            non_persistent_save_interval=None,
+            exit_signal_handler=False,
+            eval_iters=1,
+            eval_global_batch_size=16,
+            eval_micro_batch_size=1,
+            log_interval=1,
+            diagnostics_interval=100,
+            wgrad_deferral_limit=2,
+            ddp_bucket_size=128000000,
         )
     override = {
         "defaults": ["/" + MODEL_CONFIG, "_self_"],
         "aux": {"run_root": str(root)},
         "job": job,
         "backend": {
-            "aux": {"active_nodes": args.nodes}, "megatron": megatron,
+            "aux": {"active_nodes": args.nodes},
+            "megatron": megatron,
             "launcher_script": str(PACKAGE / "training.py"),
         },
         "slurm": {
             "template_path": str(root / "config/annealing_lock.sbatch"),
-            "sbatch": {"time": "00:10:00" if args.smoke else args.walltime,
-                       "account": args.account, "signal": None if args.smoke else "B:USR1@240"},
+            "sbatch": {
+                "time": "00:10:00" if args.smoke else args.walltime,
+                "account": args.account,
+                "signal": None if args.smoke else "B:USR1@240",
+            },
             "env": {"HF_HOME": str(root / "hf-cache")},
         },
     }
     # Preserve the complete production relay/mount/GPU contract, adding only
     # a shared cache-writer lease around the allocation's existing launcher.
-    template = (REPO / 'templates/jupiter_relay.sbatch').read_text()
-    marker = 'module purge\n'
+    template = (REPO / "templates/jupiter_relay.sbatch").read_text()
+    marker = "module purge\n"
     if template.count(marker) != 1:
-        raise ValueError('Unknown production relay template')
-    lock = 'exec 8>' + shlex.quote(str(cache / '.writer.lock')) + '\nflock -n 8 || exit 75\n'
-    (root / 'config/annealing_lock.sbatch').write_text(template.replace(marker, lock + marker))
+        raise ValueError("Unknown production relay template")
+    lock = "exec 8>" + shlex.quote(str(cache / ".writer.lock")) + "\nflock -n 8 || exit 75\n"
+    (root / "config/annealing_lock.sbatch").write_text(template.replace(marker, lock + marker))
     config = root / "config/annealing_arm.yaml"
     OmegaConf.save(override, config)
     argv = [
-        sys.executable, str(REPO / "scripts/run_autoexp.py"), "--config-dir", str(root / "config"),
-        "--config-name", "annealing_arm", "--monitor-state-dir", str(root / "monitor"),
+        sys.executable,
+        str(REPO / "scripts/run_autoexp.py"),
+        "--config-dir",
+        str(root / "config"),
+        "--config-name",
+        "annealing_arm",
+        "--monitor-state-dir",
+        str(root / "monitor"),
     ]
     if args.smoke:
         argv.append("--no-monitor")
     script = root / "launch.sh"
-    preflight = shlex.join([sys.executable, str(Path(__file__).resolve()), "--check-resume", str(root)])
-    cache_check = shlex.join([sys.executable, str(PACKAGE / 'cache.py'), 'check', '--root', str(root)])
-    script.write_text("#!/bin/bash\nset -euo pipefail\ncd " + shlex.quote(str(REPO)) +
-                      "\nexport PYTHONPATH=" + shlex.quote(str(REPO)) +
-                      "\n" + preflight +
-                      "\nexec 9>" + shlex.quote(str(root / "launch.lock")) +
-                      "\nflock -n 9" +
-                      "\nif [[ ${1:-} != --dry-run && -d " + shlex.quote(str(root / "monitor")) +
-                      " ]]; then echo 'Use the existing monitor session for this run' >&2; exit 1; fi" +
-                      "\nif [[ ${1:-} != --dry-run ]]; then " + cache_check + "; fi" +
-                      "\nexec " + shlex.join(argv) + ' "$@"\n')
+    preflight = shlex.join(
+        [sys.executable, str(Path(__file__).resolve()), "--check-resume", str(root)]
+    )
+    cache_check = shlex.join(
+        [sys.executable, str(PACKAGE / "cache.py"), "check", "--root", str(root)]
+    )
+    script.write_text(
+        "#!/bin/bash\nset -euo pipefail\ncd "
+        + shlex.quote(str(REPO))
+        + "\nexport PYTHONPATH="
+        + shlex.quote(str(REPO))
+        + "\n"
+        + preflight
+        + "\nexec 9>"
+        + shlex.quote(str(root / "launch.lock"))
+        + "\nflock -n 9"
+        + "\nif [[ ${1:-} != --dry-run && -d "
+        + shlex.quote(str(root / "monitor"))
+        + " ]]; then echo 'Use the existing monitor session for this run' >&2; exit 1; fi"
+        + "\nif [[ ${1:-} != --dry-run ]]; then "
+        + cache_check
+        + "; fi"
+        + "\nexec "
+        + shlex.join(argv)
+        + ' "$@"\n'
+    )
     script.chmod(0o755)
     receipt = {
-        "seed": str(seed), "seed_shards": shards, "seed_iteration": start,
+        "seed": str(seed),
+        "seed_shards": shards,
+        "seed_iteration": start,
         "seed_metadata_sha256": hashlib.sha256((seed / ".metadata").read_bytes()).hexdigest(),
-        "mix": args.mix, "datamix_sha256": hashlib.sha256(source_mix.read_bytes()).hexdigest(),
-        "requested_tokens": args.tokens, "updates": updates, "actual_tokens": updates * TOKENS_PER_UPDATE,
-        "endpoint": endpoint, "smoke": args.smoke, "nodes": args.nodes,
+        "mix": args.mix,
+        "datamix_sha256": hashlib.sha256(source_mix.read_bytes()).hexdigest(),
+        "requested_tokens": args.tokens,
+        "updates": updates,
+        "actual_tokens": updates * TOKENS_PER_UPDATE,
+        "endpoint": endpoint,
+        "smoke": args.smoke,
+        "nodes": args.nodes,
         "maximum_allocations": 1 if args.smoke else args.attempts,
         "allocation_walltime": "00:10:00" if args.smoke else args.walltime,
         "fork_validation_cursor": "reset_on_seed_restore",
-        "source": subprocess.check_output(["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True).strip(),
+        "source": subprocess.check_output(
+            ["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True
+        ).strip(),
     }
     (root / "recipe.json").write_text(json.dumps(receipt, indent=2) + "\n")
     subprocess.run([str(script), "--dry-run"], check=True)
@@ -212,5 +268,9 @@ if __name__ == "__main__":
     parser.add_argument("--walltime", default="12:00:00")
     parser.add_argument("--account", default="e-ext-2025e02-108")
     parser.add_argument("--smoke", action="store_true")
-    parser.add_argument("--cache", type=Path, help="Reuse a compatible cache; exact coverage is verified before launch")
+    parser.add_argument(
+        "--cache",
+        type=Path,
+        help="Reuse a compatible cache; exact coverage is verified before launch",
+    )
     prepare(parser.parse_args())

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Audit BSC data and prepare the two bounded B1 annealing validations."""
+
 import argparse
 import fcntl
 import hashlib
@@ -25,7 +26,10 @@ def digest(path):
 
 
 def probe(prefix):
-    with Path(str(prefix) + ".idx").open("rb") as index, Path(str(prefix) + ".bin").open("rb") as binary:
+    with (
+        Path(str(prefix) + ".idx").open("rb") as index,
+        Path(str(prefix) + ".bin").open("rb") as binary,
+    ):
         binary.read(1)
         return [
             Path(index.name).stat().st_size,
@@ -59,7 +63,9 @@ def audit(expected, roots):
         "scope": "Both files open, sizes and first 256 index bytes match. Payload identity is separate.",
         "matches": matches,
         "required": len(prefixes),
-        "missing_bytes": sum(sum(v["expected"][:2]) for k, v in prefixes.items() if k not in matches),
+        "missing_bytes": sum(
+            sum(v["expected"][:2]) for k, v in prefixes.items() if k not in matches
+        ),
         "prefixes": prefixes,
     }
 
@@ -68,7 +74,11 @@ def remap(text, reference_root, matches):
     fields = shlex.split(text)
     if not fields or len(fields) % 2:
         raise ValueError("Invalid weight/prefix pairs")
-    roots = [Path(reference_root)] if isinstance(reference_root, str) else list(map(Path, reference_root))
+    roots = (
+        [Path(reference_root)]
+        if isinstance(reference_root, str)
+        else list(map(Path, reference_root))
+    )
     rows, seen = [], set()
     for weight, prefix in zip(fields[::2], fields[1::2]):
         if not Decimal(weight).is_finite() or Decimal(weight) <= 0:
@@ -132,10 +142,16 @@ def batch(run, source, image, mode, nodes):
     if mode == "smoke":
         qos, time, workers = smoke_qos(nodes), "00:10:00", 4
     elif mode in ("cache", "probe") and nodes == 1:
-        qos, time, workers = "acc_debug", ("00:30:00" if mode == "cache" else "00:05:00"), (1 if mode == "cache" else 4)
+        qos, time, workers = (
+            "acc_debug",
+            ("00:30:00" if mode == "cache" else "00:05:00"),
+            (1 if mode == "cache" else 4),
+        )
     else:
         raise ValueError("Invalid ACC stage")
-    if not all(p.is_absolute() and re.fullmatch(r"[A-Za-z0-9_./+-]+", str(p)) for p in (run, source, image)):
+    if not all(
+        p.is_absolute() and re.fullmatch(r"[A-Za-z0-9_./+-]+", str(p)) for p in (run, source, image)
+    ):
         raise ValueError("Use absolute shell-safe run, source and image paths")
     lock = "" if mode == "probe" else f"exec 9>{run}/cache/.writer.lock\nflock -n 9\n"
     return f"""#!/bin/bash
@@ -169,7 +185,11 @@ def load_upstream(source, name):
 
 
 def submit_probe(runtime, source, image):
-    if (runtime / "STOP").exists() or (runtime / "probe.intent").exists() or (runtime / "probe.job").exists():
+    if (
+        (runtime / "STOP").exists()
+        or (runtime / "probe.intent").exists()
+        or (runtime / "probe.job").exists()
+    ):
         raise ValueError("The runtime is stopped or already has a probe intent")
     for name in ("bsc_b1_annealing_node.sh", "bsc_b1_annealing_worker.py"):
         source_file = Path(__file__).with_name(name)
@@ -187,7 +207,11 @@ def submit_probe(runtime, source, image):
     subprocess.run(["sbatch", "--test-only", str(script)], check=True)
     with (runtime / "probe.intent").open("x") as stream:
         json.dump({"script": str(script), "sha256": digest(script)}, stream)
-    job = subprocess.check_output(["sbatch", "--parsable", str(script)], text=True).strip().split(";")[0]
+    job = (
+        subprocess.check_output(["sbatch", "--parsable", str(script)], text=True)
+        .strip()
+        .split(";")[0]
+    )
     if not job.isdecimal():
         raise ValueError("Uncertain probe submission, reconcile the retained intent")
     (runtime / "probe.job").write_text(job + "\n")
@@ -217,8 +241,10 @@ def prepare(root, bundle, inventory, source, image, seed, nodes):
         if digest(bundle / name) != sha:
             raise ValueError(f"Input bundle file changed: {name}")
     image_stat = image.stat()
-    mixes = {arm: remap((bundle / f"{arm}.txt").read_text(), config["jupiter_flag_roots"], mappings)
-             for arm in ("dominant1", "dominant2")}
+    mixes = {
+        arm: remap((bundle / f"{arm}.txt").read_text(), config["jupiter_flag_roots"], mappings)
+        for arm in ("dominant1", "dominant2")
+    }
     root.mkdir(mode=0o700, parents=False, exist_ok=False)
     for arm in ("dominant1", "dominant2"):
         run = root / arm
@@ -232,48 +258,111 @@ def prepare(root, bundle, inventory, source, image, seed, nodes):
         (permanent / seed.name).symlink_to(seed)
         (permanent / "latest_checkpointed_iteration.txt").write_text("416000\n")
         remove = {"--wandb-entity", "--wandb-exp-name", "--wandb-project", "--wandb-save-dir"}
-        common = {"--data-args-path": datamix, "--data-cache-path": cache, "--tokenizer-model": config["tokenizer"]}
+        common = {
+            "--data-args-path": datamix,
+            "--data-cache-path": cache,
+            "--tokenizer-model": config["tokenizer"],
+        }
         for mode in ("cache", "smoke"):
             replacements = dict(common)
             if mode == "smoke":
-                replacements.update({"--load": permanent, "--tensorboard-dir": run / "tensorboard",
-                    "--non-persistent-global-ckpt-dir": run / "training_ckpts/checkpoints_rolling",
-                    "--distributed-timeout-minutes": 8})
+                replacements.update(
+                    {
+                        "--load": permanent,
+                        "--tensorboard-dir": run / "tensorboard",
+                        "--non-persistent-global-ckpt-dir": run
+                        / "training_ckpts/checkpoints_rolling",
+                        "--distributed-timeout-minutes": 8,
+                    }
+                )
             else:
                 replacements["--distributed-timeout-minutes"] = 20
             # BSC H100 nodes in this image cannot initialize TE CUDA multicast.
             switches = {"--tp-comm-overlap"} if mode == "smoke" else ()
-            write(run / f"{mode}-argv.json", bind_arguments(vectors[mode]["argv"], replacements, remove, switches))
+            write(
+                run / f"{mode}-argv.json",
+                bind_arguments(vectors[mode]["argv"], replacements, remove, switches),
+            )
             path = run / f"{mode}.sbatch"
             path.write_text(batch(run, source, image, mode, nodes if mode == "smoke" else 1))
             subprocess.run(["bash", "-n", str(path)], check=True)
         settings = config["cache_target"]
-        write(run / "cache-settings.json", {"target": dict(settings, data_args_path=str(datamix),
-              data_cache_path=str(cache), tokenizer_model=config["tokenizer"]), "samples": config["cache_samples"]})
+        write(
+            run / "cache-settings.json",
+            {
+                "target": dict(
+                    settings,
+                    data_args_path=str(datamix),
+                    data_cache_path=str(cache),
+                    tokenizer_model=config["tokenizer"],
+                ),
+                "samples": config["cache_samples"],
+            },
+        )
         for filename in ("bsc_b1_annealing_node.sh", "bsc_b1_annealing_worker.py"):
             shutil.copyfile(Path(__file__).with_name(filename), run / filename)
-        files = ["cache.sbatch", "smoke.sbatch", "cache-argv.json", "smoke-argv.json", "cache-settings.json",
-                 "datamix.txt", "bsc_b1_annealing_node.sh", "bsc_b1_annealing_worker.py"]
-        write(run / "recipe.json", {"seed": str(seed), "seed_iteration": 416000, "endpoint": 417193,
-            "seed_metadata_sha256": config["seed_metadata_sha256"], "source": str(source),
-            "source_revision": config["autoexp"], "megatron_revision": config["megatron"],
-            "image": str(image), "image_bytes": image_stat.st_size, "image_mtime_ns": image_stat.st_mtime_ns,
-            "tokenizer": config["tokenizer"], "tokenizer_files": config["tokenizer_files"],
-            "smoke_nodes": nodes, "smoke_seconds": 600, "cache_seconds": 1800, "mix": arm,
-            "pins": {x: digest(run / x) for x in files}})
+        files = [
+            "cache.sbatch",
+            "smoke.sbatch",
+            "cache-argv.json",
+            "smoke-argv.json",
+            "cache-settings.json",
+            "datamix.txt",
+            "bsc_b1_annealing_node.sh",
+            "bsc_b1_annealing_worker.py",
+        ]
+        write(
+            run / "recipe.json",
+            {
+                "seed": str(seed),
+                "seed_iteration": 416000,
+                "endpoint": 417193,
+                "seed_metadata_sha256": config["seed_metadata_sha256"],
+                "source": str(source),
+                "source_revision": config["autoexp"],
+                "megatron_revision": config["megatron"],
+                "image": str(image),
+                "image_bytes": image_stat.st_size,
+                "image_mtime_ns": image_stat.st_mtime_ns,
+                "tokenizer": config["tokenizer"],
+                "tokenizer_files": config["tokenizer_files"],
+                "smoke_nodes": nodes,
+                "smoke_seconds": 600,
+                "cache_seconds": 1800,
+                "mix": arm,
+                "pins": {x: digest(run / x) for x in files},
+            },
+        )
 
 
 def accounting(job):
     if not re.fullmatch(r"[0-9]+", job):
         raise ValueError("Invalid accounting job ID")
-    log = subprocess.check_output(["sacct", "-X", "-nP", "-j", job,
-        "-o", "JobIDRaw,State,ExitCode,ElapsedRaw,AllocNodes,AllocTRES,TimelimitRaw"], text=True)
+    log = subprocess.check_output(
+        [
+            "sacct",
+            "-X",
+            "-nP",
+            "-j",
+            job,
+            "-o",
+            "JobIDRaw,State,ExitCode,ElapsedRaw,AllocNodes,AllocTRES,TimelimitRaw",
+        ],
+        text=True,
+    )
     for line in log.splitlines():
         fields = line.rstrip("|").split("|")
         if len(fields) == 7 and fields[0] == job:
             _, state, code, elapsed, nodes, tres, limit = fields
-            return dict(job=job, state=state, exit_code=code, seconds=int(elapsed),
-                        nodes=int(nodes), tres=tres, limit_minutes=int(limit))
+            return dict(
+                job=job,
+                state=state,
+                exit_code=code,
+                seconds=int(elapsed),
+                nodes=int(nodes),
+                tres=tres,
+                limit_minutes=int(limit),
+            )
     return {"job": job, "state": "UNKNOWN"}
 
 
@@ -305,7 +394,9 @@ def result(run, mode):
         if not re.search(r"exiting program at iteration\s+1\b", log):
             raise ValueError("Cache job lacks one-update completion evidence")
         output = subprocess.check_output(
-            [sys.executable, str(source / "scripts/check_data_cache.py"), str(run / "cache")], text=True)
+            [sys.executable, str(source / "scripts/check_data_cache.py"), str(run / "cache")],
+            text=True,
+        )
         proof = load_upstream(source, "cache").coverage(run, read(run / "cache-settings.json"))
         row.update(cache_coverage=proof, checker=output)
     else:
@@ -317,7 +408,9 @@ def result(run, mode):
 
 def reuse_cache(run, prior):
     """Bind a fresh arm to an identical cache from a completed preparation."""
-    stage_files = (f"{mode}-{kind}.json" for mode in ("cache", "smoke") for kind in ("intent", "submitted"))
+    stage_files = (
+        f"{mode}-{kind}.json" for mode in ("cache", "smoke") for kind in ("intent", "submitted")
+    )
     if any((run / name).exists() for name in stage_files):
         raise ValueError("The new arm already has a submission intent or receipt")
     current, original = (read(arm / "recipe.json") for arm in (run, prior))
@@ -356,8 +449,10 @@ def admission(run, nodes):
     if nodes not in (128, 256):
         raise ValueError("Choose 128 or 256 nodes for large-node admission checks")
     check_pins(run, read(run / "recipe.json"))
-    subprocess.run(["sbatch", "--test-only", f"--nodes={nodes}", "--qos=acc_xehpc",
-                    str(run / "smoke.sbatch")], check=True)
+    subprocess.run(
+        ["sbatch", "--test-only", f"--nodes={nodes}", "--qos=acc_xehpc", str(run / "smoke.sbatch")],
+        check=True,
+    )
 
 
 def submit(run, mode, dry_run=False):
@@ -371,7 +466,10 @@ def submit(run, mode, dry_run=False):
             raise ValueError("Smoke awaits completed and verified cache preparation")
         seed = Path(recipe["seed"])
         marker = read(seed / ".hpc-transfer-verified.json")
-        if marker.get("result", {}).get("sha256_verified") is not True or digest(seed / ".metadata") != recipe["seed_metadata_sha256"]:
+        if (
+            marker.get("result", {}).get("sha256_verified") is not True
+            or digest(seed / ".metadata") != recipe["seed_metadata_sha256"]
+        ):
             raise ValueError("Smoke awaits the SHA-verified B1 checkpoint")
         write(run / "cache-proof.json", cache)
     script = run / f"{mode}.sbatch"
@@ -403,7 +501,10 @@ def progress(run):
 
 
 def advance(runtime):
-    """Submit each arm once, in dependency order. A failed stage holds its arm."""
+    """Submit each arm once, in dependency order.
+
+    A failed stage holds its arm.
+    """
     if (runtime / "STOP").exists():
         return {"status": "stopped"}
     probe_job = (runtime / "probe.job").read_text().strip()
@@ -417,7 +518,9 @@ def advance(runtime):
         raise ValueError("Missing successful runtime evidence")
     runs = [runtime / "arms" / mix for mix in ("dominant1", "dominant2")]
     result_data["arms"] = {run.name: progress(run) for run in runs}
-    cache_running = any(status.get("cache", {}).get("state") in ACTIVE for status in result_data["arms"].values())
+    cache_running = any(
+        status.get("cache", {}).get("state") in ACTIVE for status in result_data["arms"].values()
+    )
     for run in runs:
         status = result_data["arms"][run.name]
         if (run / "STOP").exists():
@@ -445,9 +548,15 @@ def advance(runtime):
                 status["smoke"] = proof
     if all("steps" in status.get("smoke", {}) for status in result_data["arms"].values()):
         result_data["status"] = "passed"
-    elif all((run / "STOP").exists() or any(row["state"] not in ACTIVE | {"COMPLETED"}
-             for row in result_data["arms"][run.name].values()) or "steps" in result_data["arms"][run.name].get("smoke", {})
-             for run in runs):
+    elif all(
+        (run / "STOP").exists()
+        or any(
+            row["state"] not in ACTIVE | {"COMPLETED"}
+            for row in result_data["arms"][run.name].values()
+        )
+        or "steps" in result_data["arms"][run.name].get("smoke", {})
+        for run in runs
+    ):
         result_data["status"] = "held"
     return result_data
 
@@ -470,7 +579,6 @@ def watch(runtime, hours):
                 return
             time.sleep(45)
         print("Observation window ended. Resume watch to observe remaining allocations.")
-
 
 
 def main():
@@ -509,11 +617,22 @@ def main():
     if args.action == "audit":
         print(json.dumps(audit(read(args.expected), args.roots), indent=2))
     elif args.action == "remap":
-        print(remap(args.mixture.read_text(), args.reference_root, read(args.inventory)["matches"]), end="")
+        print(
+            remap(args.mixture.read_text(), args.reference_root, read(args.inventory)["matches"]),
+            end="",
+        )
     elif args.action == "probe":
         submit_probe(args.root.resolve(), args.source.resolve(), args.image.resolve())
     elif args.action == "prepare":
-        prepare(args.root.resolve(), args.bundle, args.inventory, args.source, args.image, args.seed, args.nodes)
+        prepare(
+            args.root.resolve(),
+            args.bundle,
+            args.inventory,
+            args.source,
+            args.image,
+            args.seed,
+            args.nodes,
+        )
     elif args.action == "reuse-cache":
         reuse_cache(args.run.resolve(), args.prior.resolve())
     elif args.action == "admission":

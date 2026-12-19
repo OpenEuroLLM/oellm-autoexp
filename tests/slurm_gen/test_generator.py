@@ -207,7 +207,8 @@ class TestMergeSlurmConfig:
 
 
 class TestExcludeFileRereadAtRenderTime:
-    """`--exclude` must come from the file as it is WHEN THE SCRIPT IS RENDERED.
+    """`--exclude` must come from the file as it is WHEN THE SCRIPT IS
+    RENDERED.
 
     A restart re-renders the sbatch but reuses the config resolved at plan time, so a node
     excluded after the first submission never reached the resubmitted job: 1711267 went out

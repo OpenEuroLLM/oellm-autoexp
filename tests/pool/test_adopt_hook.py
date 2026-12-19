@@ -27,8 +27,8 @@ def _pool_ctl():
 
 @pytest.fixture
 def workdir(tmp_path):
-    """A job WorkDir with the hook as its sitecustomize, and an 'image' sitecustomize later on
-    the path that the hook must chain in."""
+    """A job WorkDir with the hook as its sitecustomize, and an 'image'
+    sitecustomize later on the path that the hook must chain in."""
     wd = tmp_path / "snapshot"
     image = tmp_path / "image"
     wd.mkdir()

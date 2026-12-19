@@ -19,9 +19,9 @@ run="/gpfs/projects/ehpc533/users/$USER/runtime/b1-annealing-$(date +%Y%m%d-%H%M
 mkdir -p "$(dirname "$run")"
 mkdir -m 700 "$run"
 git clone --branch prod/oellm_32b_dense https://github.com/OpenEuroLLM/oellm-autoexp.git "$run/checkout"
-repo="$run/checkout"
-git -C "$repo" submodule update --init submodules/Megatron-LM
-tools="$repo/annealing/b1_prelude/bsc"
+repository="$run/checkout"
+git -C "$repository" submodule update --init submodules/Megatron-LM
+tools="$repository/annealing/b1_prelude/bsc"
 bundle="$tools/reference"
 image=/gpfs/projects/ehpc533/users/korbip/hybrid_v019/container/MegatronTraining-hybrid-ep_x86_64_202610161948.sif
 test -r "$image"
@@ -32,8 +32,8 @@ Use the pinned training revisions so the checkout that supplies the controller c
 ```bash
 autoexp=dd112d92f99d175a8ab1701b57c8dea0363b53f2
 megatron=c9cf7e84cf584dee5ca456124180c5acc98e80ba
-git -C "$repo" archive --format=tar.gz "$autoexp" > "$run/autoexp.tar.gz"
-git -C "$repo/submodules/Megatron-LM" archive --format=tar.gz "$megatron" > "$run/megatron.tar.gz"
+git -C "$repository" archive --format=tar.gz "$autoexp" > "$run/autoexp.tar.gz"
+git -C "$repository/submodules/Megatron-LM" archive --format=tar.gz "$megatron" > "$run/megatron.tar.gz"
 (cd "$run" && python3 - "$bundle/recipe.json" <<'PY'
 import hashlib
 import json

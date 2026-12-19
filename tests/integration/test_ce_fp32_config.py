@@ -1,4 +1,6 @@
-"""The collaborator recipe must preserve the tested treatment and private outputs."""
+"""The collaborator recipe must preserve the tested treatment and private
+outputs."""
+
 from pathlib import Path
 
 import pytest
@@ -20,11 +22,13 @@ def test_ce_fp32_recipe(monkeypatch, tmp_path):
         "JUPITER_EXCLUDE_NODES": str(tmp_path / "exclude.txt"),
     }.items():
         monkeypatch.setenv(key, value)
-    cfg = load_config_reference(config_setup=ConfigSetup(
-        config_dir=Path("config"),
-        config_name="experiments/oellm_32b_dense/oellm_32b_dense_revival_1_ce_fp32",
-        overrides=["backend.megatron.data_args_path=null"],
-    ))
+    cfg = load_config_reference(
+        config_setup=ConfigSetup(
+            config_dir=Path("config"),
+            config_name="experiments/oellm_32b_dense/oellm_32b_dense_revival_1_ce_fp32",
+            overrides=["backend.megatron.data_args_path=null"],
+        )
+    )
     cmd = MegatronBackend(cfg.backend).build_launch_command()
     # The argument renderer omits native because it is Megatron's default.
     assert cfg.backend.megatron.cross_entropy_fusion_impl == "native"
@@ -47,8 +51,10 @@ def test_ce_fp32_requires_explicit_run_settings(monkeypatch):
     for key in ["CE_RUN_ROOT", "CE_LOAD_PATH", "CE_REMAINING_STEPS", "CE_END_STEP"]:
         monkeypatch.delenv(key, raising=False)
     with pytest.raises(Exception, match="CE_RUN_ROOT|CE_LOAD_PATH|CE_REMAINING_STEPS|CE_END_STEP"):
-        load_config_reference(config_setup=ConfigSetup(
-            config_dir=Path("config"),
-            config_name="experiments/oellm_32b_dense/oellm_32b_dense_revival_1_ce_fp32",
-            overrides=["backend.megatron.data_args_path=null"],
-        ))
+        load_config_reference(
+            config_setup=ConfigSetup(
+                config_dir=Path("config"),
+                config_name="experiments/oellm_32b_dense/oellm_32b_dense_revival_1_ce_fp32",
+                overrides=["backend.megatron.data_args_path=null"],
+            )
+        )

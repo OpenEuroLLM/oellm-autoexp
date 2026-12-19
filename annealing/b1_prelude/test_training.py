@@ -22,10 +22,16 @@ class ForkValidationCursor(unittest.TestCase):
         self.link = self.load / seed.name
         self.link.symlink_to(seed, target_is_directory=True)
         self.recipe = dict(seed=str(seed), seed_iteration=416000, endpoint=417193)
-        self.args = SimpleNamespace(load=str(self.load), iteration=416000,
-                                    consumed_valid_samples=1679360, train_samples=417193 * 4096,
-                                    consumed_train_samples=416000 * 4096, start_eval_at_iter=416000,
-                                    finetune=False, override_ckpt_iteration=None)
+        self.args = SimpleNamespace(
+            load=str(self.load),
+            iteration=416000,
+            consumed_valid_samples=1679360,
+            train_samples=417193 * 4096,
+            consumed_train_samples=416000 * 4096,
+            start_eval_at_iter=416000,
+            finetune=False,
+            override_ckpt_iteration=None,
+        )
 
     def test_only_validation_cursor_changes_on_seed_restore(self):
         before = vars(self.args).copy()
@@ -56,8 +62,9 @@ class ForkValidationCursor(unittest.TestCase):
             return marker
 
         events = []
-        native = SimpleNamespace(setup_model_and_optimizer=setup,
-                                 get_args=lambda: self.args, print_rank_0=events.append)
+        native = SimpleNamespace(
+            setup_model_and_optimizer=setup, get_args=lambda: self.args, print_rank_0=events.append
+        )
 
         def run(*args, **kwargs):
             self.assertIs(native.setup_model_and_optimizer(), marker)
@@ -70,7 +77,9 @@ class ForkValidationCursor(unittest.TestCase):
         ):
             training.main()
         self.assertIs(native.setup_model_and_optimizer, setup)
-        self.assertEqual(events, ["Annealing fork validation cursor at iteration 416000: 1679360 -> 0"])
+        self.assertEqual(
+            events, ["Annealing fork validation cursor at iteration 416000: 1679360 -> 0"]
+        )
 
 
 if __name__ == "__main__":

@@ -41,7 +41,7 @@ every other dataset exactly. But agenttrove itself would change completely:
 - Megatron shuffles a dataset by **file position** (`document_index` over doc ids, then windows,
   then `shuffle_index`). A file of different length and order gets an unrelated shuffle.
 - The 998/2/0 train/valid split is taken by file position too: ~3000 documents that are
-  agenttrove *validation* documents today would become training documents, and vice versa.
+  agenttrove *validation* documents today would become training documents, and the other way around.
 
 ## What was done instead
 

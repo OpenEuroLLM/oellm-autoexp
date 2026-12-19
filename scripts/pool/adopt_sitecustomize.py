@@ -41,8 +41,10 @@ def _hold(job_id):
     import time
 
     def say(msg):
-        _sys.stderr.write(f"[pool-adopt] {time.strftime('%Y-%m-%dT%H:%M:%S')} {socket.gethostname()} "
-                          f"pid {_os.getpid()}: {msg}\n")
+        _sys.stderr.write(
+            f"[pool-adopt] {time.strftime('%Y-%m-%dT%H:%M:%S')} {socket.gethostname()} "
+            f"pid {_os.getpid()}: {msg}\n"
+        )
         _sys.stderr.flush()
 
     def leave(code, msg):
@@ -55,9 +57,14 @@ def _hold(job_id):
     try:
         _os.makedirs(_ADOPT_DIR, exist_ok=True)
         # the first process of the job records when (and where) the allocation started
-        fd = _os.open(_os.path.join(_ADOPT_DIR, f"{job_id}.started"), _os.O_CREAT | _os.O_EXCL | _os.O_WRONLY)
-        _os.write(fd, f"{t0:.0f} {time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(t0))} "
-                      f"{socket.gethostname()} {_os.environ.get('SLURM_JOB_NODELIST', '')}\n".encode())
+        fd = _os.open(
+            _os.path.join(_ADOPT_DIR, f"{job_id}.started"), _os.O_CREAT | _os.O_EXCL | _os.O_WRONLY
+        )
+        _os.write(
+            fd,
+            f"{t0:.0f} {time.strftime('%Y-%m-%dT%H:%M:%S', time.localtime(t0))} "
+            f"{socket.gethostname()} {_os.environ.get('SLURM_JOB_NODELIST', '')}\n".encode(),
+        )
         _os.close(fd)
     except FileExistsError:
         pass
@@ -75,7 +82,9 @@ def _hold(job_id):
                     open(_os.path.join(_ADOPT_DIR, f"{job_id}.abandoned"), "a").close()
                 except Exception:
                     pass
-                leave(0, f"no pool supervisor attached within {_HOLD_MAX_S}s: leaving (no training)")
+                leave(
+                    0, f"no pool supervisor attached within {_HOLD_MAX_S}s: leaving (no training)"
+                )
         except SystemExit:
             raise
         except Exception as exc:

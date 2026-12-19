@@ -54,7 +54,7 @@ test -r "$TRAIN_IMAGE"
 test -r "$TOKENIZER/tokenizer.model"
 ```
 
-`TRAIN_IMAGE` and `TOKENIZER` above are access checks for the inputs already pinned by the resolved config. Check the generated batch scripts against those paths. The dataset paths live in the [dominant1](datamix/dominant1.txt) and [dominant2](datamix/dominant2.txt) files. Allow roughly 71 GiB per smoke cache based on the measured caches, plus space for logs, and budget separately for indices and checkpoints at your full run size. Check your project quota as well as filesystem free space and inodes. Keep the linked seed available until your arm has a validated replacement checkpoint.
+`TRAIN_IMAGE` and `TOKENIZER` above are access checks for the inputs already pinned by the resolved config. Check the generated batch scripts against those paths. The dataset paths live in the [dominant1](datamix/dominant1.txt) and [dominant2](datamix/dominant2.txt) files. Allow roughly 71 GiB per smoke cache based on the measured caches, plus space for logs, and budget separately for indices and checkpoints at your full run size. Check your project quota as well as file system free space and inodes. Keep the linked seed available until your arm has a validated replacement checkpoint.
 
 ## Validate both mixtures with short runs
 

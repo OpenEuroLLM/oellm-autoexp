@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Per-node GPU speed probe for a pool host's pre-run check (pool setting precheck_command).
+"""Per-node GPU speed probe for a pool host's pre-run check (pool setting
+precheck_command).
 
-Times a bf16 GEMM on every visible GPU (~2-3 s each) and prints one line in
-scripts/nodecheck.sh's format, with the node's speed as its SLOWEST GPU:
+Times a bf16 GEMM on every visible GPU (~2-3 s each) and prints one line
+in scripts/nodecheck.sh's format, with the node's speed as its SLOWEST
+GPU:
 
-    [nodecheck] OK <node> gemm_tflops=<min> gemm_per_gpu=<a,b,c,d>
-    [nodecheck] FAIL <node>: gemm probe: <error>
+[nodecheck] OK <node> gemm_tflops=<min> gemm_per_gpu=<a,b,c,d>
+[nodecheck] FAIL <node>: gemm probe: <error>
 
-A GPU stuck at low clocks or thermally throttled makes every rank of a run wait for it, so the
-slowest GPU is what matters. Run inside the training container, one task per node, e.g.
+A GPU stuck at low clocks or thermally throttled makes every rank of a
+run wait for it, so the slowest GPU is what matters. Run inside the
+training container, one task per node, e.g.
 
-    apptainer exec --nv <sif> python3 scripts/pool/gpu_gemm_probe.py
+apptainer exec --nv <sif> python3 scripts/pool/gpu_gemm_probe.py
 """
 
 from __future__ import annotations

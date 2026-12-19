@@ -556,7 +556,8 @@ class RestartAction(BaseMonitorAction):
 
 @dataclass
 class RunCommandActionConfig(ConfigInterface):
-    """Run a shell command as a side effect of a log/state event (never terminal).
+    """Run a shell command as a side effect of a log/state event (never
+    terminal).
 
     ``command`` is templated with the action-context variables ({job_id},
     {job_name}, extracted groups, ...). Output is captured and logged.

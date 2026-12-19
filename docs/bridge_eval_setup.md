@@ -54,7 +54,7 @@ The installer auto-detects the cluster from hostname by way of
 Dependencies for the eval env are declared upstream in
 `submodules/oellm-eval/pyproject.toml` under the `[eval]` and
 `[eval-base]` extras (single source of truth, see
-[`submodules/oellm-eval/docs/VENV.md`](../submodules/oellm-eval/docs/VENV.md)):
+[`submodules/oellm-eval/`](../submodules/oellm-eval/)):
 
 - **`[eval]`** — full venv install: `lm_eval[hf,vllm,api,tasks]>=0.4.12`
   plus `datasets>=4.0`. Pulls torch + transformers + accelerate + peft

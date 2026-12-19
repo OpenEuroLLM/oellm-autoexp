@@ -21,8 +21,8 @@ For a later release choose a new immutable `--name`, the intended branches and a
 ```bash
 python tools/megatron_release.py verify --package /path/to/new-release-package
 gh auth status --hostname github.com
-gh api repos/OpenEuroLLM/NVIDIA-Megatron-LM --jq .permissions.push
-gh api repos/OpenEuroLLM/oellm-autoexp --jq .permissions.push
+gh api repositories/OpenEuroLLM/NVIDIA-Megatron-LM --jq .permissions.push
+gh api repositories/OpenEuroLLM/oellm-autoexp --jq .permissions.push
 python tools/megatron_release.py publish --package /path/to/new-release-package
 # Review the remote refs, then publish:
 python tools/megatron_release.py publish --package /path/to/new-release-package --execute

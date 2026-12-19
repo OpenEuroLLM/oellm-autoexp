@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Interconnect probe for a pool host's pre-run check (pool setting precheck_command).
+"""Interconnect probe for a pool host's pre-run check (pool setting
+precheck_command).
 
 Started once per node (the pre-run check step has one task per node); it spawns one process per
 GPU (POOL_PROBE_GPUS, default 4) and waits for them. Each GPU g of node
@@ -37,8 +38,8 @@ import time
 
 
 def expand_hostlist(text: str) -> list[str]:
-    """SLURM's compressed node list (jpbo-004-[01-03,07],jpbo-005-11) expanded, in order --
-    the training container has no scontrol."""
+    """SLURM's compressed node list (jpbo-004-[01-03,07],jpbo-005-11) expanded,
+    in order -- the training container has no scontrol."""
     out: list[str] = []
     for token in re.findall(r"[^,\[]+(?:\[[^\]]*\])?[^,]*", text or ""):
         token = token.strip()
@@ -58,8 +59,11 @@ def expand_hostlist(text: str) -> list[str]:
 
 
 def pair_rounds(n_nodes: int) -> list[list[tuple[int, int]]]:
-    """Node pairings of the two rounds (indices). An odd node count leaves one node out of
-    round 1; round 2 shifts by one, so every node is paired at least once."""
+    """Node pairings of the two rounds (indices).
+
+    An odd node count leaves one node out of round 1; round 2 shifts by
+    one, so every node is paired at least once.
+    """
     r1 = [(i, i + 1) for i in range(0, n_nodes - 1, 2)]
     if n_nodes < 3:
         return [r1]

@@ -1,4 +1,6 @@
-"""Run native Megatron training with a fresh validation cursor at the data fork."""
+"""Run native Megatron training with a fresh validation cursor at the data
+fork."""
+
 import importlib
 import json
 from pathlib import Path
@@ -7,7 +9,8 @@ import sys
 
 
 def fork_validation_cursor(args, recipe):
-    """Return the previous cursor on a seed restore, or None on an arm resume."""
+    """Return the previous cursor on a seed restore, or None on an arm
+    resume."""
     fork = recipe["seed_iteration"]
     if not fork <= args.iteration < recipe["endpoint"]:
         raise ValueError(f"Checkpoint iteration {args.iteration} is outside the annealing arm")
@@ -19,7 +22,9 @@ def fork_validation_cursor(args, recipe):
     if not link.is_symlink() or link.resolve(strict=True) != Path(recipe["seed"]):
         raise ValueError("Annealing fork checkpoint does not match the arm's seed link")
     if not args.train_samples or args.start_eval_at_iter != fork:
-        raise ValueError("Annealing requires a sample-based schedule and evaluation starting at the fork")
+        raise ValueError(
+            "Annealing requires a sample-based schedule and evaluation starting at the fork"
+        )
     previous = args.consumed_valid_samples
     args.consumed_valid_samples = 0
     return previous
