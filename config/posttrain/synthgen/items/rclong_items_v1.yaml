@@ -1,0 +1,66 @@
+# Item pools of the wave-2 grounded RC (B4), long-document (B7) and real-table (B5) tasks: typed config of
+# scripts/posttrain/traces/rclong_items.py (RcLongItemsConfig, strict). docs/nucleus_hybrid_posttraining/rc_longctx_tools_wave2.md.
+# WORKSTATION (MN5 has no internet; the build embeds passages with MiniLM on the local GPU); `push` rsyncs the
+# pre-sharded pools into MN5's _items_cool2t/<pool>/ (read by ShardedJsonlSource in cool2t_v1.yaml). Launch:
+# config/experiments/korbi/posttrain/rclong_items_local.yaml. Probe builds: --set scale=0.002 --set 'langs=[en, de, fr, pl]'.
+# Licences: Wikipedia CC BY-SA 4.0 (the released synthetic data is CC BY-SA, docs/aiact/copyright_policy.md),
+# FineWeb-Edu / FineWeb-2 / FinePDFs / FinePDFs-Edu ODC-By 1.0 (Common Crawl terms). Revisions pinned (HF sha,
+# 2026-12-19; the same as passage_corpus_v1.yaml where the datasets overlap).
+# Decontamination: the eval-reference 13-gram index of the item-pool build (copied from
+# _items_cool2t/_work/_refindex/merged by the passage-corpus track; posttrain_refs_v6sub + every capeval_v1 file, so
+# the SQuAD v2 / CoQA / Belebele contexts are in it), document level.
+work: output/rclong_items
+out: output/rclong_items/out
+seed: 2026
+threads: 8
+scale: 1.0
+refindex: output/passage_corpus/refindex
+rc_chars: [1500, 40000]          # an rc-length document (passages, multi-passage contexts, bundle members)
+long_chars: [40000, 180000]      # a long document (~10k-45k tokens; the anneal packs at 64k incl. the answers)
+passage_words: [110, 380]
+cluster_size: 40                 # passages per k-means cluster (related passages / documents share a cluster)
+remote: marenostrum_new
+remote_dir: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_items_cool2t
+manifest_name: _manifest_rclong.json
+langs: [en, bg, cs, da, de, el, es, et, fi, fr, ga, hr, hu, it, lt, lv, mt, nl, "no", pl, pt, ro, sk, sl, sv]
+
+# expanded over `langs` ({lang}, {lang3} = the FineWeb-2 / FinePDFs code); `per_lang` overrides per language
+source_templates:
+  - {name: "wiki_{lang}", dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa,
+     path: "20231101.{lang}", kind: wiki, title_field: title, rc_docs: 30000, long_docs: 2500,
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)",
+     per_lang: {en: {rc_docs: 400000, long_docs: 18000}}}   # en: ~0.3 % of the articles are long (probe)
+  - {name: fwedu_en, only: [en], dataset: HuggingFaceFW/fineweb-edu, revision: 87f09149ef4734204d70ed1d046ddc9ca3f2b8f9,
+     path: sample/100BT, kind: web, rc_docs: 300000, long_docs: 0,
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use"}
+  - {name: "fineweb2_{lang}", skip: [en], dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9,
+     path: "data/{lang3}/train", kind: web, rc_docs: 25000, long_docs: 0,
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use"}
+  - {name: "finepdfs_{lang}", dataset: HuggingFaceFW/finepdfs, revision: 220bac3acbf07789502c621d2d33952f51ac7f86,
+     path: "data/{lang3}/train", kind: pdf, rc_docs: 15000, long_docs: 3000,
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use",
+     per_lang: {en: {rc_docs: 200000, long_docs: 70000}}}   # rc-length PDFs carry the tables (~0.67 table passages / doc)
+  # FinePDFs-Edu: EU languages only (English FinePDFs-Edu is the wave-1 longctx_docs pool; no Irish subset)
+  - {name: "finepdfs_edu_{lang}", skip: [en, ga], dataset: HuggingFaceFW/finepdfs-edu,
+     revision: 9cfabe2127faca99b3d5c4dc6d1fcb397399ebde, path: "data/{lang3}/train", kind: pdf, rc_docs: 3000,
+     long_docs: 2500, licence: "ODC-By 1.0, subject to the Common Crawl terms of use"}
+
+# targets at scale 1.0 (items); language shares: en + 24 EU languages evenly ("*")
+pools:
+  - {name: rc_single, kind: rc_single, target: 1500000, langs: {en: 0.4, "*": 0.6},
+     licence: "passages: CC BY-SA 4.0 (Wikipedia) / ODC-By 1.0 (FineWeb-Edu, FineWeb-2, FinePDFs)",
+     note: "one passage (110-380 words) per item (SQuAD / CoQA-like)"}
+  - {name: rc_table, kind: rc_table, target: 220000, langs: {en: 0.5, "*": 0.5}, source_kinds: [pdf, web],
+     licence: "ODC-By 1.0 (FinePDFs, FineWeb)", note: "a markdown table / list (5-60 rows) with the paragraph before it"}
+  - {name: data_tables, kind: data_tables, target: 80000, langs: {en: 0.5, "*": 0.5}, source_kinds: [pdf, web],
+     licence: "ODC-By 1.0 (FinePDFs, FineWeb)",
+     note: "real tables (>= 5 data rows, >= 3 columns, >= 1 numeric column) as header + rows, for sess_data_real"}
+  - {name: rc_multi, kind: rc_multi, target: 1200000, langs: {en: 0.4, "*": 0.6}, companions: [2, 4],
+     licence: "passages: CC BY-SA 4.0 (Wikipedia) / ODC-By 1.0 (FineWeb-Edu, FineWeb-2, FinePDFs)",
+     note: "a seed passage (+ another part of its document) + related passages of other documents (same cluster)"}
+  - {name: long_doc_w2, kind: long_doc, target: 250000, langs: {en: 0.35, "*": 0.65},
+     licence: "CC BY-SA 4.0 (Wikipedia) / ODC-By 1.0 (FinePDFs, FinePDFs-Edu)",
+     note: "one document of 40k-180k characters (Wikipedia long articles, FinePDFs, FinePDFs-Edu EU languages)"}
+  - {name: long_bundle, kind: long_bundle, target: 150000, langs: {en: 0.4, "*": 0.6}, chars: [60000, 180000],
+     licence: "CC BY-SA 4.0 (Wikipedia) / ODC-By 1.0 (FineWeb-Edu, FineWeb-2, FinePDFs)",
+     note: "2-6 related documents (same MiniLM cluster) stitched to 60k-180k characters"}

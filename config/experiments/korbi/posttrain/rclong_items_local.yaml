@@ -1,0 +1,42 @@
+# @package _global_
+# Item pools of the wave-2 grounded RC (B4), long-document (B7) and real-table (B5) tasks
+# (docs/nucleus_hybrid_posttraining/rc_longctx_tools_wave2.md §3): scripts/posttrain/traces/rclong_items.py over
+# config/posttrain/synthgen/items/rclong_items_v1.yaml. On the WORKSTATION (MN5 has no internet; the build stage embeds
+# passages with MiniLM on the local GPU), job.local = a detached local process, no Slurm. Resumable: fetched row groups
+# are recorded per source, decon outputs are skipped when the document counts did not change. `push` rsyncs the
+# pre-sharded pools into MN5's _items_cool2t/<pool>/ + _manifest_rclong.json (nothing else there is touched).
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config \
+#     --config-name experiments/korbi/posttrain/rclong_items_local --yes [aux.stages='build shard push']
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  code: ${oc.env:PWD}
+  py: python
+  config: ${aux.code}/config/posttrain/synthgen/items/rclong_items_v1.yaml
+  stages: fetch decon
+  args: ""
+
+backend:
+  command: cd ${aux.code} && PYTHONPATH=${aux.code} ${aux.py} scripts/posttrain/traces/rclong_items.py run --config ${aux.config} --stages ${aux.stages} ${aux.args}
+
+job:
+  local: true
+  name: rclong_items
+  base_output_dir: ${aux.code}/output/rclong_items/_runs
+  est_steps: 1
+  est_step_time_s: 36000
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "24:00:00"
+
+stage: posttrain
