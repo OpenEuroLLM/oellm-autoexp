@@ -400,6 +400,39 @@ def noise_session(session: Mapping[str, Any], ctx, *, lang: str = "en", key: str
     return {**session, "segments": segs}, meta
 
 
+class NoisyUser:
+    """Generation-time typo noise (``ctx.user_noise``) on the turns a user simulator writes (api / recovery families);
+    everything else goes to the wrapped simulator. ``meta``: the merged usernoise record (None = nothing changed)."""
+
+    def __init__(self, user, cfg, key: str, lang: str = "en"):
+        self.user, self.cfg, self.key, self.lang = user, cfg, key, lang or "en"
+        self.turn = 0
+        self.meta: dict | None = None
+
+    def __getattr__(self, name):
+        return getattr(self.user, name)
+
+    async def next_message(self, system, conversation, seed=None):
+        from ..usernoise import merge_meta, noise_user_text
+
+        ut = await self.user.next_message(system, conversation, seed=seed)
+        if not ut.done and ut.text:
+            new, m = noise_user_text(self.cfg, ut.text, key=self.key, lang=self.lang, turn=self.turn)
+            if m is not None:
+                self.meta = merge_meta(self.meta, m)
+                ut = dataclasses.replace(ut, text=new)
+            self.turn += 1
+        return ut
+
+
+def noisy_user(user, ctx, key: str, lang: str | None = None):
+    """``user`` wrapped in :class:`NoisyUser` when the task has generation-time noise, else ``user`` itself."""
+    cfg = getattr(ctx, "user_noise", None)
+    if cfg is None or not getattr(cfg, "enabled", False):
+        return user
+    return NoisyUser(user, cfg, key, lang or "en")
+
+
 def finish(rec: dict, item: Mapping, design_usage: Mapping, **meta) -> dict:
     """Attach the design cost and the facets to a solve record."""
     merge_usage(rec.setdefault("usage", {}), design_usage)
@@ -476,6 +509,6 @@ async def design_loop(ctx, cfg, item: Mapping, prompt: str, parse, validate, u) 
 
 
 __all__ = ["parse_files", "parse_tag", "parse_json_tag", "safe_relpath", "exec_files", "ExecOut", "Heldout",
-           "solve_session", "noise_session", "tool_teacher", "user_simulator", "drop_record", "usage_tool_format",
+           "solve_session", "noise_session", "noisy_user", "NoisyUser", "tool_teacher", "user_simulator", "drop_record", "usage_tool_format",
            "merge_usage",
            "SYSTEM_VARIANTS", "pick", "finish", "design_loop", "PLANNING_EVAL_TOOLS", "PLANNING_EVAL_WORDS", "sha", "norm_ws"]

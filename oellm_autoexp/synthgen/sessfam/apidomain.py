@@ -479,7 +479,9 @@ async def converse_api(d: Design, item: Mapping, ctx, cfg, *, gen: str, wrap=Non
         conv = [{"role": "system", "content": system_with_tools(system, schemas)}]
         iface = SeededInterface(ctx.teacher.client, schemas, teacher.sampling, teacher.extra_body,
                                 teacher.send_reasoning, seeds=seeds)
-        user = user_simulator(ctx.aux)
+        from .common import noisy_user
+
+        user = noisy_user(user_simulator(ctx.aux), ctx, f"{item['id']}{vid}", (item.get("facets") or {}).get("lang"))
         persona0, goal, fu, facts = scenario_texts(d)
         persona = persona or persona0
         lang = (item.get("facets") or {}).get("lang")
@@ -517,6 +519,8 @@ async def converse_api(d: Design, item: Mapping, ctx, cfg, *, gen: str, wrap=Non
                                                          "segments": info["segments"], "end": info["end"]},
                stats=stats, usage=usage, keep=not reasons, drop_reasons=reasons,
                filter={"ok": not reasons, "reasons": reasons})
+    if getattr(user, "meta", None):                     # generation-time typo noise (common.NoisyUser)
+        rec["meta"]["user_noise"] = user.meta
     return finish(rec, item, design_usage, opening=(next((m["content"] for m in conv if m["role"] == "user"), ""))[:300],
                   system_head=d.system[:200])
 

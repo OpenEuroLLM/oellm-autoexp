@@ -294,7 +294,9 @@ async def run_mock(item: Mapping, ctx, cfg) -> dict:
                                                                          if fcfg.date_line else ""), schemas)}]
     iface = SeededInterface(ctx.teacher.client, schemas, teacher.sampling, teacher.extra_body, teacher.send_reasoning,
                             seeds=seeds)
-    user = user_simulator(ctx.aux)
+    from .common import noisy_user
+
+    user = noisy_user(user_simulator(ctx.aux), ctx, str(item["id"]), (item.get("facets") or {}).get("lang"))
     usage: dict = {}
     rec: dict = {"id": f"{item['id']}:{teacher.name}:{int(ctx.seed)}", "item_id": item["id"], "generator": GEN,
                  "teacher": teacher.name, "domain": "tool", "error": None,
@@ -307,6 +309,8 @@ async def run_mock(item: Mapping, ctx, cfg) -> dict:
                    drop_reasons=["exception"])
         return finish(rec, item, {})
     ok, vinfo = sc.verify(state, visible_texts(conv))
+    if getattr(user, "meta", None):                     # generation-time typo noise (common.NoisyUser)
+        rec["meta"]["user_noise"] = user.meta
     return _finish_faults(rec, item, conv, schemas, fcfg, usage, info, ok, vinfo.get("failed"), inj, {})
 
 
