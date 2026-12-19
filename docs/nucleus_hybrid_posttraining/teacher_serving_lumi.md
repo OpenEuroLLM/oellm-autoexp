@@ -95,7 +95,9 @@ Launch flags (in `serve_lumi.sh`):
 
   - **Profile before the mHC kernel** (c=64, per step, GPU busy 72 %): MXFP4 MoE 40 ms, RCCL 19 ms, ~3,400 tiny torch elementwise/reduce kernels ≈ 42 ms (the mHC Sinkhorn reference, 80 calls/step), hipBLASLt GEMMs ~23 ms, sparse MLA decode 10.5 ms.
   - **Kernel check:** the fused kernel matches the torch reference (gates to 2e-7, layer input to 1 bf16 ulp) at 0.18 vs 1.06 ms per call.
-- **DSpark (5 drafts):** the first attempt died from a host-RAM OOM in its graph capture. The cause was a leaked earlier server instance in the HOLD restart (now fixed: stragglers are killed). A rerun is pending.
+- **Batch scaling (engine steady-state decode, `--max-num-seqs` = running requests, 1024 batched tokens):** 128 → ~790 tok/s, 256 → **~1,050 tok/s**, 512 → **~1,230 tok/s** per node. KV capacity (5.9M tokens) is not the limit. Per request: 6.2 / 4.1 / 2.4 tok/s.
+- **Realistic thinking soak** (64 concurrent, `reasoning_effort` 60, 12 math / code / essay prompts, 15 min, `soak.py`): 503 completions, 0 errors, 474 tok/s average including the drain. Median reasoning 1.5k characters, median answer 2.1k; 2 of 503 hit the 8k cap. About **1,600 such samples per node-hour** at 64 concurrency, more at 256–512.
+- **DSpark (5 drafts): blocked by host RAM.** Each worker grows from ~27 GB to ~62 GB RSS once the drafter is loaded (8 × 62 ≈ 500 GB of the node's 503 GB). Graph capture then hits a host OOM (reproduced twice). Not caused by the draft layers' Engram: they get no Engram layout. Open.
 - **OOM at larger prefill chunks:** `--max-num-batched-tokens 4096` OOMs in the warmup profile run. ~22 GB per GCD appears outside PyTorch's allocator at the first MoE layer of the profile forward. It is **not RCCL**: two communicators plus an all-gather cost 0.85 GiB, measured with `rccl_mem.py`. The cause is open. Prefill chunks of 1024 are fine for data generation.
 
 ## 5. Profile and what is next for speed
@@ -114,10 +116,15 @@ Kernels added for gfx90a (all in the `lumi-gfx90a` branch, tests under `tests/ro
 | torch prefill fallback | head-chunked |
 
 Next, in order:
-1. DeepSeek throughput at c=16/64 (HOLD job), then MAXSEQS 128.
-2. DSpark speculative decoding for DeepSeek (5 drafts; 1.4–1.5× on H100 in deepinfer_hopper.md) at low/mid batch.
-3. Mistral `--api-server-count 4`, then batch 192/256.
-4. The 22 GB non-PyTorch allocation at large prefill chunks.
+1. DSpark host-memory growth (+35 GB per worker), then DSpark at low/mid batch (1.4–1.5× on H100 in deepinfer_hopper.md).
+2. Mistral `--api-server-count 4` + batch 256 (the API server saturated one core at ~1.4k tok/s).
+3. DeepSeek's remaining per-step costs after the mHC fix: MoE ~40 ms, RCCL ~19 ms, hipBLASLt GEMMs ~23 ms (some fp32) at c=64.
+4. The 22 GB non-PyTorch allocation at large prefill chunks (DeepSeek, `--max-num-batched-tokens 4096`).
+
+**Recommended data-generation settings (one server per node):**
+- **DeepSeek:** `HOLD=0 SQFS=1 UTIL=0.95 MAXBT=1024 MAXSEQS=256` (or 512 for pure throughput) with `VLLM_SAFETENSORS_PREFETCH_WINDOW=2`; ~1.0–1.2k tok/s per node.
+- **Mistral:** `SQFS=1 MAXSEQS=128` (default MoE tiles now tuned); ~1.4k tok/s per node.
+- Startup to first request is about 10–15 min, including weight load and warmup.
 
 **Operational notes**
 - `serve_lumi.sh HOLD=1` keeps the allocation. Write extra args to `$B/ctl/<jobid>.args` (and env to `.env`), then `touch $B/ctl/<jobid>.restart`; the server process group is killed and restarted with them.
