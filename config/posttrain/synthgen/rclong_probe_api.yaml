@@ -21,11 +21,11 @@ sources:
 tasks:
   - {name: rc_single, category: rc, part: P, source: rc_single, target: 40, export: false,
      generator: {class_name: RcGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
-  - {name: rc_multi, category: rc, part: P, source: rc_multi, target: 30, export: false,
+  - {name: rc_multi, category: rc, part: P, source: rc_multi, target: 24, export: false,
      generator: {class_name: RcGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
-  - {name: rc_table, category: rc, part: P, source: rc_table, target: 25, export: false,
+  - {name: rc_table, category: rc, part: P, source: rc_table, target: 20, export: false,
      generator: {class_name: RcGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
-  - {name: longdoc, category: long, part: P, source: long_doc_w2, target: 24, export: false,
+  - {name: longdoc, category: long, part: P, source: long_doc_w2, target: 20, export: false,
      generator: {class_name: LongDocGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
-  - {name: longbundle, category: long, part: P, source: long_bundle, target: 20, export: false,
+  - {name: longbundle, category: long, part: P, source: long_bundle, target: 16, export: false,
      generator: {class_name: LongDocGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}

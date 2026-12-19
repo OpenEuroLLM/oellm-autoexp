@@ -241,3 +241,19 @@ def test_rc_user_noise_on_questions_only(tmp_path, fake_server):
     for r in noised:
         first = r["rows"][0]["messages"][0]["content"]
         assert TEXT in first                                   # the context is untouched
+
+
+def test_rc_to_g5_items():
+    import rc_to_g5 as g5
+
+    item = {"id": "rc0", "lang": "en", "passages": [{"id": "d0", "text": TEXT, "title": "Bridges", "licence": "x"}]}
+    rec = {"item_id": "rc0", "meta": {
+        "questions": [{"i": 1, "kind": "extract", "answerable": True, "question": "Who built it?", "answer": "Anna Berg"},
+                      {"i": 2, "kind": "abstract", "answerable": True, "question": "Why?", "answer": "reasons"},
+                      {"i": 3, "kind": "absent_detail", "answerable": False, "question": ABSENT},
+                      {"i": 4, "kind": "other_entity", "answerable": False, "question": "Who built the X bridge?"},
+                      {"i": 5, "kind": "extract", "answerable": True, "question": "Length?", "answer": "413 m"}],
+        "label_drops": {}, "blind": {"3": {"absent": True}, "4": {"absent": False, "adjudicated": "yes"}}}}
+    out = list(g5.convert([rec, rec], {"rc0": item}))
+    assert len(out) == 1 and "Bridges" in out[0]["context"]
+    assert [(q["answer"], q["kind"]) for q in out[0]["qas"]] == [("Anna Berg", "span"), (None, "none")]
