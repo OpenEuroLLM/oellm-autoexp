@@ -14,14 +14,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
-import yaml
 import logging
 
-from compoconf import ConfigInterface, register, asdict
+from compoconf import ConfigInterface, register
 
 from oellm_autoexp.monitor.job_client_protocol import JobClientInterface
 from oellm_autoexp.monitor.utils.paths import resolve_log_path, update_log_symlink
-from oellm_autoexp.monitor.submission import LocalJobConfig
+from oellm_autoexp.monitor.submission import LocalJobConfig, dump_job_config
 
 
 LOGGER = logging.getLogger(__name__)
@@ -103,8 +102,7 @@ class LocalCommandClient(JobClientInterface):
                 )
                 LOGGER.info(f"Logging Config to: {resolved_config_path}")
                 Path(resolved_config_path).parent.mkdir(parents=True, exist_ok=True)
-                with open(resolved_config_path, "w") as fp:
-                    yaml.dump(asdict(job.base_config), fp)
+                dump_job_config(resolved_config_path, job)
                 if job.config_path_current:
                     config_path_obj = Path(resolved_config_path)
                     update_log_symlink(config_path_obj, Path(job.config_path_current))
@@ -244,6 +242,28 @@ class LocalCommandClient(JobClientInterface):
             job_id: Job to remove
         """
         self._jobs.pop(job_id, None)
+
+    def register_job(
+        self,
+        job: LocalJobConfig,
+        job_id: str,
+        state: str | None = None,
+    ) -> None:
+        """Not supported for local jobs — deliberately a no-op.
+
+        Adoption needs a handle on the running process, and this backend has
+        none to re-acquire: ``LocalJobState`` keeps a ``Popen`` that died with
+        the previous monitor, and ``job_id`` is an incrementing counter rather
+        than a pid, so there is nothing to poll. Registering the job anyway
+        would be worse than skipping it — its stored state would be reported
+        forever and the job could never be seen to finish.
+        """
+        LOGGER.warning(
+            "Cannot re-adopt local job %s (%s): the process handle did not survive "
+            "the previous monitor. It will not be tracked; SLURM jobs are unaffected.",
+            job_id,
+            getattr(job, "name", "?"),
+        )
 
     def squeue(self) -> dict[str, str]:
         """Get current status of all tracked jobs.

@@ -1,0 +1,35 @@
+# @package _global_
+#
+# ============================================================================
+# B1-conservative60k FROM 100k, TENSORWISE FP8: 1k saves, NO VALIDATION
+# ============================================================================
+# Child of b1_conservative60k_100k_tensorwise_continue_ckpt1k that turns off the
+# Megatron-internal validation. Every resume from ~699,934 hung in the
+# evaluation at iteration 700,000: the log reaches the 700,000 iteration line,
+# prints "Setting RerunStateMachine mode RerunMode.DISABLED" (the first line of
+# evaluate()), and never prints a validation-loss line (runs .0167, .0168,
+# .0170, .0171, .0173, .0174). The monitor then kills the run as "Inactive Log".
+# Earlier evals at 120k..690k took ~17 s each.
+#
+# eval_interval 1,000,000 is above exit_interval 894,000, so
+# iteration % eval_interval == 0 never matches and no validation runs.
+# eval_iters is raised to keep the VALID-split dataset size exactly what the
+# checkpoint was written with:
+#   num_samples = (train_iters // eval_interval + 1) * eval_iters * GBS
+#               = (894000 // 1000000 + 1) * 900 * 4096 = 3,686,400
+# The valid index cache key includes num_samples (plus split/seed/tokenizer), so
+# the valid dataset is a cache HIT and nothing is rebuilt.
+# On resume, consumed_valid_samples is restored from the checkpoint args
+# (2,826,240 < 3,686,400), so the valid sampler assertion holds.
+#
+# Do NOT disable validation by just raising eval_interval on the parent
+# (eval 10000/10): num_samples collapses to 1 * eval_iters * GBS and the
+# restored consumed_valid_samples trips "no samples left to consume".
+defaults:
+  - b1_conservative60k_100k_tensorwise_continue_ckpt1k
+  - _self_
+
+backend:
+  megatron:
+    eval_interval: 1000000
+    eval_iters: 900

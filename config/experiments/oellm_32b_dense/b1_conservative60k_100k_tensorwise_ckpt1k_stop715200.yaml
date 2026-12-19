@@ -1,0 +1,38 @@
+# @package _global_
+#
+# ============================================================================
+# B1-conservative60k FROM 100k, TENSORWISE FP8: STOP AT 715200 (80 % of 894000)
+# ============================================================================
+# The cooldown transition point. 894000 * 0.8 = 715200 iterations
+# (715200 * 4096 = 2929459200 samples consumed).
+#
+# It changes ONE thing against b1_conservative60k_100k_tensorwise_continue_ckpt1k:
+# the stop. run_end_iter drives both --exit-interval and the plan's est_steps, so
+# Megatron exits at iteration 715200 with "exiting program at iteration 715200",
+# and the exit path writes the shutdown checkpoint iter_0715200 into the
+# PERSISTENT directory. That save is the last one of the run, so
+# save_retain_interval cannot prune it: the cooldown phase starts exactly there.
+# (The periodic saves around it are 715000 from save_interval 1000 and the
+# rolling 715125; the exit save is the exact transition point.)
+#
+# The exit is not restarted by the job policy (same mechanism as the 894000
+# exit), so the pool stops on its own and needs no cancel at the right moment.
+#
+# SAME checkpoint tree, no fork and no seed copy: the variant is inherited
+# unchanged, so backend.megatron.load/save and the tracker are the current
+# run's own. Enqueue it with the pool's usual command and this --config-name;
+# the seed stage sees the tracker and exits 0.
+#
+# Pair: b1_conservative60k_100k_tensorwise_cooldown_from715200 (the phase that
+# resumes here and decays to 894000).
+#
+#   PYTHONPATH=. python scripts/run_autoexp.py \
+#       --config-name experiments/oellm_32b_dense/b1_conservative60k_100k_tensorwise_ckpt1k_stop715200 --dry-run
+defaults:
+  - b1_conservative60k_100k_tensorwise_continue_ckpt1k
+  - _self_
+
+backend:
+  aux:
+    # 80 % of the 894000 schedule: the run stops here, the cooldown takes over
+    run_end_iter: 715200
