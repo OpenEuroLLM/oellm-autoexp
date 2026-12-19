@@ -379,8 +379,15 @@ class SpecGenerator(BaseGenerator):
         if m == "bridge":
             return await bridge.run(ctx.teacher, ctx.aux, [base], **kw, **dict(c.bridge or {}))
         if m == "mtif":
+            nf = None
+            if getattr(ctx, "user_noise", None) is not None:     # typo noise on the follow-up turns too
+                from ..usernoise import noise_user_text
+
+                def nf(text, iid, turn, protect):
+                    return noise_user_text(ctx.user_noise, text, key=str(iid), lang="en", turn=turn, protect=protect)
             return await mtif.run(ctx.teacher, ctx.aux, [base], **kw, **({"think_frac": c.think_frac}
-                                                                         if c.think_frac is not None else {}))
+                                                                         if c.think_frac is not None else {}),
+                                  **({"noise_fn": nf} if nf else {}))
         return await safety.run(ctx.teacher, ctx.aux, [base], **kw, **({"think_frac": c.think_frac}
                                                                         if c.think_frac is not None else {}))
 
@@ -393,10 +400,17 @@ class SpecGenerator(BaseGenerator):
         async def one(it):
             u = Usage()
             text, prob = await self.write(ctx.aux, it, u)
+            nmeta = None
             if text is None:
                 recs = [record(gen, str(it["id"]), None, prob, u, spec=it.get("spec"))]
             else:
-                recs = await self.answer(ctx, self.base_item(it, text))
+                # generation-time typo noise on the written prompt (task user_noise; mt_noise_intent.md §2): the
+                # teacher answers the typo'd message; mode if appends its checked constraints after it
+                from ..usernoise import noise_user_text
+
+                sent, nmeta = noise_user_text(getattr(ctx, "user_noise", None), text, key=str(it["id"]),
+                                              lang=str(it.get("lang") or "en"))
+                recs = await self.answer(ctx, self.base_item(it, sent))
                 if not recs:   # the mode's own pre-filter skipped it (e.g. LID could not check the language)
                     recs = [record(gen, str(it["id"]), None, ["lang_unchecked"], Usage(), spec=it.get("spec"))]
                 for r in recs:
@@ -414,6 +428,8 @@ class SpecGenerator(BaseGenerator):
                         r["meta"]["doc_seed"] = {"id": doc.get("id"),
                                                  "persona_from_doc": bool(self.config.doc_seed.persona_from_doc)}
                     tag_reasoning_lang(r)
+                    if nmeta is not None:
+                        r["meta"]["user_noise"] = nmeta
                     if not r.get("keep"):        # dropped records keep no rows: the prompt for yield / diversity
                         r["meta"]["written_prompt"] = text
             for r in recs:

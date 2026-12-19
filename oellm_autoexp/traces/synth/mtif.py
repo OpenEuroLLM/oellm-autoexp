@@ -65,7 +65,7 @@ def plan(item_id: str, base: str, seed: int = 0, turns: tuple[int, int] = (2, 4)
             user, kind = rng.choice(REVISE).format(c=text), "revise"
         else:
             user, kind = rng.choice(FOLLOW).format(c=text), "follow"
-        out.append({"user": user, "constraints": list(acc), "kind": kind, "name": name})
+        out.append({"user": user, "constraints": list(acc), "kind": kind, "name": name, "ctext": text})
     return out
 
 
@@ -104,7 +104,10 @@ async def converse(teacher: Teacher, item_id: str, steps: Sequence[Mapping], thi
 
 async def run(teacher: Teacher, aux: Teacher, items: Sequence[Mapping], n: int | None = None, seed: int = 0,
               skip: set = frozenset(), concurrency: int = 8, on_record=None, turns: Sequence[int] = (2, 4),
-              think_frac: float = 0.5, retries: int = 2, max_prompt_chars: int = 1500, **_) -> list[dict]:
+              think_frac: float = 0.5, retries: int = 2, max_prompt_chars: int = 1500, noise_fn=None,
+              **_) -> list[dict]:
+    """``noise_fn(text, item_id, turn, protect) -> (text, meta | None)``: typo noise on the follow-up turns (turn >= 1;
+    the constraint sentence protected), from synthgen's SpecGenerator when the task has user_noise; None = clean."""
     pool = []
     for it in items:
         p = prompt_of(it).strip()
@@ -115,6 +118,13 @@ async def run(teacher: Teacher, aux: Teacher, items: Sequence[Mapping], n: int |
     async def one(it):
         u = Usage()
         steps = plan(it["id"], it["prompt"], seed, tuple(turns))
+        noise_meta = None
+        if noise_fn is not None:
+            for k, st in enumerate(steps[1:], 1):
+                st["user"], m = noise_fn(st["user"], it["id"], k, [st["ctext"]])
+                noise_meta = m if noise_meta is None else noise_meta if m is None else {**noise_meta, **{
+                    "turns": noise_meta["turns"] + m["turns"], "clean": {**noise_meta["clean"], **m["clean"]},
+                    "sent": {**noise_meta.get("sent", {}), **m.get("sent", {})}}}
         think = random.Random(stable_hash(seed, it["id"], "mode")).random() < think_frac
         rej: list = []
         msgs, prob, done = await converse(teacher, it["id"], steps, think, "en", u, retries, rejected=rej)
@@ -133,6 +143,6 @@ async def run(teacher: Teacher, aux: Teacher, items: Sequence[Mapping], n: int |
                            language="en", thinking_level="medium" if think else "no_think", teacher=teacher.name,
                            src=it.get("source"))
         return record("mtif", it["id"], row, prob, u, turns=len(steps), turns_done=done, think=think,
-                      constraints=[s["name"] for s in steps])
+                      constraints=[s["name"] for s in steps], **({"follow_up_noise": noise_meta} if noise_meta else {}))
 
     return await run_items(pool, n, skip, concurrency, on_record, one)

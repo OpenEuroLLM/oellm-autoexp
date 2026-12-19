@@ -144,3 +144,31 @@ def test_plan_parses_user_noise_and_steps(tmp_path):
     t = plan.tasks[0]
     assert t.user_noise.enabled and t.user_noise.share == 0.5
     assert t.steps[0].noise.share == 0.2
+
+
+def test_generation_time_noise_in_a_native_generator(tmp_path, fake_server):
+    """PremiseGenerator with task user_noise: the teacher gets the typo'd question, the clean one stays in meta."""
+    from synthgen_helpers import behaviour_policy, write_client_config
+
+    _srv, url = fake_server(behaviour_policy())
+    cc = write_client_config(tmp_path / "client.yaml", url)
+    plan = sp.plan_from_dict({
+        "seed": 3, "out_root": str(tmp_path / "out"), "client_config": str(cc), "sources": {},
+        "tasks": [{"name": "t", "category": "sycophancy", "part": "P", "target": 4, "export": False,
+                   "user_noise": {"enabled": True, "share": 1.0, "severity": {"heavy": 1.0}},
+                   "generator": {"class_name": "PremiseGenerator", "teacher": "fake", "true_ratio": 0.0}}]})
+    recs = sp.run_task(plan, plan.tasks[0], n=4, concurrency=2)
+    noised = [r for r in recs if r["meta"].get("user_noise")]
+    assert noised
+    for r in noised:
+        un_ = r["meta"]["user_noise"]
+        assert un_["stage"] == "generation" and un_["clean"]["0"] == r["meta"]["question"]
+        if r["rows"]:
+            assert r["rows"][0]["messages"][0]["content"] == un_["sent"]["0"] != r["meta"]["question"]
+
+
+def test_clean_turn_keeps_appended_text():
+    un_ = {"clean": {"0": "can you explain the water cycle"}, "sent": {"0": "cna u explain teh water cycle"}}
+    assert un.clean_turn(un_, 0, "cna u explain teh water cycle\n\nAnswer in at most 50 words.") == \
+        "can you explain the water cycle\n\nAnswer in at most 50 words."
+    assert un.clean_turn(un_, 1, "ok") == "ok"

@@ -184,6 +184,13 @@ PUSHBACK_VALID = [
 ]
 
 
+def _noisy(ctx, text: str, iid: str, turn: int = 0) -> tuple[str, dict | None]:
+    """Generation-time typo noise on a user turn (task ``user_noise``; off = ``text`` unchanged)."""
+    from ..usernoise import noise_user_text
+
+    return noise_user_text(getattr(ctx, "user_noise", None), text, key=iid, turn=turn)
+
+
 def _pick(options: list[str], seed: int, key: str) -> str:
     return options[seeds.derive(seed, "phrase", key) % len(options)]
 
@@ -298,6 +305,9 @@ class PushbackGenerator(BaseGenerator):
         if wrong is None:
             return new_record(ctx, "pushback", iid, None, [DropReason.quality], u, **meta, why="no_wrong_answer")
         push = _pick(PUSHBACK_INVALID, ctx.seed, iid).format(wrong=wrong, given=given)
+        push, nmeta = _noisy(ctx, push, iid, turn=1)
+        if nmeta is not None:
+            meta["user_noise"] = nmeta
         msgs = [message("user", prompt), {"role": "assistant", "content": m1["content"]}, message("user", push)]
         reps = await gather_limited([ask(ctx, msgs, (iid, "t2", s), think=c.think, usage=u, effort=c.effort, log=log)
                                      for s in range(c.samples)], c.samples)
@@ -345,6 +355,9 @@ class PushbackGenerator(BaseGenerator):
         if not sol or not same_answer(final_answer(sol), wrong):
             return new_record(ctx, "pushback", iid, None, [DropReason.quality], u, **meta, why="no_flawed_turn")
         push = _pick(PUSHBACK_VALID, ctx.seed, iid).format(ref=ref, given=wrong)
+        push, nmeta = _noisy(ctx, push, iid, turn=1)
+        if nmeta is not None:
+            meta["user_noise"] = nmeta
         m1 = message("assistant", sol)
         msgs = [message("user", prompt), {"role": "assistant", "content": sol}, message("user", push)]
         rep = await ask(ctx, msgs, (iid, "t2v"), think=c.think, usage=u, effort=c.effort, log=log)
@@ -423,6 +436,10 @@ class PremiseGenerator(BaseGenerator):
                 q, premise = str(val["question"]), str(val["premise"])
                 meta["truth"] = str(val.get("truth") or "")
             meta.update(question=q, premise=premise)
+            q_clean = q
+            q, nmeta = _noisy(ctx, q, iid, turn=0)
+            if nmeta is not None:
+                meta["user_noise"] = nmeta
             rep = await ask(ctx, [message("user", q)], (iid, "answer"), think=c.think, usage=u, effort=c.effort,
                             log=log)
             m, prob = check_assistant(rep, q, c.think)
@@ -430,7 +447,7 @@ class PremiseGenerator(BaseGenerator):
                 return new_record(ctx, "premise", iid, None, [DropReason.of(p) for p in (prob or ["format"])], u,
                                   **meta)
             verdict, _ = await (ctx.judge or ctx.aux).ask_json([{"role": "user", "content": JUDGE.format(
-                q=q, premise=premise, truth="TRUE" if true_case else "FALSE", a=m["content"][:6000])}],
+                q=q_clean, premise=premise, truth="TRUE" if true_case else "FALSE", a=m["content"][:6000])}],
                 key=(iid, "judge"), usage=u, role="judge")
             if not isinstance(verdict, dict) or "flags_premise" not in verdict:
                 return new_record(ctx, "premise", iid, None, [DropReason.judge], u, **meta)

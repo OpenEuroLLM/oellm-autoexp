@@ -115,7 +115,7 @@ def noise_user_text(cfg: UserNoiseConfig | Mapping | None, text: str, *, key: st
     if not info.get("changed"):
         return text, None
     return new, {"severity": sev, "lang": info.get("lang", lang), "ops": info.get("ops", {}), "turns": [turn],
-                 "clean": {str(turn): text}, "stage": "generation"}
+                 "clean": {str(turn): text}, "sent": {str(turn): new}, "stage": "generation"}
 
 
 def merge_meta(acc: dict | None, more: dict | None) -> dict | None:
@@ -123,11 +123,13 @@ def merge_meta(acc: dict | None, more: dict | None) -> dict | None:
     if more is None:
         return acc
     if acc is None:
-        return {**more, "ops": dict(more.get("ops") or {}), "turns": list(more["turns"]), "clean": dict(more["clean"])}
+        return {**more, "ops": dict(more.get("ops") or {}), "turns": list(more["turns"]), "clean": dict(more["clean"]),
+                "sent": dict(more.get("sent") or {})}
     for k, v in (more.get("ops") or {}).items():
         acc["ops"][k] = acc["ops"].get(k, 0) + v
     acc["turns"] += [t for t in more["turns"] if t not in acc["turns"]]
     acc["clean"].update(more["clean"])
+    acc.setdefault("sent", {}).update(more.get("sent") or {})
     return acc
 
 
@@ -368,6 +370,18 @@ def parse_misread(text: str) -> dict | None:
             "comments_on_typos": b(v.get("comments_on_typos", False)), "reason": str(v.get("reason") or "")[:300]}
 
 
+def clean_turn(un: Mapping, i: int, content: str) -> str:
+    """The clean form of user turn ``i``: the noised span (``sent``) replaced by its clean text, so text a generator
+    appended after the noise (IF constraints) stays; the turn itself when it was not noised."""
+    clean = (un.get("clean") or {}).get(str(i))
+    if clean is None:
+        return content
+    sent = (un.get("sent") or {}).get(str(i))
+    if sent and sent in content:
+        return content.replace(sent, clean, 1)
+    return clean
+
+
 @register
 class MisreadCheckStep(BaseStep):
     config: MisreadCheckStepConfig
@@ -396,8 +410,7 @@ class MisreadCheckStep(BaseStep):
                     continue
                 users = [m for m in row.get("messages") or [] if m.get("role") == "user"]
                 noisy = "\n\n".join(str(m.get("content") or "") for m in users)
-                clean = "\n\n".join(str(un["clean"].get(str(i), users[i].get("content") or ""))
-                                    for i in range(len(users)))
+                clean = "\n\n".join(clean_turn(un, i, str(users[i].get("content") or "")) for i in range(len(users)))
                 answer = next((str(m.get("content") or "") for m in reversed(row.get("messages") or [])
                                if m.get("role") == "assistant"), "")
                 todo.append((rec, clean, noisy, answer))
