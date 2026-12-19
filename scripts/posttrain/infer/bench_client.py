@@ -12,6 +12,9 @@ logprobs (spec decoding must not change greedy output beyond bf16 batch noise).
         --max-tokens 512 --temperature 1.0 --out bench.json
 
 C requests over a DP4 server are C/4 per GPU (the server balances them over its DP ranks).
+
+``--replay TRACE --arms g2:lb,g2:aff,...`` replays recorded generation sessions instead (replay_bench.py: the fleet's
+real prompt / turn / tool-loop mix, prefix-cache routing arms, server-counter throughput); no tokenizer is loaded.
 """
 
 from __future__ import annotations
@@ -113,6 +116,30 @@ def spec_counters(url: str) -> dict:
     return out
 
 
+def _served_model(url: str) -> str:
+    u = urllib.parse.urlparse(url)
+    conn = http.client.HTTPConnection(u.hostname, u.port, timeout=30)
+    conn.request("GET", "/v1/models")
+    name = json.loads(conn.getresponse().read().decode())["data"][0]["id"]
+    conn.close()
+    return name
+
+
+def _replay(a) -> int:
+    import os
+
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import replay_bench
+
+    model = a.model or _served_model(a.url)
+    res = replay_bench.replay(a.url, model, a.replay, a.arms, out=a.out, fmt=a.format, dp=a.dp_ranks,
+                              slack=a.affinity_slack, concurrency=a.concurrency, warmup_s=a.warmup_s,
+                              duration_s=a.duration_s, weights_text=a.weights)
+    if a.out:
+        json.dump(res, open(a.out, "w"), indent=1)
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
@@ -128,7 +155,19 @@ def main() -> int:
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--unseeded", action="store_true", help="no per-request seed (as RL rollouts sample)")
     ap.add_argument("--out", default="")
+    # workload replay (replay_bench.py)
+    ap.add_argument("--replay", default="", help="replay trace (workload_trace.py export); --levels is ignored")
+    ap.add_argument("--arms", default="g2:lb,g2:aff,g2:off,g1:lb,g1:aff", help="GROUP:MODE[@C],... (replay_bench.py)")
+    ap.add_argument("--format", default="ds", choices=("ds", "inkling"), help="request kwargs of the teacher")
+    ap.add_argument("--concurrency", type=int, default=384, help="replay: slots per arm (the fleet's per server)")
+    ap.add_argument("--dp-ranks", type=int, default=8, help="replay aff arms: the server's DP size")
+    ap.add_argument("--affinity-slack", type=int, default=16)
+    ap.add_argument("--warmup-s", type=float, default=90)
+    ap.add_argument("--duration-s", type=float, default=330)
+    ap.add_argument("--weights", default="", help="replay: task=w,... over the trace's fleet weights")
     a = ap.parse_args()
+    if a.replay:
+        return _replay(a)
     from transformers import AutoTokenizer
 
     if not a.model:  # the server 404s a request whose model name it does not serve
