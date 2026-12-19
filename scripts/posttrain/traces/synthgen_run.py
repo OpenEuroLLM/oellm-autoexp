@@ -25,6 +25,10 @@ long-running job on the main run's spare nodes needs:
   of this run, or a host control marker (exit / signal / freeze) ends the segment gracefully.
 * **Segments.** The clients stop at ``--segment-s``; outputs are append-only and every client skips the ids it
   already has, so the next segment continues where this one stopped.
+* **Serve profile** (``--serve-profile NAME``): the teacher's ``serve.profiles[NAME]`` (teachers.yaml) -- engine
+  flags replacing the defaults (the DSpark memory budget) and the teacher's own, server env, and ``client_env`` for
+  every generation client (e.g. ``OELLM_DP_AFFINITY_RANKS=8``: session affinity over the DP engines,
+  traces/client.py). Empty = the wave-1 behaviour.
 * **Clean exit** on every rank: engine processes terminated, our own /dev/shm files of this segment removed (a
   leftover 150-200 GB /dev/shm broke the main run's NCCL init on 2026-12-07), a ``done`` marker for the peers.
 """
@@ -291,8 +295,12 @@ def task_argv(plan: dict, task: dict, url: str, conc: int, remaining: int, teach
     raise SystemExit(f"unknown runner {task['runner']}")
 
 
+CLIENT_ENV: dict[str, str] = {}   # the serve profile's client_env (set in main)
+
+
 def client_env() -> dict:
     env = dict(os.environ)
+    env.update(CLIENT_ENV)
     env["PYTHONPATH"] = os.pathsep.join([str(ROOT), str(pt.IFDEPS / "pylibs")])
     env.setdefault("OELLM_LID_MODEL", str(pt.IFDEPS / "lid.176.ftz"))
     env.setdefault("NLTK_DATA", str(pt.IFDEPS / "nltk_data"))
@@ -308,7 +316,8 @@ def wrap(task: dict, argv: list[str]) -> list[str]:
         return [str(pt.PY), *argv]
     sing = pt.pick_singularity() or "singularity"
     env = client_env()
-    keep = ["PYTHONPATH", "OELLM_LID_MODEL", "NLTK_DATA", "OELLM_NLTK_DATA", "OELLM_PI_NODE", "OELLM_PI_ROOT"]
+    keep = ["PYTHONPATH", "OELLM_LID_MODEL", "NLTK_DATA", "OELLM_NLTK_DATA", "OELLM_PI_NODE", "OELLM_PI_ROOT",
+            *sorted(CLIENT_ENV)]
     return [sing, "exec", "-B", "/gpfs", str(pt.SIF), "env", *[f"{k}={env[k]}" for k in keep], "python3", *argv]
 
 
@@ -420,7 +429,8 @@ def provenance(plan_path: str, a, nodes: list[str], serve: dict) -> dict:
     return {"plan": plan_path, "plan_sha256": sha, "part": a.part, "placement": getattr(a, "placement", None),
             "group": getattr(a, "group", "") or None, "tasks_filter": getattr(a, "tasks", "") or None,
             "teacher": a.teacher, "weights": serve.get("weights"),
-            "engine": a.engine, "spec": a.spec, "nodes": nodes, "rid": os.environ.get("AUTOEXP_RUN_ID"),
+            "engine": a.engine, "spec": a.spec, "serve_profile": getattr(a, "serve_profile", "") or None,
+            "nodes": nodes, "rid": os.environ.get("AUTOEXP_RUN_ID"),
             "host": os.environ.get("AUTOEXP_POOL_HOST"), "slurm_job": os.environ.get("SLURM_JOB_ID"),
             "snapshot": str(ROOT), "sync_stamp": stamp[0] if stamp else None}
 
@@ -482,6 +492,21 @@ def resolve_teacher_args(a, plan: dict, serve_block=None) -> None:
         a.spec = str(sb["spec"]) if "spec" in sb else ("dspark5" if a.engine == "fork" else "")
     if a.extra_args == "auto":
         a.extra_args = DS_EXTRA if a.engine == "fork" else ""
+        a._extra_auto = True   # a serve profile may replace these defaults (serve_extra)
+
+
+def serve_extra(a, serve: dict) -> tuple[list[str], dict]:
+    """(engine flags on top of the teacher's serve.args, the serve profile). Precedence: the auto default (the DSpark
+    memory budget) < the profile's args < explicit --extra-args; the Engram override (fork) always applies."""
+    prof = pt.serve_profile(serve, getattr(a, "serve_profile", "") or "")
+    explicit = shlex.split(a.extra_args or "")
+    if getattr(a, "_extra_auto", False):
+        extra = pt.profile_flags(explicit, prof["args"])
+    else:
+        extra = pt.profile_flags([], prof["args"], explicit)
+    if a.engram_across_dp and a.engine == "fork":   # DeepSeek's Engram tables: our fork only
+        extra += ["--engram-config", json.dumps(pt.ENGRAM_ACROSS_DP, separators=(",", ":"))]
+    return extra, prof
 
 
 def _serve_block(teacher: str) -> dict:
@@ -517,6 +542,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--extra-args", default="auto",
                     help="engine flags on top of the teacher's; auto: the DSpark memory budget of teacher_speed_mn5.md "
                     "on the fork, none otherwise")
+    ap.add_argument("--serve-profile", default="",
+                    help="named serve profile of the teacher (teachers.yaml serve.profiles): engine flags over the "
+                    "defaults, server env, client env (DP affinity); '' = none (the wave-1 setting)")
     ap.add_argument("--engram-across-dp", action="store_true", default=True)
     ap.add_argument("--port", type=int, default=8200)
     ap.add_argument("--concurrency", type=int, default=0, help="0 = the plan's")
@@ -558,6 +586,11 @@ def main(argv: list[str] | None = None) -> int:
     ctx = {"tag": tag, "segment": int(t_start) // 3600}
 
     if a.dry_run:
+        if a.serve_profile:   # the engine flags / client env the profile gives (the server itself is not built)
+            sv = pt.apply_layout(pt.teacher_serve(a.teacher), "auto", 2)
+            ex, pr = serve_extra(a, sv)
+            print(f"# serve profile {a.serve_profile}: extra {shlex.join(ex)}; env {pr['env']}; "
+                  f"client_env {pr['client_env']}")
         conc = split_concurrency(tasks, int(a.concurrency or plan.get("concurrency", 384)))
         for t in tasks:
             done = count_records(out_path(plan, t))
@@ -581,9 +614,10 @@ def main(argv: list[str] | None = None) -> int:
     (state / "markers").mkdir(parents=True, exist_ok=True)
     done_marker = state / "markers" / f"{tag}.done"
     serve = pt.apply_layout(pt.teacher_serve(a.teacher), "auto", len(nodes))
-    extra = shlex.split(a.extra_args or "")
-    if a.engram_across_dp and a.engine == "fork":   # DeepSeek's Engram tables: our fork only
-        extra += ["--engram-config", json.dumps(pt.ENGRAM_ACROSS_DP, separators=(",", ":"))]
+    extra, prof = serve_extra(a, serve)
+    serve["profile_env"] = prof["env"]
+    CLIENT_ENV.clear()
+    CLIENT_ENV.update(prof["client_env"])
     print(f"[synthgen] part {a.part} rank {rank}/{len(nodes)} nodes {nodes} placement {a.placement} "
           f"cleanup {pt.kill_stale_workers()}",
           flush=True)

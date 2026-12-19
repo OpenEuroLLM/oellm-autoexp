@@ -10,6 +10,12 @@ Everything the shell version had to quote — the ``--engram-config`` JSON, the 
 ``--speculative-config`` JSON, the engine flags of the teacher's ``serve.args`` — is one argv element here, so
 there is no second round of quoting to get wrong.
 
+Serve profiles (``--profile NAME`` / ``$SERVE_PROFILE``): a named variant in the teacher's ``serve.profiles`` --
+``args`` (engine flags that replace the same flags of the teacher / defaults), ``env`` (server environment) and
+``client_env`` (environment of the generation clients, e.g. ``OELLM_DP_AFFINITY_RANKS``). No profile = the serve
+block as before. Bench with ``--replay TRACE --arms ...`` replays recorded generation sessions
+(scripts/posttrain/infer/replay_bench.py) instead of the synthetic 512-token levels.
+
 Layout and engine come from the teacher's ``serve:`` block:
   * ``layout.data_parallel_size > 1`` -> DP x EP (one API server on rank 0, headless DP ranks elsewhere);
   * otherwise tensor x pipeline with ``--nnodes/--node-rank/--master-addr``.
@@ -117,7 +123,26 @@ def teacher_serve(name: str, cfg_path: Path = TEACHERS_YAML) -> dict:
         "ep": bool(lay.get("enable_expert_parallel")),
         "args": shlex.split(s.get("args") or ""),
         "env": {str(k): str(v) for k, v in (s.get("env") or {}).items()},
+        "profiles": dict(s.get("profiles") or {}),
     }
+
+
+def serve_profile(serve: dict, name: str) -> dict:
+    """The named profile of a serve block: {"args": [...], "env": {...}, "client_env": {...}} (all empty for "")."""
+    if not name:
+        return {"args": [], "env": {}, "client_env": {}}
+    prof = (serve.get("profiles") or {}).get(name)
+    if prof is None:
+        raise SystemExit(f"serve profile {name!r} not defined (profiles: {sorted(serve.get('profiles') or {})})")
+    return {"args": shlex.split(prof.get("args") or ""),
+            "env": {str(k): str(v) for k, v in (prof.get("env") or {}).items()},
+            "client_env": {str(k): str(v) for k, v in (prof.get("client_env") or {}).items()}}
+
+
+def profile_flags(defaults: Sequence[str], profile: Sequence[str], explicit: Sequence[str] = ()) -> list[str]:
+    """Engine flags in precedence order: the defaults (e.g. the DSpark memory budget), replaced by the profile's,
+    replaced by explicit ones (a sweep arm). Each later layer replaces a flag of the same name."""
+    return _merge_flags(_merge_flags(list(defaults), list(profile)), list(explicit))
 
 
 def pool_nodes() -> tuple[list[str], int]:
@@ -322,6 +347,7 @@ WARM_CACHE = bool(os.environ.get("WARM_CACHE"))
 def _env(serve: dict) -> dict:
     env = dict(os.environ)
     env.update(serve["env"])
+    env.update(serve.get("profile_env") or {})
     if WARM_CACHE:
         env["OELLM_WARM_CACHE"] = "1"
     return env
@@ -402,6 +428,11 @@ def _bench(url: str, args) -> int:
     client = str(ROOT / "scripts/posttrain/infer/bench_client.py")
     tail = ["--url", url, "--tokenizer", str(MODELS / args.serve["weights"]), "--levels", args.levels,
             "--max-tokens", str(args.tokens), "--out", str(out)]
+    if getattr(args, "replay", ""):
+        # workload replay: the recorded sessions of the fleet; aff arms pin X-data-parallel-rank over the DP size
+        tail += ["--replay", args.replay, "--arms", args.arms, "--format", args.replay_format,
+                 "--concurrency", str(args.replay_conc), "--dp-ranks", str(max(1, args.serve.get("dp", 1))),
+                 "--warmup-s", str(args.warmup_s), "--duration-s", str(args.duration_s)]
     sing = pick_singularity()
     env = dict(os.environ)
     env.setdefault("HF_HOME", str(Path(args.work) / "hf_home"))
@@ -470,6 +501,15 @@ def main(argv: list[str] | None = None) -> int:
                     help="do not kill stale vLLM workers of earlier killed runs on this node")
     ap.add_argument("--wait-s", type=int, default=int(os.environ.get("WAIT_S", "5400")))
     ap.add_argument("--teachers-yaml", default=str(TEACHERS_YAML))
+    ap.add_argument("--profile", default=os.environ.get("SERVE_PROFILE", ""),
+                    help="named serve profile of the teacher (serve.profiles in teachers.yaml); '' = none")
+    # bench: workload replay (scripts/posttrain/infer/replay_bench.py)
+    ap.add_argument("--replay", default=os.environ.get("REPLAY", ""), help="replay trace (workload_trace.py export)")
+    ap.add_argument("--arms", default=os.environ.get("ARMS", "g2:lb,g2:aff,g2:off,g1:lb,g1:aff"))
+    ap.add_argument("--replay-format", default=os.environ.get("REPLAY_FORMAT", "ds"), choices=("ds", "inkling"))
+    ap.add_argument("--replay-conc", type=int, default=int(os.environ.get("REPLAY_CONC", "384")))
+    ap.add_argument("--warmup-s", type=float, default=float(os.environ.get("WARMUP_S", "90")))
+    ap.add_argument("--duration-s", type=float, default=float(os.environ.get("DURATION_S", "330")))
     # bench
     ap.add_argument("--levels", default=os.environ.get("LEVELS", "8,32,64"))
     ap.add_argument("--tokens", type=int, default=int(os.environ.get("TOKENS", "512")))
@@ -502,9 +542,15 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[pool_teacher] rank {rank}: staggering {a.stagger_s * rank}s", flush=True)
         time.sleep(a.stagger_s * rank)
     print(f"[pool_teacher] {a.teacher} engine {a.engine} rank {rank}/{len(nodes)} nodes {nodes}", flush=True)
+    prof = serve_profile(a.serve, a.profile)
+    a.serve["profile_env"] = prof["env"]
     extra = shlex.split(a.extra_args or "")
     if a.engram_across_dp:
         extra += ["--engram-config", json.dumps(ENGRAM_ACROSS_DP, separators=(",", ":"))]
+    # the profile replaces the teacher's flags; explicit --extra-args (a sweep arm) replace the profile's
+    extra = profile_flags([], prof["args"], extra)
+    if a.profile:
+        print(f"[pool_teacher] serve profile {a.profile}: {prof}", flush=True)
     if a.mode == "serve":
         if rank > 0:
             return _serve_headless(a.serve, nodes, rank, a.engine, a.port, a.spec, extra)

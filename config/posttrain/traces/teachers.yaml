@@ -44,6 +44,20 @@ teachers:
             VLLM_SAFETENSORS_PREFETCH_THREADS: "8", VLLM_SAFETENSORS_PREFETCH_BLOCK_MB: "16",
             # the headless DP rank waits 5 min for the front-end by default; the 510 GB load needs more
             VLLM_HANDSHAKE_TIMEOUT_MINS: "45"}
+      # Named variants (pool_teacher.py --profile / synthgen_run.py --serve-profile; args replace the defaults and the
+      # flags above, client_env goes to every generation client). Measured on the replayed fleet workload
+      # (teacher_bench_ds41flash_replay_mn5.yaml, teacher_speed_mn5.md "Real-workload replay"); none = wave 1.
+      profiles:
+        # wave-2 generation: DP session affinity (traces/client.py: the turns of one conversation go to the engine
+        # whose prefix cache holds its history; vLLM's DP balancer routes by load only), prefix caching pinned on
+        # (already the vLLM default for this model), cached-token counts in the usage of every reply
+        gen2:
+          args: --enable-prefix-caching --enable-prompt-tokens-details
+          client_env: {OELLM_DP_AFFINITY_RANKS: "8"}
+        # bench arm: twice the per-step token budget (prefill-heavy tool sessions); memory at the DSpark budget unproven
+        gen2_mnbt4096:
+          args: --enable-prefix-caching --enable-prompt-tokens-details --max-num-batched-tokens 4096
+          client_env: {OELLM_DP_AFFINITY_RANKS: "8"}
       est_tok_s_per_node: 2500      # [est.] decode, batch ~256/node, 16B active
       licence: MIT
 
