@@ -1,0 +1,138 @@
+# Distribution overview of the generated chat / agentic part of the 2T anneal (docs/nucleus_hybrid_posttraining/
+# mix_overview.md): typed config of scripts/posttrain/traces/mix_overview.py (MixOverviewConfig, strict).
+#   python scripts/posttrain/traces/mix_overview.py --config config/posttrain/synthgen/mix_overview_cool2t.yaml
+#   ... -o source=records -o records_root=/gpfs/projects/ehpc533/users/korbip/data/posttrain/synth_cool2t_v1
+# source plan    = expected volumes from the plan (attempted = min(target, pool items)) x the measured kept tokens per
+#                  attempted item of the probes (profiles below), facets from local samples of the item pools,
+#                  structure (turns, tool calls, lengths) from the probe records;
+# source records = the same tables from generated records (kept only; tokens counted with the tokenizer).
+plan: config/posttrain/synthgen/cool2t_v1.yaml
+wave: config/experiments/korbi/posttrain/cool2t_genfleet_wave1_mn5.yaml
+items_config: config/posttrain/synthgen/items/cool2t_items_v1.yaml
+spec_taxonomy: config/posttrain/synthgen/items/spec_taxonomy_v1.yaml
+# local copies (semantic_breadth.md §1): the MN5 _manifest.json and samples of S00 of every pool
+manifest: output/semantic_breadth/items/_manifest.json
+items_dir: output/semantic_breadth/items
+sample: 3000
+facet_sample: 2000                    # FacetSource items built per session family
+tokenizer: ~/.cache/oellm/tokenizers/tokenizer-256k-agent/tokenizer.json
+source: plan
+records_root: ""
+out_json: output/mix_overview/mix_overview.json
+out_md: docs/nucleus_hybrid_posttraining/mix_overview.md
+out_html: output/mix_overview/mix_overview.html
+teachers: {DeepSeek-V4.1-Flash: 1.0}  # wave 1 (cool2t_v1.yaml has no teacher_mix); Inkling 2 Small: a later wave
+
+# GPU-h per 1B generated tokens (cooldown_2t_plan.md §2.3)
+gpuh_per_b_generated: 423
+
+# The CH ledger of the decay (cooldown_2t_plan.md §2.3, scenario cool2t_ch20_clean)
+ledger:
+  ch_sampled_B: 400
+  views_sampled_B: 148.6
+  nonview_early_B: 138.0             # 2T x 0.7 x 17 % CH x (1 - 0.42 views)
+  nonview_late_B: 113.4              # 2T x 0.3 x 27 % CH x (1 - 0.30 views)
+  weights_early: {B5_tools: 0.30, B1_general: 0.16, B6_multilingual: 0.14, B2_reasoning: 0.14, B3_if: 0.10,
+                  B4_rc: 0.06, B7_long: 0.06, B8_safety: 0.04}
+  weights_late: {B5_tools: 0.28, B1_general: 0.18, B6_multilingual: 0.16, B2_reasoning: 0.08, B3_if: 0.12,
+                 B4_rc: 0.06, B7_long: 0.07, B8_safety: 0.05}
+  needed_unique_B: {B1_general: 21.2, B2_reasoning: 7.1, B3_if: 13.7, B4_rc: 7.5, B5_tools: 36.6, B6_multilingual: 18.7,
+                    B7_long: 8.1, B8_safety: 5.6}
+
+# The G4 masked views that move into CH (cooldown_2t_plan.md §2.1, ok / ok_attribution only, without
+# Nemotron-Competitive-Programming-v1): unique B, sampled at 2x
+masked_views:
+  - {name: Nemotron-Cascade-SFT-Stage-2, unique_B: 38.3, kind: reasoning, think: 0.76, tool: 0.056, teacher: "R1-0528 / Qwen3-235B"}
+  - {name: Nemotron-Cascade-SFT-Stage-1, unique_B: 30.7, kind: reasoning, think: 1.0, tool: 0.0, teacher: "R1-0528 / Qwen3-235B"}
+  - {name: marin-open-thoughts-4-math, unique_B: 3.4, kind: reasoning, think: 1.0, tool: 0.0, teacher: Qwen3-32B}
+  - {name: marin-open-thoughts-4-science, unique_B: 1.2, kind: reasoning, think: 0.98, tool: 0.0, teacher: Qwen3-32B}
+  - {name: hermes-agent-reasoning-traces, unique_B: 0.4, kind: agentic, think: 1.0, tool: 1.0, teacher: "Kimi / GLM-5.1"}
+  - {name: marin-open-thoughts-4-code, unique_B: 0.3, kind: reasoning, think: 1.0, tool: 0.0, teacher: Qwen3-32B}
+
+# Per task: kept (rendered conversation) tokens per ATTEMPTED item, generated / kept, trace type, mode, structure.
+# Numbers: cool2t_items.md §8.1 / §8.5 (spec modes, n = 30-48), session_families.md §4 / §4.1 (n = 30), the pool
+# config's kept_per_item for the human / programmatic pools (synthetic_data.md §2.1 / §6, n = 8-35).
+# status: measured (a DS probe of this generator on these items) | assumed (older runs / other items) | open
+tasks:
+  chat: {kept_per_attempt: 5839, gen_per_kept: 0.98, trace_type: multi_turn_chat, think: 0.5,
+         probe: [output/cool2t_spec_probe/chat/chat.jsonl], ref: "cool2t_items.md §8.1 (n 30)"}
+  nothink_spec: {kept_per_attempt: 1005, gen_per_kept: 0.94, trace_type: single_turn, think: 0.0,
+                 probe: [output/bridge_lang_probe/nothink_spec/spec_nothink.jsonl], ref: "cool2t_items.md §8.5 (n 40)"}
+  identity: {kept_per_attempt: 0, trace_type: single_turn, status: assumed, ref: "export: false (rendered once the name is decided)"}
+  regen_nothink: {kept_per_attempt: 881, gen_per_kept: 0.96, trace_type: single_turn, think: 0.0,
+                  probe: [output/cool2t_spec_probe/regen_wildchat/regen.steps.jsonl], ref: "cool2t_items.md §8.1 regen_wildchat (n 30)"}
+  bridge: {kept_per_attempt: 1303, gen_per_kept: 1.2, trace_type: single_turn, think: 0.95, status: assumed,
+           conditions: {free: 0.5, instr_en: 0.25, instr_input: 0.2, nothink_flag: 0.05}, ref: "pool empty"}
+  bridge_spec: {kept_per_attempt: 2743, gen_per_kept: 1.66, trace_type: single_turn, think: 0.96,
+                conditions: {free: 0.75, instr_en: 0.14, instr_input: 0.07, nothink_flag: 0.04},
+                probe: [output/bridge_lang_probe/bridge_spec/spec_bridge.jsonl],
+                ref: "cool2t_items.md §8.5 / synthetic_data.md §12.1 (n 40; conditions = kept rows: free 21, instr_en 4, instr_input 2, /no_think 1)"}
+  if_human: {kept_per_attempt: 402, gen_per_kept: 1.08, trace_type: single_turn, think: 0.0, status: assumed,
+             ref: "synthetic_data.md §2.1 nothink"}
+  mtif_spec: {kept_per_attempt: 2724, gen_per_kept: 1.22, trace_type: multi_turn_chat, think: 0.5,
+              probe: [output/cool2t_spec_probe/mtif_spec/spec_mtif.jsonl], ref: "cool2t_items.md §8.1 (n 30)"}
+  if_spec: {kept_per_attempt: 744, gen_per_kept: 1.01, trace_type: single_turn, think: 0.0,
+            probe: [output/cool2t_spec_probe/if_spec/spec_if.jsonl], ref: "cool2t_items.md §8.1 (n 40)"}
+  levels: {kept_per_attempt: 3693, gen_per_kept: 4.76, trace_type: reasoning_levels, think: 0.75,
+           levels: {medium: 0.5, high: 0.5}, status: assumed,
+           ref: "synthetic_data.md §2.1 (n 8; rows: medium + high + one no-think answer per kept prompt; low pending)"}
+  regen_think: {kept_per_attempt: 1098, gen_per_kept: 1.61, trace_type: single_turn, think: 1.0, status: assumed,
+                ref: "synthetic_data.md §2.1 regen"}
+  safety_edgy: {kept_per_attempt: 2534, gen_per_kept: 1.04, trace_type: safety, think: 0.5,
+                probe: [output/cool2t_spec_probe/safety_edgy/spec_safety.jsonl], ref: "cool2t_items.md §8.1 (n 40)"}
+  safety_unsafe: {kept_per_attempt: 1079, gen_per_kept: 1.28, trace_type: safety, think: 0.5,
+                  probe: [output/cool2t_spec_probe/safety_unsafe/spec_safety.jsonl], ref: "cool2t_items.md §8.1 (n 40)"}
+  regen_safety: {kept_per_attempt: 914, gen_per_kept: 1.37, trace_type: safety, think: 0.5, status: assumed,
+                 ref: "synthetic_data.md §2.1 safety"}
+  longctx: {kept_per_attempt: 18227, gen_per_kept: 0.23, trace_type: long_context_qa, think: 0.5, status: assumed,
+            user_turns: 3, ref: "synthetic_data.md §2.1 longctx (14/15 turns, 19.5k tokens per conversation)"}
+  pushback: {kept_per_attempt: 2000, gen_per_kept: 2.6, trace_type: behaviour, think: 0.5, status: assumed,
+             probe: [output/synthgen_behaviour_probe/pushback_valid_probe/pushback.jsonl],
+             ref: "cool2t_items.md §8.4 (n 20, [est.] tokens)"}
+  premise: {kept_per_attempt: 600, gen_per_kept: 1.5, trace_type: behaviour, think: 0.0, status: assumed,
+            probe: [output/synthgen_behaviour_probe/premise_probe/premise.jsonl], ref: "cool2t_items.md §8.4 (n 20, [est.])"}
+  prob_math: {kept_per_attempt: 0, trace_type: rl_problems, ref: "RL problem seeds (not chat rows)"}
+  prob_if: {kept_per_attempt: 0, trace_type: rl_problems, ref: "RL problem seeds (not chat rows)"}
+  prob_code: {kept_per_attempt: 0, trace_type: rl_problems, ref: "RL problem seeds (not chat rows)"}
+  prob_tool: {kept_per_attempt: 0, trace_type: rl_problems, ref: "RL problem seeds (not chat rows)"}
+  tool_env: {kept_per_attempt: 6700, gen_per_kept: 0.41, trace_type: "agentic_session:env (templated)", think: 1.0,
+             status: assumed, user_turns: 2, tool_calls: 10, ref: "synthetic_data.md §6 env (32/32 kept, 6.7k tokens)"}
+  tool_pi: {kept_per_attempt: 4090, gen_per_kept: 0.26, trace_type: "agentic_session:pi (templated)", think: 1.0,
+            status: assumed, user_turns: 2, tool_calls: 8, ref: "synthetic_data.md §6 pi (26/30 kept)"}
+  tool_fc_mock: {kept_per_attempt: 1280, gen_per_kept: 0.55, trace_type: tool_call_single, think: 1.0, status: assumed,
+                 user_turns: 1, tool_calls: 2, ref: "synthetic_data.md §6 fc_mock (4/5 kept)"}
+  tool_fc_design: {kept_per_attempt: 2800, gen_per_kept: 3.85, trace_type: tool_call_single, think: 1.0, status: assumed,
+                   user_turns: 1, tool_calls: 3, ref: "synthetic_data.md §6 fc_sim (1/1 kept)"}
+  sess_data: {kept_per_attempt: 12638, gen_per_kept: 0.78, trace_type: "agentic_session:data_task", think: 1.0,
+              probe: [output/sessfam_probe/sess_data/sess_data.jsonl], ref: "session_families.md §4 (n 30)"}
+  sess_repo: {kept_per_attempt: 10619, gen_per_kept: 1.85, trace_type: "agentic_session:synth_repo", think: 1.0,
+              probe: [output/sessfam_probe/sess_repo/sess_repo.jsonl], ref: "session_families.md §4 (n 30)"}
+  sess_web: {kept_per_attempt: 1493, gen_per_kept: 1.97, trace_type: "agentic_session:web_task", think: 1.0,
+             probe: [output/sessfam_probe/sess_web/sess_web.jsonl], ref: "session_families.md §4 (n 30)"}
+  sess_api: {kept_per_attempt: 1678, gen_per_kept: 4.45, trace_type: "agentic_session:api_domain", think: 1.0,
+             probe: [output/sessfam_probe/sess_api/sess_api.jsonl], ref: "session_families.md §4 (n 30)"}
+  sess_recovery: {kept_per_attempt: 3103, gen_per_kept: 3.12, trace_type: "agentic_session:recovery", think: 1.0,
+                  probe: [output/sessfam_probe/sess_recovery/sess_recovery.jsonl], ref: "session_families.md §4 (n 30)"}
+  sess_explore_code: {kept_per_attempt: 2701, gen_per_kept: 2.04, trace_type: "agentic_session:explore_code", think: 1.0,
+                      probe: [output/explore_probe/sess_explore_code/sess_explore_code.jsonl],
+                      ref: "session_families.md §4.1 (n 30, 5 kept: not in wave 1)"}
+  sess_explore_docs: {kept_per_attempt: 2873, gen_per_kept: 1.05, trace_type: "agentic_session:explore_docs", think: 1.0,
+                      probe: [output/explore_probe/sess_explore_docs/sess_explore_docs.jsonl],
+                      ref: "session_families.md §4.1 (n 30, 5 kept: not in wave 1)"}
+
+# The blind spots of blind_spots.md §4 (amb_115000 capeval, 12-16) and the tasks that address them
+blind_spots:
+  - {spot: "reply language (MGSM answer in the asked language 21 %)", block: B6_multilingual,
+     tasks: [bridge_spec, bridge], target_B: 0.08}
+  - {spot: "multi-turn IF (Multi-IF turn 3 10 %, IFBench 28)", block: B3_if, tasks: [mtif_spec, if_spec, if_human, prob_if],
+     target_B: 0.088}
+  - {spot: "truncation + loops (IF 16 %, thinking 10 %)", block: B2_reasoning, tasks: [levels, regen_think], target_B: 0.066}
+  - {spot: "agentic multi-turn tools (BFCL multi-turn 4.5, held-out envs half of Qwen3.5)", block: B5_tools,
+     tasks: [sess_data, sess_repo, sess_web, sess_api, sess_recovery, tool_env, tool_pi, tool_fc_mock, tool_fc_design,
+             sess_explore_code, sess_explore_docs], target_B: 0.064}
+  - {spot: "unsafe compliance (XSTest unsafe 86 %)", block: B8_safety, tasks: [safety_unsafe, regen_safety], target_B: 0.015}
+  - {spot: "planning (plan -> execution 58.8)", block: B5_tools, tasks: [sess_recovery], target_B: 0.034}
+  - {spot: "over-abstention (SQuAD v2 14 %, CoQA 37 %)", block: B4_rc, tasks: [], target_B: 0.028,
+     note: "span-QA generator (G5 / B4) is not in cool2t_v1"}
+  - {spot: "/no_think ignored (compliance 4 %)", block: B1_general, tasks: [nothink_spec, if_spec, levels, bridge_spec],
+     target_B: 0.022, note: "rows need the mode flag rendered by the mask builder (build_chat_mask_data.py)"}
