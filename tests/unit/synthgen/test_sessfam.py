@@ -571,14 +571,16 @@ def test_cool2t_v1_session_family_tasks():
     plan = sp.load_plan(ROOT / "config/posttrain/synthgen/cool2t_v1.yaml")
     sess = [t for t in plan.tasks if "sessfam" in t.tags]
     assert {t.name for t in sess} == {"sess_data", "sess_repo", "sess_web", "sess_api", "sess_recovery",
-                                      "sess_explore_code", "sess_explore_docs"}
+                                      "sess_explore_code", "sess_explore_docs",
+                                      # wave 2 (mt_noise_intent.md): IF turns in sessions, intent in API sessions
+                                      "sess_data_if", "sess_repo_if", "sess_intent"}
     assert all(t.part == "shards" and sp.generator_of(t).runner == "tool" for t in sess)
     errors, _w = sp.validate_plan(plan)
     assert not errors, errors
     src = sp.presharded(plan, sp.shard_task(plan, sess[0], 3))
     assert src is not None and src.config.shards == plan.shards
     clean = sp.load_plan(ROOT / "config/posttrain/synthgen/cool2t_v1.yaml", ["exclude_tags=[sessfam]"])
-    assert len(clean.tasks) == len(plan.tasks) - 7
+    assert len(clean.tasks) == len(plan.tasks) - len(sess)
 
 
 _ = (re, Path, ROOT)

@@ -17,7 +17,8 @@ from oellm_autoexp.synthgen.generators import BASE_FIELDS
 from oellm_autoexp.synthgen.generators.synth import ADAPTERS, adapter_for, validate_kwargs
 from oellm_autoexp.synthgen.generators.tool import TOOL_GENERATORS
 
-CLIENT = {"teacher", "aux", "items", "n", "seed", "skip", "concurrency", "on_record", "noise"}
+CLIENT = {"teacher", "aux", "items", "n", "seed", "skip", "concurrency", "on_record", "noise",
+          "noise_fn"}   # noise_fn: synthgen's generation-time typo noise hook (mtif follow-ups), not a config option
 
 
 def _params(fn):

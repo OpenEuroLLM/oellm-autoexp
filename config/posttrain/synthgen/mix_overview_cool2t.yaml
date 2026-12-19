@@ -129,6 +129,20 @@ tasks:
   sess_explore_docs: {kept_per_attempt: 2873, gen_per_kept: 1.05, trace_type: "agentic_session:explore_docs", think: 1.0,
                       probe: [output/explore_probe/sess_explore_docs/sess_explore_docs.jsonl],
                       ref: "session_families.md §4.1 (n 30, 5 kept: not in wave 1)"}
+  # wave 2, mt_noise_intent.md: IF turns inside sessions (the family's probe yield x 0.7 for the IF checks [est.]) and
+  # the intent family ([est.] until the intent probe, §3.4)
+  sess_data_if: {kept_per_attempt: 8847, gen_per_kept: 1.11, trace_type: "agentic_session:data_task + IF turns",
+                 think: 1.0, status: assumed, user_turns: 3, tool_calls: 12.9,
+                 ref: "mt_noise_intent.md §1.4 (sess_data x 0.7)"}
+  sess_repo_if: {kept_per_attempt: 7433, gen_per_kept: 2.64, trace_type: "agentic_session:synth_repo + IF turns",
+                 think: 1.0, status: assumed, user_turns: 2.6, tool_calls: 27.1,
+                 ref: "mt_noise_intent.md §1.4 (sess_repo x 0.7)"}
+  intent_chat: {kept_per_attempt: 1200, gen_per_kept: 2.1, trace_type: behaviour, think: 0.5, status: assumed,
+                user_turns: 1.4, probe: [output/intent_probe/intent_probe/intent.jsonl],
+                ref: "mt_noise_intent.md §3.4 [est.] (yield 0.6, 30 % two-turn)"}
+  sess_intent: {kept_per_attempt: 1175, gen_per_kept: 6.4, trace_type: "agentic_session:api_domain intent",
+                think: 1.0, status: assumed, user_turns: 4, tool_calls: 4.7,
+                ref: "mt_noise_intent.md §3.4 (sess_api x 0.7)"}
 
 # The blind spots of blind_spots.md §4 (amb_115000 capeval, 12-16) and the tasks that address them
 blind_spots:
