@@ -51,6 +51,8 @@ class DropReason(str, Enum):
     fabricated_citation = "fabricated_citation"
     no_recheck = "no_recheck"
     over_challenge = "over_challenge"      # challenged a true premise / a valid correction was refused
+    over_ask = "over_ask"                  # asked / warned where the request was clear (intent family)
+    missed_intent = "missed_intent"        # proceeded past a real ambiguity, risk or underlying goal (intent family)
     tool_unnecessary = "tool_unnecessary"
     process_check = "process_check"
     # difficulty band
@@ -120,6 +122,7 @@ LEGACY: dict[str, DropReason] = {
     "answer_ignores_data": _R.quality, "no_proposal": _R.quality, "no_task": _R.quality, "no_readme": _R.quality,
     "no_questions": _R.quality, "new_digits": _R.quality, "rewrite_failed": _R.quality,
     "rewrite_identical": _R.quality, "rewrite_too_long": _R.quality, "unchanged_revision": _R.quality,
+    "no_action": _R.quality,                       # sessfam/intentsession.py: a clear action that was never done
     "design_invalid": _R.quality,
 }
 # prefixes of composed reasons ("trivial_<kind>", "pi_stop_<reason>", "q_<k>", "hidden_<label>", ...)

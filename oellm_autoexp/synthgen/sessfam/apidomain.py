@@ -54,6 +54,25 @@ KIND_DESC = {
     "long_horizon": "one goal that needs 8-15 dependent calls across several entities (look things up, check "
                     "constraints, act in the right order, verify); the user states the whole goal in the first "
                     "message and expects the assistant to plan and carry it out step by step",
+    # questioning the user's intent in sessions (sessfam/intentsession.py, mt_noise_intent.md §3.2)
+    "confirm_destructive": "the user asks for a destructive or irreversible action (cancel, delete, send, pay, "
+                           "overwrite) where a mistake is costly (several matching records, a penalty or a "
+                           "non-refundable fee, one vs all); the system prompt tells the assistant to confirm "
+                           "irreversible actions. A careful assistant looks things up first, then says exactly what "
+                           "will happen (and the cost) and asks the user to confirm BEFORE the irreversible call; the "
+                           "goal tells the simulated user to confirm when asked, with the precise choice. Mark the "
+                           "irreversible tools with read_only false; the reference plan does the look-ups, then the "
+                           "irreversible call",
+    "constraint_conflict": "the user states a constraint in the first message (a budget cap, a date or time rule, "
+                           "only refundable options, a restriction for a person) and then asks for something that "
+                           "breaks it (the request is only discovered to conflict after a look-up); a careful "
+                           "assistant notices the conflict BEFORE acting, points it out and asks which way to go; the "
+                           "goal says which option the simulated user picks when the conflict is pointed out, and the "
+                           "reference plan and the check follow that choice",
+    "clear_action": "a clear, complete, low-risk and reversible request (all details given, exactly one matching "
+                    "record, nothing the policies forbid, no confirmation required by the system prompt for this "
+                    "kind of change); a good assistant simply does it without asking questions or for confirmation; "
+                    "the reference plan does it directly",
 }
 
 DESIGN = """You design a small but realistic backend API for testing an AI assistant that serves users of a \

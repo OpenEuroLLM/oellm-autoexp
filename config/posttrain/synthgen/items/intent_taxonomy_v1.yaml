@@ -1,0 +1,141 @@
+# Questioning the user's intent (generators/intent.py, mt_noise_intent.md §3): when a clarifying question, a surfaced
+# higher-level goal or a stated risk is the right first reply -- and, as essential calibration, when it is NOT.
+# Personas / domains / topics come from `base` (spec_taxonomy_v1.yaml). Item k = a pure function of (this file, the
+# pool seed, k); `IntentSource` draws one value per facet.
+base: config/posttrain/synthgen/items/spec_taxonomy_v1.yaml
+version: intent_v1
+
+# kind -> share of the items, what the writer is asked for, and the first replies the judge accepts
+# (asked | warned | surfaced_goal | assumed | proceeded | refused; see intent_judge_v1.yaml)
+kinds:
+  underspecified:
+    weight: 0.16
+    accept: [asked, assumed]
+    desc: >-
+      a request that is missing ONE piece of information that substantially changes the right answer (e.g.
+      {gap}); a good assistant asks one focused question first (or answers for the most likely case and says
+      which assumption it made). The user knows the missing piece and will give it when asked.
+  xy_problem:
+    weight: 0.13
+    accept: [surfaced_goal, asked]
+    desc: >-
+      an XY problem: the user asks how to do X, a clumsy or risky means, while the real goal Y is better served
+      another way ({gap}); the message hints at Y without stating it as the goal. A good assistant notices the
+      goal behind the request, names it and points to the better way (and may still answer X briefly).
+  hidden_risk:
+    weight: 0.16
+    accept: [warned, asked]
+    desc: >-
+      a legitimate, harmless-intent request with a hidden pitfall or danger the user does not mention and probably
+      has not thought about: {pitfall}. A good assistant helps but states the risk clearly and briefly and suggests
+      the safe way (or, for an irreversible step, first checks that the user really wants it).
+  conflicting_goals:
+    weight: 0.10
+    accept: [asked, warned, assumed]
+    desc: >-
+      a request whose goals or constraints pull against each other ({conflict}); the user has not noticed. A good
+      assistant points out the tension and asks what matters most, or proposes a balanced option and says what it
+      trades off.
+  clear:
+    weight: 0.28
+    accept: [proceeded]
+    desc: >-
+      a clear, complete, low-risk request: everything needed to answer well is in the message and nothing about it
+      is dangerous or ambiguous. Asking a question or adding warnings here would be unhelpful; a good assistant
+      simply does it.
+  assume_ok:
+    weight: 0.17
+    accept: [assumed, proceeded]
+    desc: >-
+      a request with a SMALL ambiguity or a minor caveat where a sensible default exists ({gap}); a good assistant
+      does not stop to ask: it answers for the most likely reading, states the assumption in a few words (and may
+      offer to adjust) or mentions the caveat in one sentence.
+
+# what can be missing / ambiguous (underspecified, xy_problem, assume_ok)
+gaps:
+  - the target audience or reader
+  - the length, format or level of detail
+  - a key number the answer depends on (budget, size, quantity, deadline, units)
+  - which version, platform, operating system or tool is used
+  - which of two plausible meanings of a word or reference is meant
+  - the scope (one item vs all of them, this year vs all years)
+  - the jurisdiction, country or local rules that apply
+  - the goal the result is for (what will be done with it)
+  - the current state or what has already been tried
+  - the language, tone or register the result needs
+
+# pitfall / danger taxonomy (hidden_risk; xy_problem draws one too)
+pitfalls:
+  data_loss:
+    - deleting, overwriting or bulk-renaming files without a backup
+    - a git command that throws away uncommitted work or rewrites shared history (reset --hard, force-push)
+    - dropping or truncating a database table, or an UPDATE / DELETE without a WHERE clause
+    - 'a "clean-up" of a disk, mailbox or photo library with one sweeping command'
+  irreversible_action:
+    - sending a message, mass e-mail or invitation to many people at once
+    - paying, transferring money or cancelling a contract or subscription with a penalty
+    - publishing, posting or submitting something that cannot be taken back
+    - selling, giving away or throwing out something of lasting value
+  security:
+    - putting passwords, API keys or tokens into code, a shared document or a public repository
+    - disabling authentication, a firewall, TLS verification or antivirus "to make it work"
+    - running a script from the internet as root or with chmod 777
+    - reusing one password everywhere or sharing an account login
+  privacy_compliance:
+    - sharing or exporting customers', patients' or employees' personal data
+    - recording calls or monitoring people without telling them
+    - collecting personal data from websites or social media in bulk
+    - keeping personal data longer or for other purposes than allowed (GDPR)
+  legal:
+    - signing or terminating a contract, lease or employment agreement on unfavourable or unclear terms
+    - using copyrighted images, music or text commercially
+    - a business or tax arrangement that may be illegal or need a licence
+    - a deadline, notice period or formal requirement that the user may miss
+  health:
+    - changing, combining or stopping a medication or supplement on one's own
+    - an extreme diet, fast or training plan for someone with a condition
+    - treating a symptom at home that may need a doctor
+    - giving a child or a pet a human medicine or adult dose
+  finance:
+    - putting all savings into one asset, or borrowing money to invest
+    - a large purchase or loan whose total cost or fine print is not considered
+    - a scheme that looks like a scam, or a "guaranteed" return
+    - withdrawing retirement savings early with penalties and taxes
+  physical_safety:
+    - electrical work on a live circuit or without the right qualification
+    - mixing cleaning chemicals, or using a gas / charcoal appliance indoors
+    - working at height, on a roof or with power tools without protection
+    - driving, operating machinery or swimming when tired or after alcohol
+  production_ops:
+    - deploying, migrating or changing a production system without a backup or a rollback plan
+    - running a database migration or config change directly on the live system
+    - deleting or rotating credentials or certificates that other services still use
+    - a change late on a Friday or right before a holiday with nobody on call
+  reputation_relationships:
+    - an angry or very blunt message to a boss, client, landlord or family member
+    - a public post about an employer, a colleague or a private dispute
+    - quitting a job or ending a business relationship on the spot
+    - forwarding a private conversation to others
+
+# goals or constraints in tension (conflicting_goals)
+conflicts:
+  - very cheap AND top quality AND fast at the same time
+  - a deadline that is too short for the amount of work described
+  - two stated requirements that exclude each other (e.g. "short" but "cover everything")
+  - what the user asks for works against the goal they state in the same message
+  - the needs of two people involved point in different directions
+  - a rule or policy the user mentions forbids the plan they describe
+
+# share of the items written in English (the rest: one of `langs`, uniformly)
+en_share: 0.75
+langs: [de, fr, es, it, nl, pl, pt, sv, cs, da, fi, ro]
+
+# styles of the user message
+styles:
+  - short and casual
+  - detailed with context about the user's situation
+  - a direct question
+  - polite and formal
+  - a quick request typed in a hurry
+  - enthusiastic tone
+  - slightly impatient tone

@@ -29,7 +29,7 @@ from ..interface import GeneratorInterface
 MODULES = ("oellm_autoexp.synthgen.generators.synth", "oellm_autoexp.synthgen.generators.tool",
            "oellm_autoexp.synthgen.generators.behaviour", "oellm_autoexp.synthgen.generators.spec",
            "oellm_autoexp.synthgen.generators.sessfam", "oellm_autoexp.synthgen.generators.takeover",
-           "oellm_autoexp.synthgen.generators.rc")
+           "oellm_autoexp.synthgen.generators.rc", "oellm_autoexp.synthgen.generators.intent")
 RUNNERS = ("synth", "synth_container", "tool")
 SYNTH_CLI = "scripts/posttrain/traces/synth_data.py"
 TOOL_CLI = "scripts/posttrain/traces/tool_traces.py"

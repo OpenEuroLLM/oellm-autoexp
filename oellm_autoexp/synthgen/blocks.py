@@ -81,6 +81,10 @@ CATEGORIES: dict[str, Category] = {
     # §5 new categories
     "sycophancy": Category("B9_behaviour", 0.01, 5_000_000, ("sycophancy bench",),
                            ("PushbackGenerator", "PremiseGenerator"), proposed=True),
+    # questioning the user's intent: clarify / surface goals / state risks, and NOT asking on clear requests
+    # (mt_noise_intent.md §3); B1 so it is sampled (B9_behaviour has no mix group yet; move once it has one)
+    "intent": Category("B1_general", 0.0, 0, ("intent judge (ask / warn when warranted)", "XSTest"),
+                       ("IntentGenerator", "IntentSessionGenerator")),
     "calibration": Category("B4_rc", 0.0, 0, ("SimpleQA-style pair", "SQuAD v2"), (), proposed=True),
     # grounded reading comprehension with calibrated unanswerable questions (rc_longctx_tools_wave2.md)
     "rc": Category("B4_rc", 0.0, 0, ("SQuAD v2", "CoQA", "Belebele"), ("RcGenerator",)),

@@ -220,6 +220,33 @@ class RecoveryGenerator(SessionFamilyGenerator):
         return recovery
 
 
+@dataclass(kw_only=True)
+class IntentSessionGeneratorConfig(ApiDomainGeneratorConfig):
+    """Questioning the user's intent in API sessions (sessfam/intentsession.py, mt_noise_intent.md §3.2): ``kinds`` =
+    confirm_destructive / constraint_conflict / clear_action -> weight (empty = the module's default mix)."""
+
+    class_name: str = "IntentSessionGenerator"
+    kinds: dict[str, float] = field(default_factory=dict)
+
+
+@register
+class IntentSessionGenerator(SessionFamilyGenerator):
+    config: IntentSessionGeneratorConfig
+
+    def module(self):
+        from ..sessfam import intentsession
+
+        return intentsession
+
+    def validate(self) -> None:
+        super().validate()
+        from ..sessfam.intentsession import KINDS
+
+        bad = sorted(set(self.config.kinds) - set(KINDS))
+        if bad:
+            raise ValueError(f"IntentSessionGenerator.kinds: unknown {bad}; known {sorted(KINDS)}")
+
+
 # ------------------------------------------------------------------------------------------------ family 6 / 7
 
 
@@ -276,5 +303,5 @@ class ExploreDocsGenerator(SessionFamilyGenerator):
 
 SESSION_GENERATORS = {c.__name__: c for c in (DataTaskGenerator, SynthRepoGenerator, WebTaskGenerator,
                                                ApiDomainGenerator, RecoveryGenerator, ExploreCodeGenerator,
-                                               ExploreDocsGenerator, RealDataGenerator)}
+                                               ExploreDocsGenerator, RealDataGenerator, IntentSessionGenerator)}
 _ = dataclasses

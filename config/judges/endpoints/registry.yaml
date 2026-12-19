@@ -84,3 +84,7 @@ uses:
   # request; the clean request, the typo'd one and the answer
   noise_misread: {endpoint: inkling2small, template: noise_misread_v1}
   noise_misread_for_inkling: {endpoint: ds41flash, template: noise_misread_v1}
+  # generators/intent.py (mt_noise_intent.md §3): was the clarifying question / warning / surfaced goal of the first
+  # reply warranted and on point (over-asking on clear requests counts as a failure)
+  intent_judge: {endpoint: inkling2small, template: intent_judge_v1}
+  intent_judge_for_inkling: {endpoint: ds41flash, template: intent_judge_v1}
