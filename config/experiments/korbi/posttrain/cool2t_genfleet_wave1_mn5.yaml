@@ -27,6 +27,8 @@
 #       --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C $S/config \
 #       --config-name experiments/korbi/posttrain/cool2t_genfleet_wave1_mn5 --yes
 #   # one group / a few shards: ... 'aux.only_groups=[g1]' 'aux.only_servers=[0,1]'
+#   # wave 2+ from a NEW snapshot with the measured serve profile (teachers.yaml ds41flash serve.profiles; DP session
+#   # affinity etc., teacher_speed_mn5.md "Real-workload replay"): ... aux.snapshot=$R/autoexp_gen2 aux.serve_profile=gen2
 # Progress: python scripts/posttrain/traces/synthgen.py shards --plan config/posttrain/synthgen/cool2t_v1.yaml
 defaults:
   - synthgen_mn5
@@ -38,6 +40,7 @@ aux:
   work: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_runs_cool2t
   teacher: ds41flash
   spec: dspark5
+  serve_profile: ""        # "" = the wave-1 server; gen2 = teachers.yaml ds41flash serve.profiles.gen2
   server: 0
   part: "${oc.eval:'\"S%02d\" % int(${aux.server})'}"
   # task group (sweep below): name, index, tasks, weights
@@ -60,7 +63,7 @@ aux:
   only_servers: []
 
 backend:
-  command: sleep ${aux.delay_s} && ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --plan ${aux.plan} --part ${aux.part} --teacher ${aux.teacher} --spec ${aux.spec} --segment-s ${aux.segment_s} --state-dir ${aux.work} --placement ${aux.placement} --concurrency ${aux.concurrency} --group ${aux.group} --tasks ${aux.tasks} --weights ${aux.weights}
+  command: sleep ${aux.delay_s} && ${aux.py} ${aux.snapshot}/scripts/posttrain/traces/synthgen_run.py --plan ${aux.plan} --part ${aux.part} --teacher ${aux.teacher} --spec ${aux.spec} --segment-s ${aux.segment_s} --state-dir ${aux.work} --placement ${aux.placement} --concurrency ${aux.concurrency} --group ${aux.group} --tasks ${aux.tasks} --weights ${aux.weights} --serve-profile=${aux.serve_profile}
 
 job:
   name: cool2t_w1_${aux.group}_${aux.part}
