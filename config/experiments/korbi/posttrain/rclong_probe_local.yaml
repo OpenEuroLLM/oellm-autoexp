@@ -17,6 +17,10 @@ defaults:
 
 aux:
   concurrency: 12
+  # the shared test endpoint stalls under load: the client exits after 32 unanswered requests (TransportGuard; the
+  # items are not recorded), so a task is re-run (resumed) up to `retries` times, `retry_wait_s` apart
+  retries: 12
+  retry_wait_s: 600
   code: ${oc.env:PWD}
   py: python
   out: ${oc.env:PWD}/output/rclong_probe
@@ -38,8 +42,9 @@ backend:
     mkdir -p ${aux.out} &&
     (test -s ${aux.out}/items/rc_single/_counts.json || ${aux.build}) &&
     ${aux.sg} validate --plan ${aux.plan} ${aux.ov} &&
-    for t in ${aux.tasks}; do ${aux.sg} run-task --plan ${aux.plan} ${aux.ov} --task $t
-    --concurrency ${aux.concurrency} || exit 1; done &&
+    for t in ${aux.tasks}; do for r in $(seq ${aux.retries}); do ${aux.sg} run-task --plan ${aux.plan} ${aux.ov}
+    --task $t --concurrency ${aux.concurrency} && break; echo "[probe] $t: client exited (endpoint), retry $r in
+    ${aux.retry_wait_s}s"; sleep ${aux.retry_wait_s}; done; done &&
     ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/rclong_report.py --records '${aux.out}/*/*.jsonl'
     --out ${aux.out}/report.json --samples ${aux.out}/samples.md
 

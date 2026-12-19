@@ -1,0 +1,35 @@
+# @package _global_
+# Probe of the wave-2 session-family additions (docs/nucleus_hybrid_posttraining/rc_longctx_tools_wave2.md §5):
+# sessfam_probe_local.yaml with the wave-2 plan (config/posttrain/synthgen/sessfam_w2_probe_api.yaml) and a retry loop:
+# the shared DS test endpoint stalls under load, the client then exits after 32 unanswered requests (TransportGuard,
+# the items are not recorded), so a task is re-run (resumed) up to `retries` times, `retry_wait_s` apart. From the
+# repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config \
+#     --config-name experiments/korbi/posttrain/sessfam_w2_probe_local --yes 'aux.tasks=sess_api_mt sess_plan' aux.n=20
+# Result: ${aux.out}/report.json, ${aux.out}/samples.md (sessfam_report.py).
+defaults:
+  - sessfam_probe_local
+  - _self_
+
+aux:
+  tasks: sess_api_mt sess_plan sess_data_ml sess_api_ml sess_web_ml sess_data_real
+  n: 20
+  concurrency: 4
+  out: ${oc.env:PWD}/output/sessfam_w2_probe
+  plan: ${aux.code}/config/posttrain/synthgen/sessfam_w2_probe_api.yaml
+  web_store: ${oc.env:PWD}/output/sessfam_probe/web_store/web.sqlite
+  retries: 12
+  retry_wait_s: 600
+
+backend:
+  command: >-
+    mkdir -p ${aux.out} && ${aux.sg} validate --plan ${aux.plan} ${aux.ov}
+    && for t in ${aux.tasks}; do for r in $(seq ${aux.retries}); do
+    rem=$((${aux.n} - $(cat ${aux.out}/$t/*.jsonl 2>/dev/null | wc -l))); test $rem -le 0 && break;
+    ${aux.sg} run-task --plan ${aux.plan} ${aux.ov} --task $t --n $rem --concurrency ${aux.concurrency} && break; echo "[probe] $t: client exited (endpoint),
+    retry $r in ${aux.retry_wait_s}s"; sleep ${aux.retry_wait_s}; done; done
+    && PYTHONPATH=${aux.code} ${aux.py} ${aux.code}/scripts/posttrain/traces/sessfam_report.py
+    --records '${aux.out}/sess_*/*.jsonl' --out ${aux.out}/report.json --samples ${aux.out}/samples.md
+
+job:
+  name: sessfam_w2_probe
