@@ -18,7 +18,8 @@ its outputs must not change. This module is the richer model used by the synthge
   a calibrated mix is drawn per conversation by the caller (:data:`DEFAULT_MIX`: 0.6 / 0.3 / 0.1).
 
 Never touched (``noise.protected_spans`` plus more): code (fenced / inline), URLs, e-mail addresses, paths, file
-names, numbers, math, identifiers, quoted strings (``"..."``, ``'...'``, ``“...”``, ``«...»``, ``„...“``), XML-like
+names, numbers, math, identifiers, codes that mix letters and digits (``TP-90112``: the 12-19 probe's one misread
+was a slip inside such a code), all-caps acronyms, quoted strings (``"..."``, ``'...'``, ``“...”``, ``«...»``, ``„...“``), XML-like
 tags (``<answer></answer>``), and any span the caller passes in ``protect`` (constraint sentences, must-keep strings,
 text the answer quotes). Every operation is deterministic for a given ``random.Random``.
 """
@@ -183,7 +184,9 @@ _EXTRA_PROTECT = re.compile(
     r"|<<[^<>\n]{1,120}>>"                       # <<title>>
     r"|\[[A-Z][A-Z_ ]{2,}\]"                     # [DONE] / [END USER REQUEST]
     r"|\b(?:P\.S\.|e\.g\.|i\.e\.)"               # markers checkers look for
+    r"|\b(?=[\w-]*\d)(?=[\w-]*[^\W\d_])[\w-]+\b"   # codes mixing letters and digits (TP-90112, A4, COVID-19)
 )
+_LETTERS = re.compile(r"[^\W\d_]{2,}", re.UNICODE)
 
 
 def merge_spans(spans: Iterable[tuple[int, int]]) -> list[tuple[int, int]]:
@@ -201,6 +204,8 @@ def protect_spans(text: str, protect: Sequence[str] = ()) -> list[tuple[int, int
     occurrence of each string in ``protect``."""
     spans = list(protected_spans(text))
     spans += [(m.start(), m.end()) for m in _EXTRA_PROTECT.finditer(text)]
+    # all-caps acronyms, also inside a token (EU, TP in TP-90112); str.isupper is Unicode-aware
+    spans += [(m.start(), m.end()) for m in _LETTERS.finditer(text) if m.group(0).isupper()]
     for p in protect:
         p = str(p or "")
         if len(p.strip()) < 1:

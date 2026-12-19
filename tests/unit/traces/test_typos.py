@@ -83,3 +83,12 @@ def test_empty_and_non_latin():
     out, info = typos.typo_text("Γεια σας, θα ήθελα να μάθω πώς μπορώ να καθαρίσω τα δεδομένα.", "el", "heavy",
                                 random.Random(2))
     assert info["layout"] == "greek" and all(not ("a" <= ch.lower() <= "z") for ch in out)
+
+
+def test_codes_and_acronyms_protected():
+    # the 12-19 probe's one misread: a slip inside a reference code (TP-90112 -> RP-90112)
+    text = "Please quote the fine reference TP-90112 for my A4 sheet; the EU rule and COVID-19 rules apply here."
+    for i in range(40):
+        out, _ = typos.typo_text(text, "en", "heavy", random.Random(i))
+        for keep in ("TP-90112", "A4", "COVID-19"):
+            assert keep in out, (keep, out)
