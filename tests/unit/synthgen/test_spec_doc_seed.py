@@ -104,3 +104,36 @@ def test_spec_generator_grounded_fake_teacher(tmp_path, fake_server):
     assert len(recs) == 3 and all(r["keep"] for r in recs), [r["drop"] for r in recs]
     assert all(r["meta"]["doc_seed"]["id"].startswith("doc") and r["meta"]["doc_seed"]["persona_from_doc"]
                for r in recs)
+
+
+def copy_policy(body: dict) -> dict:
+    last = str((body.get("messages") or [{}])[-1].get("content") or "")
+    if last.startswith("Write one realistic message"):
+        if "own words" in last:          # the rewrite after a copy
+            return {"content": "Why do storks fly around the sea instead of across it, and where can I watch them?"}
+        return {"content": "Can you explain this: Passage 1: the migration of storks over the Strait of Gibraltar "
+                           "in spring 1."}
+    return {"content": "They use thermals over land, so they cross where the sea is narrowest."}
+
+
+def test_grounded_copy_check(tmp_path, fake_server):
+    from oellm_autoexp.synthgen.generators.spec import copied_ngrams
+
+    assert copied_ngrams("a b c d e f g h i", "x a b c d e f g h i y") == 2
+    _srv, url = fake_server(copy_policy)
+    cc = write_client_config(tmp_path / "client.yaml", url)
+    items = tmp_path / "items.jsonl"
+    items.write_text("".join(json.dumps({"id": f"spec/nothink/1/{k}", "lang": "en", "source": "spec_v1",
+                                         "spec": dict(SPEC, task=task)}) + "\n"
+                             for k, task in enumerate(["explain", "summarize"])))
+    plan = sp.plan_from_dict({
+        "seed": 3, "out_root": str(tmp_path / "gen"), "client_config": str(cc),
+        "sources": {"s": {"class_name": "JsonlSource", "paths": [str(items)]}},
+        "tasks": [{"name": "ns", "category": "nothink", "part": "A", "source": "s", "target": 2,
+                   "generator": {"class_name": "SpecGenerator", "mode": "nothink", "teacher": "fake",
+                                 "aux_teacher": "fake_nothink", "augment_frac": 0.0,
+                                 "doc_seed": {"snippets": snippets(tmp_path, n=1), "max_copy": 3}}}]})
+    recs = {r["item_id"] if "item_id" in r else r["id"]: r for r in sp.run_task(plan, plan.tasks[0], n=2)}
+    prompts = {k: r["rows"][0]["messages"][0]["content"] for k, r in recs.items() if r["keep"]}
+    assert prompts["spec/nothink/1/0"].startswith("Why do storks")        # explain: copied -> rewritten
+    assert prompts["spec/nothink/1/1"].startswith("Can you explain this")  # summarize may paste the text

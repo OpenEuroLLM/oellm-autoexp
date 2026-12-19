@@ -40,7 +40,8 @@ taxonomy's 480 coarse topics, so the topic distribution inherits the breadth of 
 from the item (``spec.doc = {"id", "text"}``, written by the pool builder's ``doc_seed`` option) or, on the fly,
 from ``doc_seed.snippets`` (a jsonl of ``{"id", "text"}``; snippet = hash of the item id, so it is deterministic and
 needs no pool rebuild). ``doc_seed.persona_from_doc`` lets the writer pick a user who fits the passage instead of
-the role facet (the trait facet stays). Records carry ``meta.doc_seed = {"id", "persona_from_doc"}``. Items without
+the role facet (the trait facet stays); a prompt that copies the passage (``doc_seed.max_copy`` word 8-grams,
+except tasks that paste a text) is rewritten once, else dropped (``prompt_copied``). Records carry ``meta.doc_seed = {"id", "persona_from_doc"}``. Items without
 a doc and a config without ``snippets`` write exactly as before.
 """
 
@@ -127,6 +128,17 @@ DOC_PERSONA = ("a person who would plausibly run into the passage's subject (pic
                "situation and an age that fit it; not a student or teacher unless the subject calls for one) and who "
                "{trait}")
 GROUNDED_MODES = ("nothink", "if", "bridge", "mtif")
+COPY_NOTE = ("\nImportant: write the message in the user's own words. Do not copy or paste sentences from the passage; "
+             "the user has never seen it.")
+
+
+def copied_ngrams(text: str, passage: str, n: int = 8) -> int:
+    """Word n-grams of ``text`` that also occur in ``passage`` (lower-cased, word characters only)."""
+    def grams(t):
+        w = re.findall(r"\w+", t.lower())
+        return {tuple(w[i:i + n]) for i in range(len(w) - n + 1)}
+
+    return len(grams(text) & grams(passage))
 
 
 def persona_trait(persona: str) -> str:
@@ -190,6 +202,12 @@ class DocSeedConfig(ConfigInterface):
     persona_from_doc: bool = False
     use_item_doc: bool = True
     max_words: int = 220
+    # a grounded prompt that shares >= max_copy word 8-grams with its passage is rewritten once, else dropped
+    # (prompt_copied); tasks that paste a text to work on may copy (0 = off). Probe 12-19: 12 % of grounded prompts
+    # pasted >= 10 8-grams, mostly outside these tasks (semantic_breadth.md §3.1)
+    max_copy: int = 10
+    copy_ok_tasks: list[str] = field(default_factory=lambda: ["summarize", "rewrite", "proofread", "extract",
+                                                              "data_table", "feedback", "classify"])
 
 
 @functools.lru_cache(maxsize=4)
@@ -285,13 +303,17 @@ class SpecGenerator(BaseGenerator):
     async def write(self, aux, it: Mapping, u: Usage) -> tuple[str | None, list[str]]:
         check = self.config.prior_context_check and self.config.mode != "safety"
         doc = self.doc_of(it)
-        for t in range(2 if check else 1):
+        ds = self.config.doc_seed
+        copy_check = (doc is not None and int(ds.max_copy) > 0
+                      and str((it.get("spec") or {}).get("task")) not in set(ds.copy_ok_tasks))
+        note, why = "", "prompt_prior_context"
+        for t in range(2 if (check or copy_check) else 1):
             if doc is None:
                 content = writer_prompt(dict(it, spec={k: v for k, v in (it.get("spec") or {}).items()
                                                        if k != "doc"}))
             else:
-                content = writer_prompt(it, doc, persona_from_doc=self.config.doc_seed.persona_from_doc)
-            content += RETRY_NOTE if t else ""
+                content = writer_prompt(it, doc, persona_from_doc=ds.persona_from_doc)
+            content += note
             rep = await aux.ask([{"role": "user", "content": content}], think=False,
                                 key=(str(it["id"]), "spec_write", *((t,) if t else ())), usage=u, role="prompt_writer",
                                 max_tokens=int(self.config.writer_max_tokens))
@@ -303,9 +325,14 @@ class SpecGenerator(BaseGenerator):
             lang = str(it.get("lang") or "en")
             if lang_problems(text, lang):
                 return None, ["prompt_lang"]
-            if not (check and PRIOR_CONTEXT.search(text)):
-                return text, []
-        return None, ["prompt_prior_context"]
+            if check and PRIOR_CONTEXT.search(text):
+                note, why = RETRY_NOTE, "prompt_prior_context"
+                continue
+            if copy_check and copied_ngrams(text, str(doc.get("text") or "")) >= int(ds.max_copy):
+                note, why = COPY_NOTE, "prompt_copied"
+                continue
+            return text, []
+        return None, [why]
 
     def base_item(self, it: Mapping, prompt: str) -> dict:
         s = dict(it.get("spec") or {})
@@ -395,4 +422,4 @@ def spec_rng(seed: int, kind: str, k: int) -> random.Random:
 
 __all__ = ["SpecGenerator", "SpecGeneratorConfig", "DocSeedConfig", "writer_prompt", "written_style",
            "tag_reasoning_lang", "MODES", "spec_rng", "PRIOR_CONTEXT", "UNGROUNDED_STYLES", "doc_for", "load_snippets",
-           "GROUNDED_MODES"]
+           "GROUNDED_MODES", "copied_ngrams"]
