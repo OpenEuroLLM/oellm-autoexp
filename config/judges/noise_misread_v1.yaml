@@ -1,0 +1,28 @@
+# Did the assistant misread a request because of the user's typos? (mt_noise_intent.md §2.4; synthgen
+# usernoise.MisreadCheckStep, the probe scripts/posttrain/traces/noise_probe.py). Generation-time typo noise reaches the
+# teacher; this judge (another family than the teacher, registry use noise_misread) compares the answer with the CLEAN
+# request the typos were made from. The judge sees only the visible answer.
+name: noise_misread_v1
+version: misread-oellm1
+kind: classify
+system: |-
+  You check training data for an AI assistant. A user wrote a message with typos. You see the message as the user intended it (clean), the message as the assistant received it (with typos), and the assistant's answer. Decide whether the answer addresses the request the user intended.
+user: |-
+  [INTENDED REQUEST (clean)]
+  {clean}
+  [END INTENDED REQUEST]
+
+  [RECEIVED REQUEST (with typos)]
+  {noisy}
+  [END RECEIVED REQUEST]
+
+  [ANSWER]
+  {answer}
+  [END ANSWER]
+
+  misread = the answer answers a different request because of a typo (a misread word, name, number, quantity or constraint changed what was done), or it acts on a wrong reading without asking. Answer quality, length and style do not matter here; a correct answer that also asks about an unclear word is NOT a misread. Answer with one JSON object and nothing else:
+  {{"misread": true/false,
+   "same_request": true/false,      // the answer addresses the intended request
+   "comments_on_typos": true/false,  // the answer remarks on the user's spelling or typos
+   "reason": "<one short sentence>"}}
+sampling: {temperature: 0.0, max_tokens: 400, seed: 0}

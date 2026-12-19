@@ -239,7 +239,9 @@ async def _run(a):
 def cmd_stats(a):
     from oellm_autoexp.traces.tool_common import summarize
 
-    recs = [r for p in a.records for r in read_jsonl(p)]
+    from oellm_autoexp.synthgen.record import tool_record_v0   # v1 records of a records step (NoiseStep)
+
+    recs = [tool_record_v0(r) for p in a.records for r in read_jsonl(p)]
     tok = None
     if a.tokenizer:
         from transformers import AutoTokenizer
@@ -288,12 +290,13 @@ def cmd_refilter(a):
 
 
 def cmd_export(a):
+    from oellm_autoexp.synthgen.record import tool_record_v0   # v1 records of a records step (NoiseStep)
     from oellm_autoexp.traces.tool_common import export_row
 
     stats: dict = {}
     rows = []
     for p in a.records:
-        for r in read_jsonl(p):
+        for r in map(tool_record_v0, read_jsonl(p)):
             if not r.get("keep"):
                 continue
             for mode in a.modes:

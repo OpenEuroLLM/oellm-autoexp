@@ -49,7 +49,9 @@ def test_all_templates_load_and_render():
             "rubric_batch", "revise_critique_v1", "revise_answer_v1"} <= set(names)
     fields = {"prompt": "p {x}", "answer_a": "a", "answer_b": "b", "answer": "r", "reference_block": "", "reply_block": "",
               "item": "i", "items": "1. i", "conversation": "p {x}", "failures": "f", "principles": "- x",
-              "critique": "p {x}", "language_rule": ""}
+              "critique": "p {x}", "language_rule": "",
+              # noise_misread_v1 / intent_judge_v1 (mt_noise_intent.md)
+              "clean": "p {x}", "noisy": "n", "kind": "k", "hidden": "h", "expected": "e"}
     for n in names:
         t = load_template(n)
         # kind revise: a request to the generating TEACHER (sampled), not a deterministic judge prompt

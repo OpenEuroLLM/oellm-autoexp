@@ -1,0 +1,146 @@
+"""User-turn typo noise in synthgen (usernoise.py): gate / severity, export-time NoiseStep (chat rows, IF rows, tool
+traces), skips, the misread judge step, the typed task field and the v1 tool-record view."""
+
+from __future__ import annotations
+
+import json
+import types
+
+from oellm_autoexp.synthgen import plan as sp
+from oellm_autoexp.synthgen import usernoise as un
+from oellm_autoexp.synthgen.record import Record, tool_record_v0
+
+TASK = types.SimpleNamespace(name="t")
+PROMPT = ("Hi there, could you please explain how the water cycle works and why clouds form over mountains? "
+          "I am preparing a short lesson for my class tomorrow and would like a clear, simple explanation.")
+ANSWER = "The water cycle moves water between the ocean, the air and the land. Clouds form when air rises."
+
+
+def _rec(i, prompt=PROMPT, meta=None, rmeta=None):
+    return Record(id=f"r{i}", keep=True, meta=dict(meta or {}), rows=[{
+        "id": f"r{i}#x", "messages": [{"role": "user", "content": prompt}, {"role": "assistant", "content": ANSWER}],
+        "meta": dict(rmeta or {"language": "en"})}])
+
+
+def _step(**kw):
+    cfg = un.NoiseStepConfig(noise=un.UserNoiseConfig(enabled=True, **kw))
+    return un.NoiseStep(cfg)
+
+
+def test_gate_share_and_determinism():
+    cfg = un.UserNoiseConfig(enabled=True, share=0.3)
+    sev = [un.gate(cfg, f"k{i}") for i in range(2000)]
+    share = sum(s is not None for s in sev) / 2000
+    assert 0.25 < share < 0.35 and sev == [un.gate(cfg, f"k{i}") for i in range(2000)]
+    assert un.gate(un.UserNoiseConfig(), "k1") is None                      # disabled by default
+    assert un.gate(un.UserNoiseConfig(enabled=True, share=1.0, langs=["de"]), "k1", "en") is None
+
+
+def test_noise_step_chat_rows():
+    recs = [_rec(i) for i in range(60)]
+    out = _step(share=1.0).apply(recs, task=TASK, plan=None)
+    changed = [r for r in out if r.rows[0]["messages"][0]["content"] != PROMPT]
+    assert len(changed) >= 50
+    r = changed[0]
+    um = r.rows[0]["meta"]["user_noise"]
+    assert um["stage"] == "export" and um["severity"] in ("light", "medium", "heavy") and "clean" not in um
+    assert r.rows[0]["messages"][1]["content"] == ANSWER                      # assistant untouched
+    # deterministic
+    again = _step(share=1.0).apply([_rec(i) for i in range(60)], task=TASK, plan=None)
+    assert [x.rows[0]["messages"][0]["content"] for x in again] == [x.rows[0]["messages"][0]["content"] for x in out]
+
+
+def test_noise_step_protects_constraints_and_quotes():
+    prompt = PROMPT + "\n\nInclude the keyword journey in your answer. End your answer with the exact phrase " \
+                      "\"Let me know if you have questions.\" and nothing after it."
+    cons = [{"type": "keywords_include", "keywords": ["journey"]},
+            {"type": "end_phrase", "phrase": "Let me know if you have questions."}]
+    out = _step(share=1.0, severity={"heavy": 1.0}).apply(
+        [_rec(i, prompt, rmeta={"language": "en", "constraints": cons}) for i in range(40)], task=TASK, plan=None)
+    for r in out:
+        u = r.rows[0]["messages"][0]["content"]
+        assert "journey" in u and "\"Let me know if you have questions.\"" in u
+
+
+def test_noise_step_skips():
+    # a constraint that re-reads the prompt, a proofreading spec task, an already noised chat row
+    a = _rec(1, rmeta={"language": "en", "constraints": [{"type": "repeat_prompt", "prompt": PROMPT}]})
+    b = _rec(2, meta={"spec": {"task": "proofread"}})
+    c = _rec(3, rmeta={"language": "en"}, meta={"noise": {"applied": True}})
+    d = _rec(4, prompt="ok thanks")                                           # too short
+    out = _step(share=1.0).apply([a, b, c, d], task=TASK, plan=None)
+    assert all(r.rows[0]["messages"][0]["content"] in (PROMPT, "ok thanks") for r in out)
+
+
+def test_answer_quotes_are_protected():
+    prompt = "Please rewrite this sentence in a formal register: the quarterly sales numbers went through the roof."
+    answer = "Formal: The quarterly sales numbers went through the roof is informal; better: sales rose sharply."
+    spans = un.shared_ngrams(prompt, answer, 4)
+    assert spans and "quarterly sales numbers went through the roof" in spans[0]
+
+
+def test_noise_step_tool_trace_and_v0_view():
+    conv = [{"role": "system", "content": "You are a tool assistant."},
+            {"role": "user", "content": PROMPT + " Put the final answer in <answer></answer>."},
+            {"role": "assistant", "content": "<think>\nok\n</think>\n\nDone. <answer>42</answer>"}]
+    v0 = {"id": "x:fake:0", "item_id": "x", "generator": "sess_data", "keep": True, "conversation": conv, "tools": [],
+          "verify": {"ok": True}, "usage": {}, "meta": {"kind": "sess_data"}}
+    rec = Record.from_dict(v0)
+    out = _step(share=1.0, severity={"heavy": 1.0}).apply([rec], task=TASK, plan=None)[0]
+    noisy = out.meta["trace"]["conversation"]
+    assert noisy[0] == conv[0] and noisy[2] == conv[2] and noisy[1]["content"] != conv[1]["content"]
+    assert "<answer></answer>" in noisy[1]["content"] and out.meta["user_noise"]["stage"] == "export"
+    back = tool_record_v0(json.loads(json.dumps(out.to_dict())))
+    assert back["conversation"] == noisy and back["keep"] and back["generator"] == "sess_data"
+    assert "trace" not in back["meta"] and back["meta"]["user_noise"]
+    assert tool_record_v0(v0) == v0                                           # a v0 record passes unchanged
+
+
+def test_generation_helpers():
+    cfg = un.UserNoiseConfig(enabled=True, share=1.0, severity={"medium": 1.0})
+    text, meta = un.noise_user_text(cfg, PROMPT, key="item1")
+    assert meta is not None and text != PROMPT and meta["clean"] == {"0": PROMPT} and meta["stage"] == "generation"
+    acc = un.merge_meta(None, meta)
+    acc = un.merge_meta(acc, {"severity": "medium", "lang": "en", "ops": {"letter": 2}, "turns": [1],
+                              "clean": {"1": "x"}, "stage": "generation"})
+    assert acc["turns"] == [0, 1] and acc["clean"]["1"] == "x"
+    assert un.noise_user_text(un.UserNoiseConfig(), PROMPT, key="item1") == (PROMPT, None)
+
+
+class _FakeJudge:
+    def __init__(self, misread):
+        self.misread = misread
+        self.calls = 0
+
+    def map(self, reqs):
+        self.calls += len(reqs)
+        return [{"text": json.dumps({"misread": self.misread, "same_request": not self.misread, "reason": "x"})}
+                for _ in reqs]
+
+
+def test_misread_check_step():
+    def rec(i, sev):
+        return _rec(i, "cna u explain teh water cycle", rmeta={"language": "en", "user_noise": {
+            "stage": "generation", "severity": sev, "clean": {"0": "can you explain the water cycle"}}})
+
+    judge = _FakeJudge(misread=True)
+    st = un.MisreadCheckStep(un.MisreadCheckStepConfig(), client=judge)
+    out = st.apply([rec(1, "heavy"), rec(2, "light"), _rec(3)], task=TASK, plan=None)
+    assert judge.calls == 1 and [r.keep for r in out] == [False, True, True]
+    assert out[0].meta["misread_check"]["misread"] is True
+    ok = un.MisreadCheckStep(un.MisreadCheckStepConfig(), client=_FakeJudge(False)).apply(
+        [rec(4, "medium")], task=TASK, plan=None)
+    assert ok[0].keep
+    assert un.parse_misread("no json") is None
+
+
+def test_plan_parses_user_noise_and_steps(tmp_path):
+    d = {"seed": 1, "out_root": str(tmp_path), "sources": {}, "tasks": [
+        {"name": "t", "category": "general", "part": "P", "target": 1,
+         "generator": {"class_name": "PremiseGenerator"},
+         "user_noise": {"enabled": True, "share": 0.5, "severity": {"light": 1.0}},
+         "steps": [{"class_name": "NoiseStep", "noise": {"share": 0.2}}, {"class_name": "MisreadCheckStep"}]}]}
+    plan = sp.plan_from_dict(d)
+    t = plan.tasks[0]
+    assert t.user_noise.enabled and t.user_noise.share == 0.5
+    assert t.steps[0].noise.share == 0.2

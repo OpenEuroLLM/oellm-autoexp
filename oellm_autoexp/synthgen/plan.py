@@ -23,7 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def ensure_registrations() -> None:
-    from . import pairs, revise, semdedup, sources, steps  # noqa: F401
+    from . import pairs, revise, semdedup, sources, steps, usernoise  # noqa: F401
     from .generators import ensure_registrations as gens
 
     gens()
@@ -823,7 +823,7 @@ def run_task(plan: PlanConfig, task: TaskConfig, *, url: str | None = None, n: i
                      on_record=TransportGuard(lambda r: append_jsonl(out, stamp_teacher(r, teacher.name, aux.name,
                                                                                        jname))),
                      noise=noise_config(ccfg), max_completion_tokens=task.budget.max_completion_tokens,
-                     judge=judge)
+                     judge=judge, user_noise=task.user_noise if task.user_noise.enabled else None)
     return asyncio.run(gen.generate(items, ctx))
 
 

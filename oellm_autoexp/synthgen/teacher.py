@@ -84,3 +84,4 @@ class GenContext:
     noise: dict = dataclasses.field(default_factory=dict)
     max_completion_tokens: int = 0
     judge: Any = None                 # cross-family judge Teacher (GeneratorConfig.judge); None = the aux judges
+    user_noise: Any = None            # TaskConfig.user_noise (usernoise.UserNoiseConfig); None / disabled = clean

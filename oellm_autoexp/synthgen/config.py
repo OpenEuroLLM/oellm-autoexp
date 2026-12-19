@@ -17,6 +17,7 @@ from typing import Any
 from compoconf import ConfigInterface
 
 from .interface import GeneratorInterface, ItemSourceInterface, StepInterface
+from .usernoise import UserNoiseConfig
 
 
 @dataclass(kw_only=True)
@@ -50,7 +51,8 @@ class TaskConfig(ConfigInterface):
     ``target`` = attempted items (records, kept or dropped) in ``<out_root>/<name>/<stem>.jsonl``; ``part`` = the
     pool run that serves it, or ``shards`` = split over the plan's shard parts (one per fleet server, see
     :class:`PlanConfig`); ``seed`` overrides the derived task seed; ``block`` overrides the category's block;
-    ``export: false`` = never tokenized (identity rows with placeholders).
+    ``export: false`` = never tokenized (identity rows with placeholders). ``user_noise``: generation-time typo noise
+    on user turns (``synthgen.usernoise``, mt_noise_intent.md §2; off by default).
     ``shard_of`` / ``shard`` / ``shards`` are set by the shard expansion (:func:`plan.shard_task`), never in a plan.
     """
 
@@ -67,6 +69,8 @@ class TaskConfig(ConfigInterface):
     steps: list[StepInterface.cfgtype] = field(default_factory=list)
     budget: BudgetConfig = field(default_factory=BudgetConfig)
     tags: list[str] = field(default_factory=list)          # e.g. seed_only: PlanConfig.exclude_tags drops the task
+    # generation-time typo noise on the user turns a native generator writes / plays (usernoise.py; default off)
+    user_noise: UserNoiseConfig = field(default_factory=UserNoiseConfig)
     shard_of: str = ""
     shard: int = -1
     shards: int = 0

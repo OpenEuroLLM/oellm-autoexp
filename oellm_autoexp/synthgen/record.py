@@ -222,6 +222,21 @@ class Record:
         return n // 4
 
 
+def tool_record_v0(d: Mapping[str, Any]) -> dict:
+    """A v1 record of a TOOL trace (``meta.trace``, written by a records step such as ``usernoise.NoiseStep``) ->
+    the v0 tool-record layout ``tool_traces.py export / stats`` read (trace at top level, ``drop_reasons``); any
+    other record is returned unchanged."""
+    if int(d.get("schema_version") or 0) < SCHEMA_VERSION or not isinstance((d.get("meta") or {}).get("trace"), Mapping):
+        return dict(d)
+    meta = dict(d["meta"])
+    trace = dict(meta.pop("trace"))
+    keep = bool(d.get("keep"))
+    drops = [] if keep else list(meta.get("drop_raw") or d.get("drop") or [])
+    return {**trace, "id": d.get("id"), "item_id": d.get("item_id"), "generator": d.get("gen") or trace.get("generator"),
+            "keep": keep, "drop_reasons": drops, "usage": dict(d.get("usage") or {}), "meta": meta,
+            "checks": dict(d.get("checks") or {})}
+
+
 # ---------------------------------------------------------------- jsonl io
 
 
