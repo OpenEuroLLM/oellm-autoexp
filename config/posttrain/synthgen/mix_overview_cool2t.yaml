@@ -136,3 +136,13 @@ blind_spots:
      note: "span-QA generator (G5 / B4) is not in cool2t_v1"}
   - {spot: "/no_think ignored (compliance 4 %)", block: B1_general, tasks: [nothink_spec, if_spec, levels, bridge_spec],
      target_B: 0.022, note: "rows need the mode flag rendered by the mask builder (build_chat_mask_data.py)"}
+
+# Hand-written reading notes, rendered above the generated tables (2026-12-19, plan source)
+commentary:
+  - "Volumes: ~119B kept tokens planned (116B in wave 1) from ~155B generated (~66k GPU-h), next to 74B unique G4 masked views. The 400B CH budget samples the views at 2x (149B, 37 %) and the generated blocks at 1-2 epochs where they are full."
+  - "Over-covered blocks: B8 safety x1.9, B3 IF x1.6, B1 general x1.3 of the unique tokens the ledger needs. That slack is where export-time semantic dedup / cluster caps can cut without falling below the ledger (semantic_breadth.md §4)."
+  - "Source gaps, not facet gaps: B2 reasoning x0.19 (295k levels problems), B7 long context x0.22 (97k FinePDFs-Edu docs), B4 RC 0 (no span-QA generator in cool2t_v1). Reasoning tokens come mostly from the masked views (Cascade SFT, 69 of 74B)."
+  - "Trace types: ~30 % single-turn, ~28 % multi-turn chat, ~29 % agentic sessions, 9 % safety. One family (sess_data) is 54 % of the agentic tokens; the templated env / pi sessions are 50 % fs_chain and 49 % data_multi (the repo templates are exhausted)."
+  - "Language: 80 % English; each of the 24 EU languages ~0.8 %. Tool sessions, multi-turn IF, levels and long context are English only."
+  - "Mode: ~2/3 of the tokens carry reasoning (sessions, bridge, about half of chat / mtif / safety); thinking levels are almost all the default; high exists only in B2 levels and low is not generated."
+  - "Topics: near uniform over 40 everyday domains x 12 topics, 40 task types and 98 roles, so breadth is capped by the taxonomy. Within one task x topic the written prompts collapse to one problem template (semantic_breadth.md §2): ~520 items per task x topic in nothink_spec."
