@@ -136,3 +136,43 @@ Next, in order:
 - DeepSeek on LUMI: first full load with EP, correctness, throughput.
 - Wire the LUMI endpoints into `synthgen` (`teacher_mix`; one base URL per node). This needs a job array of `serve_lumi.sh` plus a generator job on LUMI that can reach the nodes.
 - GPU budget: project_465002530 had 1.50M of 1.75M GPU-h used on 2026-12-18 (85.7 %), shared by OpenEuroLLM.
+
+## 7. LUMI generation fleet (from 2026-12-19)
+
+Scope (generation coordinator, session oellm-autoexp-hybrid-01; user decision 2026-12-19):
+- DS-V4.1-Flash generation of tasks **not** owned by MN5 wave 1. Mistral 5 Flash is dropped (licence).
+- Every generator class that can run here is smoke-tested on LUMI with a separate `out_smoke/` root, and validity / kept-rate are compared with the MN5 probes.
+- Budget: **up to 40k GPU-h** on project_465002530.
+
+**Pieces:**
+
+| piece | where |
+|---|---|
+| repo snapshot (oellm_autoexp, scripts, config; `SYNC_STAMP`) | `$B/repo` |
+| generator venv (no torch; compoconf, hydra-fast 0.1.2, httpx, openai, fasttext-predict, transformers) | `$B/env/gen` |
+| item pools (`_items_cool2t`, without `_work`) | `$B/data/_items_cool2t` (rsync from MN5 via transfer1.bsc.es) |
+| IF dependencies (lid.176, nltk, pylibs) | `$B/deps/posttrain_ifdeps` |
+| outputs: production / smoke | `$B/out/<plan stem>/<task>/shards/S<k>/` / `$B/out_smoke/...` |
+| launcher | `scripts/korbi/lumi/synthgen_lumi.sh` |
+| ownership | `config/posttrain/synthgen/placement.yaml` |
+
+**Launcher:**
+- One LUMI-G node per array element.
+- The element starts `serve_lumi.sh ds41` in the background, waits for `/v1/models`, then runs `synthgen_run.py --plan <LUMI copy> --part S<k> --tasks … --url http://localhost:8400 --no-guard`. Segments run until the allocation end minus 10 min; outputs are append-only and resumable.
+- The LUMI copy of the plan rewrites only `_vars.items` and `out_root`.
+- `MODE=prod` refuses any task × part that `placement.yaml` does not place on lumi.
+- Runners: `synth` only. `synth_container` / `tool` need the MN5 training image (code execution in bwrap), so prob_code / prob_tool / the tool families are not placed here yet.
+
+**Placement rule:**
+- A task × shard is generated at exactly one site.
+- Production on LUMI only for tasks placed in `placement.yaml`; currently `prob_math` (all shards).
+- Tasks MN5 wave 1 owns are smoke-tested only (`MODE=smoke`, `out_smoke/`, never merged).
+
+**Sync to MN5:** finished shard outputs go to the plan's MN5 `out_root` (`/gpfs/projects/ehpc533/users/korbip/data/posttrain/synth_cool2t_v1/<task>/shards/S<k>/`). [to build: periodic rsync from LUMI through the BSC movers]
+
+### 7.1 GPU-h ledger (cap 40,000)
+Counted as allocated MI250 GCDs × elapsed, from `sacct` (8 per node-hour). This is an upper bound: LUMI may bill a full node at fewer GPU-h. Totals:
+
+| date | item | GCD-h | cumulative |
+|---|---|---|---|
+| 2026-12-18/19 | bring-up + optimisation (build, smoke, profiles, benches; all jobs since 12-18) | 169 | 169 |
