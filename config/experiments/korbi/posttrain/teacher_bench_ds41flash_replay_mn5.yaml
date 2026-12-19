@@ -1,0 +1,100 @@
+# @package _global_
+# DS-V4.1-Flash serving on the REAL generation workload (teacher_speed_mn5.md "Real-workload replay"): the wave-1
+# fleet's server (fork, DP8 x EP on 2 nodes, DSpark 5, the DSpark memory budget) replaying the recorded sessions of
+# the wave-1 tasks (scripts/posttrain/traces/workload_trace.py export -> replay_v1.jsonl; bench_client.py --replay).
+# Two servers (sweep, one 2-node run each, <= 2 h):
+#   gen2          = serve profile gen2 (teachers.yaml: prefix caching pinned on + cached-token usage) with the wave-1
+#                   budget (--max-num-batched-tokens 2048) = exactly what `synthgen_run.py --serve-profile gen2` serves;
+#                   client arms g2 / g1 x lb (vLLM's least-loaded DP routing = wave 1) / aff (X-data-parallel-rank by
+#                   session) / off (unique cache_salt per request = no prefix reuse), and aff at 768 slots;
+#   gen2_mnbt4096 = the same with --max-num-batched-tokens 4096 (prefill-heavy tool sessions).
+# Placement: yield_only (healthy nodes; never starts / yields while a priority >= 100 run waits), priority 6 = placed
+# before the fleet (priority 5) at the start of the generation host's allocation. Snapshot autoexp_srvopt1.
+#   R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_srvopt1
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C $S/config \
+#     --config-name experiments/korbi/posttrain/teacher_bench_ds41flash_replay_mn5 --yes
+# Output: ${aux.work}/<srv>/replay_<srv>.bench.json (one entry per arm: output / prompt / computed-prefill tok/s,
+# prefix hit rate, DSpark acceptance per position, KV usage, waiting, preemptions, TTFT, output tok/s per task).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  teacher: ds41flash
+  engine: fork
+  spec: dspark5
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/serve_opt
+  trace: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_bench/replay_v1.jsonl
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_srvopt1
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: ${aux.repo}/scripts/posttrain/traces/pool_teacher.py
+  guard: ${aux.repo}/scripts/posttrain/traces/synthgen_run.py --wrap --placement yield_only --
+  nodes: 2
+  time: "02:00:00"
+  priority: 6
+  # server variant (sweep): serve profile + the budget flags the profile does not set (synthgen_run's DS_EXTRA)
+  srv: gen2
+  extra: "--gpu-memory-utilization 0.96 --max-num-seqs 128 --max-num-batched-tokens 2048"
+  arms: "g2:lb,g2:aff,g2:off,g1:lb,g1:aff,g2:aff@768,g1:aff@768"
+  conc: 384                # the fleet's per-server client concurrency (cool2t_genfleet_wave1_mn5.yaml)
+  warmup_s: 90
+  duration_s: 330
+  wait_s: 3000             # give up when the server is not up in 50 min (a cold load is ~15-25 min)
+  tag: replay_${aux.srv}
+
+backend:
+  # flags / JSON go through the environment (the step wraps the command in bash -c '...'; pool_teacher reads them)
+  env:
+    REPO: ${aux.repo}
+    SPEC: ${aux.spec}
+    EXTRA_ARGS: ${aux.extra}
+    SERVE_PROFILE: ${aux.srv}
+    REPLAY: ${aux.trace}
+    ARMS: ${aux.arms}
+    REPLAY_CONC: ${aux.conc}
+    WARMUP_S: ${aux.warmup_s}
+    DURATION_S: ${aux.duration_s}
+    WAIT_S: ${aux.wait_s}
+    WARM_CACHE: "1"
+  command: >-
+    ${aux.py} ${aux.guard} ${aux.py} ${aux.script} bench --teacher ${aux.teacher} --engine ${aux.engine}
+    --work ${aux.work}/${aux.srv} --port ${aux.port} --tag ${aux.tag} --engram-across-dp
+
+job:
+  name: teacher_bench_ds41flash_replay_${aux.srv}
+  base_output_dir: ${aux.work}/pool/${aux.srv}
+  est_steps: 1
+  est_step_time_s: 7200
+  metadata:
+    pool_use_excluded_nodes: false
+    pool_priority: ${aux.priority}
+  state_events: []
+
+sweep:
+  type: list
+  store_sweep_json: true
+  groups:
+    - type: list
+      configs:
+        - aux.srv: gen2
+          aux.extra: "--gpu-memory-utilization 0.96 --max-num-seqs 128 --max-num-batched-tokens 2048"
+          aux.arms: "g2:lb,g2:aff,g2:off,g1:lb,g1:aff,g2:aff@768,g1:aff@768"
+        - aux.srv: gen2_mnbt4096
+          aux.extra: "--gpu-memory-utilization 0.96 --max-num-seqs 128"
+          aux.arms: "g2:aff,g1:aff,g2:aff@768,g1:aff@768,g2:lb"
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
+
+stage: posttrain

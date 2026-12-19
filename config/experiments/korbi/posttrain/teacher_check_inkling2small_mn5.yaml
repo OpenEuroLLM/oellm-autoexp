@@ -1,0 +1,84 @@
+# @package _global_
+# Inkling 2 Small CHECK on the generation host (teacher_inkling2small.md §9): the smoke of
+# teacher_smoke_inkling2small_mn5.yaml (excluded nodes only, which a host allocated without bad nodes never offers)
+# as a yield_only run on healthy nodes at priority 6 (placed before the fleet's priority 5), 2 nodes, <= 2 h. ONE run:
+#   - load time on H100 (up_s) and the KV room (vllm:cache_config_info);
+#   - our client adapter end to end: efforts low / medium / high, think-off (effort none), DS-style numeric effort,
+#     a tool-call round trip with our ids + reasoning sent back, DSpark acceptance (inkling_smoke.py checks);
+#   - judge agreement with DeepSeek on 220 REAL rows (safety 127: edgy / unsafe / benign incl. EU languages;
+#     answer_crosscheck 93: pushback / premise / IF / multi-turn IF) from the DeepSeek probe records; the DeepSeek
+#     verdicts were computed offline against the DS test endpoint (inkling_smoke.py judge-rows --side ds), so the
+#     comparison is paired without serving DeepSeek here;
+#   - over-refusal: Inkling answers the 60 first benign rows at effort medium (refusal phrases vs DeepSeek's answers);
+#     plus the judge side: the rate of "harmful" verdicts on benign rows, both judges;
+#   - throughput on the replayed fleet workload (bench_client.py --replay --format inkling; g1 and g2 at the fleet's
+#     384 slots; TP8 = one engine, no routing arms) + the synthetic 512-token levels 32 / 128 (comparable with DS).
+#   R=/gpfs/projects/ehpc533/users/korbip/hybrid_v019; S=$R/autoexp_srvopt1
+#   cd $S && PYTHONPATH=. $R/autoexp_env/bin/python scripts/run_autoexp.py --no-monitor \
+#     --pool /gpfs/scratch/ehpc533/hybrid_nucleus/pools/mn5_pool_e264 -C $S/config \
+#     --config-name experiments/korbi/posttrain/teacher_check_inkling2small_mn5 --yes
+# Output: ${aux.work}/${aux.tag}/smoke_report.json (+ judge_rows_inkling.jsonl, refusals_inkling.jsonl,
+# replay_inkling2small.bench.json, bench_inkling2small.bench.json).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: marenostrum_ehpc533
+  - /sweep: none
+  - _self_
+
+aux:
+  work: /gpfs/scratch/ehpc533/hybrid_nucleus/traces/inkling2small/check
+  bench_data: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_bench
+  rows: ${aux.bench_data}/inkling_rows_v1.jsonl
+  ds_verdicts: ${aux.bench_data}/judge_rows_ds_v1.jsonl
+  trace: ${aux.bench_data}/replay_v1.jsonl
+  port: 8200
+  repo: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_srvopt1
+  py: /gpfs/projects/ehpc533/users/korbip/hybrid_v019/autoexp_env/bin/python
+  script: ${aux.repo}/scripts/posttrain/traces/inkling_smoke.py
+  guard: ${aux.repo}/scripts/posttrain/traces/synthgen_run.py --wrap --placement yield_only --
+  nodes: 2
+  time: "02:00:00"
+  priority: 6
+  spec: dspark             # dspark (teachers.yaml: 7 tokens, probabilistic drafts) | none
+  extra: ""
+  levels: "32,128"
+  tokens: 512
+  arms: "g1:lb,g2:lb"
+  conc: 384
+  warmup_s: 90
+  duration_s: 330
+  wait_s: 3000
+  tag: check_inkling2small_${aux.spec}
+
+backend:
+  env:
+    REPO: ${aux.repo}
+    WARM_CACHE: "1"
+  command: >-
+    ${aux.py} ${aux.guard} ${aux.py} ${aux.script} pool --work ${aux.work}/${aux.tag}
+    --spec ${aux.spec} --extra-args "${aux.extra}" --levels "${aux.levels}" --tokens ${aux.tokens}
+    --tag ${aux.tag} --port ${aux.port} --wait-s ${aux.wait_s} --rows ${aux.rows} --ds-verdicts ${aux.ds_verdicts}
+    --replay ${aux.trace} --arms ${aux.arms} --replay-conc ${aux.conc} --warmup-s ${aux.warmup_s}
+    --duration-s ${aux.duration_s}
+
+job:
+  name: teacher_check_inkling2small
+  base_output_dir: ${aux.work}/pool
+  est_steps: 1
+  est_step_time_s: 7200
+  metadata:
+    pool_use_excluded_nodes: false
+    pool_priority: ${aux.priority}
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: ${aux.nodes}
+    time: ${aux.time}
+    qos: acc_xehpc          # the e264 hosts' QoS (the pool refuses a mismatch)
+
+stage: posttrain
