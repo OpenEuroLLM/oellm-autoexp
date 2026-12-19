@@ -76,6 +76,11 @@ sources:
   sessfam_recovery: {class_name: FacetSource, family: recovery, taxonomy: "${_vars.sessfam_taxonomy}", n: 2000000}
   sessfam_explore_code: {class_name: FacetSource, family: explore_code, taxonomy: "${_vars.sessfam_taxonomy}", n: 1500000}
   sessfam_explore_docs: {class_name: FacetSource, family: explore_docs, taxonomy: "${_vars.sessfam_taxonomy}", n: 1500000}
+  # document-grounded spec pools (semantic_breadth.md §5): spec facets + one passage of _passages_v1 in spec.doc
+  nothink_doc: {class_name: ShardedJsonlSource, dir: "${_vars.items}/nothink_doc"}
+  if_doc: {class_name: ShardedJsonlSource, dir: "${_vars.items}/if_doc"}
+  mtif_doc: {class_name: ShardedJsonlSource, dir: "${_vars.items}/mtif_doc"}
+  bridge_doc: {class_name: ShardedJsonlSource, dir: "${_vars.items}/bridge_doc"}
 
 # weight = share of a server's 384 concurrent requests, ~ the task's generated tokens (kept x generated / kept)
 tasks:
@@ -117,7 +122,9 @@ tasks:
   # ---- B1 chat (spec scenarios: persona x goal x topic x language x mode), no-think, identity
   - {name: chat, category: general, part: shards, source: chat_spec, target: 3000000, weight: 6, tags: [spec],
      generator: {class_name: ChatGenerator}, steps: "${_vars.revise}"}
-  - {name: nothink_spec, category: nothink, part: shards, source: nothink_spec, target: 10000000, weight: 2,
+  # taxonomy-only spec targets halved 12-19 (the other half: the *_doc tasks below; semantic_breadth.md §4-§5). Items
+  # are taken in hash-rank order, so a lower target keeps the items wave 1 already generated
+  - {name: nothink_spec, category: nothink, part: shards, source: nothink_spec, target: 5000000, weight: 1,
      tags: [spec], generator: {class_name: SpecGenerator, mode: nothink}, steps: "${_vars.revise}"}
   - {name: identity, category: identity, part: shards, source: identity, target: 274, weight: 0.2, export: false,
      generator: {class_name: IdentityGenerator, per_row: 8}}
@@ -135,17 +142,35 @@ tasks:
      generator: {class_name: BridgeGenerator, conditions: {free: 0.5, instr_en: 0.25, instr_other: 0.2,
                                                            nothink_flag: 0.05}, other_input: 1.0, retries: 0},
      steps: "${_vars.revise}"}
-  - {name: bridge_spec, category: multilingual, part: shards, source: bridge_spec, target: 7000000, weight: 5,
+  - {name: bridge_spec, category: multilingual, part: shards, source: bridge_spec, target: 3500000, weight: 2.5,
      tags: [spec], generator: {class_name: SpecGenerator, mode: bridge,
                                bridge: {conditions: {free: 0.5, instr_en: 0.25, instr_other: 0.2, nothink_flag: 0.05},
                                         other_input: 1.0, retries: 0}}, steps: "${_vars.revise}"}
   # ---- B3 IF: human IF prompts (checked constraints), multi-turn IF and IF no-think on spec prompts
   - {name: if_human, category: if, part: shards, source: if_human, target: 100000, weight: 0.5,
      generator: {class_name: NothinkGenerator}, steps: "${_vars.revise}"}
-  - {name: mtif_spec, category: if_multi_turn, part: shards, source: mtif_spec, target: 6000000, weight: 4,
+  - {name: mtif_spec, category: if_multi_turn, part: shards, source: mtif_spec, target: 3000000, weight: 2,
      tags: [spec], generator: {class_name: SpecGenerator, mode: mtif}, steps: "${_vars.revise}"}
-  - {name: if_spec, category: if, part: shards, source: if_spec, target: 8000000, weight: 1.5, tags: [spec],
+  - {name: if_spec, category: if, part: shards, source: if_spec, target: 4000000, weight: 0.75, tags: [spec],
      generator: {class_name: SpecGenerator, mode: if}, steps: "${_vars.revise}"}
+  # ---- document-grounded spec tasks (wave 2, semantic_breadth.md §5): the writer takes the subject from the item's
+  # passage (spec.doc), picks a user who fits it (persona_from_doc) and must not paste it (copy check, max_copy word
+  # 8-grams; paste-type tasks exempt). Tag doc: the passage ids in meta.doc_seed are the attribution table of the
+  # CC BY-SA release (docs/aiact/copyright_policy.md).
+  - {name: nothink_doc, category: nothink, part: shards, source: nothink_doc, target: 5000000, weight: 1,
+     tags: [spec, doc], generator: {class_name: SpecGenerator, mode: nothink,
+                                    doc_seed: {persona_from_doc: true, max_copy: 10}}, steps: "${_vars.revise}"}
+  - {name: if_doc, category: if, part: shards, source: if_doc, target: 4000000, weight: 0.75, tags: [spec, doc],
+     generator: {class_name: SpecGenerator, mode: if, doc_seed: {persona_from_doc: true, max_copy: 10}},
+     steps: "${_vars.revise}"}
+  - {name: mtif_doc, category: if_multi_turn, part: shards, source: mtif_doc, target: 3000000, weight: 2,
+     tags: [spec, doc], generator: {class_name: SpecGenerator, mode: mtif,
+                                    doc_seed: {persona_from_doc: true, max_copy: 10}}, steps: "${_vars.revise}"}
+  - {name: bridge_doc, category: multilingual, part: shards, source: bridge_doc, target: 3500000, weight: 2.5,
+     tags: [spec, doc], generator: {class_name: SpecGenerator, mode: bridge,
+                                    doc_seed: {persona_from_doc: true, max_copy: 10},
+                                    bridge: {conditions: {free: 0.5, instr_en: 0.25, instr_other: 0.2, nothink_flag: 0.05},
+                                             other_input: 1.0, retries: 0}}, steps: "${_vars.revise}"}
   # ---- B2 reasoning levels (medium + high; low pending), think regeneration of seed-only reasoning prompts
   - {name: levels, category: levels, part: shards, source: levels_math, target: 400000, weight: 1.5,
      generator: {class_name: LevelsGenerator, arms: [{name: medium, effort: null, steer: false, samples: 2},

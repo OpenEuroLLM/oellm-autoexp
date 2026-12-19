@@ -73,6 +73,16 @@ tasks:
               probe: [output/cool2t_spec_probe/mtif_spec/spec_mtif.jsonl], ref: "cool2t_items.md §8.1 (n 30)"}
   if_spec: {kept_per_attempt: 744, gen_per_kept: 1.01, trace_type: single_turn, think: 0.0,
             probe: [output/cool2t_spec_probe/if_spec/spec_if.jsonl], ref: "cool2t_items.md §8.1 (n 40)"}
+  # document-grounded spec tasks (wave 2; semantic_breadth.md §5): yields of the 12-19 grounded re-probe
+  nothink_doc: {kept_per_attempt: 1005, gen_per_kept: 0.94, trace_type: single_turn, think: 0.0, status: assumed,
+                probe: [output/cool2t_doc_probe/nothink_doc/spec_nothink.jsonl], ref: "taxonomy-only nothink (§8.5) until the grounded probe"}
+  if_doc: {kept_per_attempt: 744, gen_per_kept: 1.01, trace_type: single_turn, think: 0.0, status: assumed,
+           probe: [output/cool2t_doc_probe/if_doc/spec_if.jsonl], ref: "taxonomy-only if (§8.1) until the grounded probe"}
+  mtif_doc: {kept_per_attempt: 2724, gen_per_kept: 1.22, trace_type: multi_turn_chat, think: 0.5, status: assumed,
+             probe: [output/cool2t_doc_probe/mtif_doc/spec_mtif.jsonl], ref: "taxonomy-only mtif (§8.1) until the grounded probe"}
+  bridge_doc: {kept_per_attempt: 2743, gen_per_kept: 1.66, trace_type: single_turn, think: 0.96, status: assumed,
+               conditions: {free: 0.75, instr_en: 0.14, instr_input: 0.07, nothink_flag: 0.04},
+               probe: [output/cool2t_doc_probe/bridge_doc/spec_bridge.jsonl], ref: "taxonomy-only bridge (§8.5) until the grounded probe"}
   levels: {kept_per_attempt: 3693, gen_per_kept: 4.76, trace_type: reasoning_levels, think: 0.75,
            levels: {medium: 0.5, high: 0.5}, status: assumed,
            ref: "synthetic_data.md §2.1 (n 8; rows: medium + high + one no-think answer per kept prompt; low pending)"}

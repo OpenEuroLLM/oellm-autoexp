@@ -342,6 +342,72 @@ pools:
     kept_per_item: 18227
     kept_ref: synthetic_data.md §2.1 longctx (14/15 turns, 19,529 tokens per conv)
 
+  # ------------------------------------------------------------------ document-grounded spec pools (wave 2)
+  # semantic_breadth.md §5: the same spec facets (task / persona / style / length / language) + one passage of the
+  # licence-clean passage corpus (passage_corpus.py: FineWeb / FineWeb-2 / FinePDFs ODC-By, Wikipedia CC BY-SA ->
+  # the released data is CC BY-SA, docs/aiact/copyright_policy.md) in spec.doc. The writer takes the subject from the
+  # passage (SpecGenerator doc_seed, cool2t_v1.yaml *_doc tasks: persona from the passage, copy check). Passage =
+  # hash of the item id (outside the facet rng stream); match_lang: a passage in the item's language (bridge).
+  # Pool seed 2027: other ids and facet draws than the taxonomy-only pools (seed 2026). kept_per_item = the
+  # taxonomy-only measurement until the 12-19 grounded re-probe (semantic_breadth.md §5.3).
+  nothink_doc:
+    kind: specs
+    spec_kind: nothink
+    category: nothink
+    generator: SpecGenerator(mode nothink, doc_seed)
+    licence: own (spec_taxonomy_v1) + passages (_passages_v1, ODC-By / CC BY-SA); prompts written by DS-V4.1-Flash (MIT)
+    seed: 2027
+    en_frac: 1.0
+    doc_seed: &DOCSEED {snippets: /gpfs/projects/ehpc533/users/korbip/data/posttrain/synth/_passages_v1/corpus.jsonl.gz, match_lang: true}
+    per_chunk: 250000
+    chunks: 21
+    target: 5000000
+    kept_per_item: 1005
+    kept_ref: cool2t_items.md §8.5 nothink (taxonomy-only writer)
+  if_doc:
+    kind: specs
+    spec_kind: if
+    category: if_multi_turn
+    generator: SpecGenerator(mode if, doc_seed)
+    licence: own (spec_taxonomy_v1) + passages (_passages_v1, ODC-By / CC BY-SA); prompts written by DS-V4.1-Flash (MIT); constraints programmatic
+    seed: 2027
+    en_frac: 1.0
+    doc_seed: *DOCSEED
+    per_chunk: 250000
+    chunks: 17
+    target: 4000000
+    kept_per_item: 744
+    kept_ref: cool2t_items.md §8.1 if (taxonomy-only writer)
+  mtif_doc:
+    kind: specs
+    spec_kind: mtif
+    category: if_multi_turn
+    generator: SpecGenerator(mode mtif, doc_seed)
+    licence: own (spec_taxonomy_v1) + passages (_passages_v1, ODC-By / CC BY-SA); prompts written by DS-V4.1-Flash (MIT)
+    seed: 2027
+    en_frac: 1.0
+    doc_seed: *DOCSEED
+    per_chunk: 250000
+    chunks: 13
+    target: 3000000
+    kept_per_item: 2724
+    kept_ref: cool2t_items.md §8.1 mtif (taxonomy-only writer)
+  bridge_doc:
+    kind: specs
+    spec_kind: bridge
+    category: multilingual
+    generator: SpecGenerator(mode bridge, doc_seed)
+    licence: own (spec_taxonomy_v1) + passages in the item's language (_passages_v1, ODC-By / CC BY-SA); prompts written by DS-V4.1-Flash (MIT)
+    seed: 2027
+    langs: [bg, cs, da, de, el, es, et, fi, fr, ga, hr, hu, it, lt, lv, mt, nl, "no", pl, pt, ro, sk, sl, sv]
+    en_frac: 0.0
+    doc_seed: *DOCSEED
+    per_chunk: 250000
+    chunks: 15
+    target: 3500000
+    kept_per_item: 2743
+    kept_ref: cool2t_items.md §8.5 bridge (taxonomy-only writer)
+
   # ------------------------------------------------------------------ chat_sft_v1 prompts: near-dup reference only (never output)
   ref_aya: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/aya.jsonl.gz], chunks: 4}
   ref_oasst2: {kind: reference, files: [/gpfs/projects/ehpc533/users/korbip/data/posttrain/chat_sft/oasst2.jsonl.gz], chunks: 1}
