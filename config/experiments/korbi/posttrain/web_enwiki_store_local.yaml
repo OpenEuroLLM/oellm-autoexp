@@ -1,0 +1,48 @@
+# @package _global_
+# Offline web store of the FULL English Wikipedia (HF wikimedia/wikipedia 20231101.en, 41 parquet files, 6.4M pages;
+# CC BY-SA 4.0) for the wave-2 research sessions (docs/nucleus_hybrid_posttraining/rc_longctx_tools_wave2.md §4.1:
+# sess_web_wiki / sess_web_ml). The wave-1 sess_web and the capeval web held-out items use the 240k-page Simple
+# English store (simplewiki_v1); this store is ~27x larger, so seed pages and their link clusters rarely repeat.
+# Built on the WORKSTATION (scripts/posttrain/rl/web/build_store.sh: ingest + FTS + finalize, then netem CA), staged
+# to MN5 scratch with stage_to_mn5.sh (web/enwiki_v1/). Resumable only per step (a crash re-runs the ingest).
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config \
+#     --config-name experiments/korbi/posttrain/web_enwiki_store_local --yes [aux.stage=false]
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  code: ${oc.env:PWD}
+  out: ${oc.env:PWD}/output/web_enwiki_v1
+  name: enwiki_v1
+  revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa
+  stage: true
+  urls: >-
+    $(python -c "from huggingface_hub import HfFileSystem as F; print(' '.join('https://huggingface.co/datasets/wikimedia/wikipedia/resolve/${aux.revision}/20231101.en/' + p.split('/')[-1] for p in sorted(F().ls('datasets/wikimedia/wikipedia@${aux.revision}/20231101.en', detail=False))))")
+
+backend:
+  command: >-
+    cd ${aux.code} && mkdir -p ${aux.out} &&
+    (test -f ${aux.out}/web.sqlite.done || (OUT=${aux.out} WIKI_HF="${aux.urls}" bash scripts/posttrain/rl/web/build_store.sh
+    && rm -rf ${aux.out}/dl && touch ${aux.out}/web.sqlite.done)) &&
+    (test "${aux.stage}" != "True" -a "${aux.stage}" != "true" || bash scripts/posttrain/rl/web/stage_to_mn5.sh ${aux.out} ${aux.name})
+
+job:
+  local: true
+  name: web_enwiki_store
+  base_output_dir: ${aux.out}/_runs
+  est_steps: 1
+  est_step_time_s: 14400
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "12:00:00"
+
+stage: posttrain

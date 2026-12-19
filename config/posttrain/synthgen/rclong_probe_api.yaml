@@ -1,0 +1,31 @@
+# Probe of the wave-2 grounded RC (B4) and long-document (B7) tasks (docs/nucleus_hybrid_posttraining/
+# rc_longctx_tools_wave2.md §5): RcGenerator / LongDocGenerator on a probe-scale build of the rclong item pools
+# (scripts/posttrain/traces/rclong_items.py, --set scale=0.004 pool_scale=0.0002, languages en / de / fr / pl / sv;
+# the same code path as the production pools). Teacher + aux + judge = the DS TEST endpoint (synth_v0.yaml
+# ds41flash_api*, TESTING ONLY, <= 16 in flight). Same-family blind check / verdict here (the production plan names
+# the cross-family Inkling entry when it is served). Run: config/experiments/korbi/posttrain/rclong_probe_local.yaml.
+_vars:
+  items: output/rclong_probe/items
+
+seed: 2026
+out_root: output/rclong_probe
+concurrency: 12
+
+sources:
+  rc_single: {class_name: ShardedJsonlSource, dir: "${_vars.items}/rc_single"}
+  rc_multi: {class_name: ShardedJsonlSource, dir: "${_vars.items}/rc_multi"}
+  rc_table: {class_name: ShardedJsonlSource, dir: "${_vars.items}/rc_table"}
+  long_doc_w2: {class_name: ShardedJsonlSource, dir: "${_vars.items}/long_doc_w2"}
+  long_bundle: {class_name: ShardedJsonlSource, dir: "${_vars.items}/long_bundle"}
+
+tasks:
+  - {name: rc_single, category: rc, part: P, source: rc_single, target: 40, export: false,
+     generator: {class_name: RcGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: rc_multi, category: rc, part: P, source: rc_multi, target: 30, export: false,
+     generator: {class_name: RcGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: rc_table, category: rc, part: P, source: rc_table, target: 25, export: false,
+     generator: {class_name: RcGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: longdoc, category: long, part: P, source: long_doc_w2, target: 24, export: false,
+     generator: {class_name: LongDocGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: longbundle, category: long, part: P, source: long_bundle, target: 20, export: false,
+     generator: {class_name: LongDocGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}

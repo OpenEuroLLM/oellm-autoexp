@@ -1,0 +1,60 @@
+# @package _global_
+# Probe of the wave-2 grounded RC (B4) and long-document (B7) tasks (docs/nucleus_hybrid_posttraining/
+# rc_longctx_tools_wave2.md §5). Items: a probe-scale build of the rclong pools (rclong_items.py, the production code
+# path; built first if missing). Plan: config/posttrain/synthgen/rclong_probe_api.yaml. Teacher + aux = the DS TEST
+# endpoint (10.6.0.30:8000, testing only, <= 16 in flight), so it runs on the WORKSTATION as a local job: no Slurm.
+# LID: fastText lid.176 via fasttext-predict in ${aux.pylibs}. From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config \
+#     --config-name experiments/korbi/posttrain/rclong_probe_local --yes [aux.tasks='rc_single rc_multi']
+# Result: ${aux.out}/report.json, samples.md (+ <task>/*.jsonl records).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  concurrency: 12
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/rclong_probe
+  plan: ${aux.code}/config/posttrain/synthgen/rclong_probe_api.yaml
+  items_config: ${aux.code}/config/posttrain/synthgen/items/rclong_items_v1.yaml
+  pylibs: ${oc.env:HOME}/.cache/oellm/pylibs
+  lid_model: ${oc.env:HOME}/.cache/oellm/lid/lid.176.ftz
+  tasks: rc_single rc_multi rc_table longdoc longbundle
+  env: PYTHONPATH=${aux.pylibs}:${aux.code} OELLM_LID_MODEL=${aux.lid_model}
+  ov: -o out_root=${aux.out} -o _vars.items=${aux.out}/items
+  sg: ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/synthgen.py
+  build: >-
+    ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/rclong_items.py run --config ${aux.items_config}
+    --set work=${aux.out}/items_work --set out=${aux.out}/items --set scale=0.004 --set pool_scale=0.0002
+    --set 'langs=[en, de, fr, pl, sv]' --stages fetch decon build shard
+
+backend:
+  command: >-
+    mkdir -p ${aux.out} &&
+    (test -s ${aux.out}/items/rc_single/_counts.json || ${aux.build}) &&
+    ${aux.sg} validate --plan ${aux.plan} ${aux.ov} &&
+    for t in ${aux.tasks}; do ${aux.sg} run-task --plan ${aux.plan} ${aux.ov} --task $t
+    --concurrency ${aux.concurrency} || exit 1; done &&
+    ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/rclong_report.py --records '${aux.out}/*/*.jsonl'
+    --out ${aux.out}/report.json --samples ${aux.out}/samples.md
+
+job:
+  local: true
+  name: rclong_probe
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "08:00:00"
+
+stage: posttrain

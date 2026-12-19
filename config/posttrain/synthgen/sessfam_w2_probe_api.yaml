@@ -1,0 +1,47 @@
+# Probe of the wave-2 session-family additions (docs/nucleus_hybrid_posttraining/rc_longctx_tools_wave2.md §4-§5)
+# against the DeepSeek-V4.1-Flash TEST endpoint (synth_v0.yaml ds41flash_api*, testing only, <= 16 in flight), on
+# the workstation (local sandbox). Run through config/experiments/korbi/posttrain/sessfam_probe_local.yaml with
+#   aux.plan=$PWD/config/posttrain/synthgen/sessfam_w2_probe_api.yaml aux.out=$PWD/output/sessfam_w2_probe
+#   'aux.tasks=sess_data_ml sess_api_mt sess_plan sess_api_ml sess_web_ml sess_data_real' aux.n=20
+# (the job overrides out_root and _vars.web_store: the local Simple English store; production uses enwiki_v1).
+# New pool seed 2027: the items differ from the wave-1 pools (seed 2026).
+_vars:
+  web_store: output/sessfam_probe/web_store/web.sqlite
+  taxonomy: config/posttrain/synthgen/items/session_facets_v1.yaml
+  tables: output/rclong_probe/items/data_tables
+  eu: {bg: 1, cs: 1, da: 1, de: 1, el: 1, es: 1, et: 1, fi: 1, fr: 1, ga: 1, hr: 1, hu: 1, it: 1, lt: 1, lv: 1, mt: 1,
+       nl: 1, "no": 1, pl: 1, pt: 1, ro: 1, sk: 1, sl: 1, sv: 1}
+
+seed: 2026
+out_root: output/sessfam_w2_probe
+concurrency: 6
+
+sources:
+  data_ml: {class_name: FacetSource, family: data_task, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2027,
+            langs: "${_vars.eu}"}
+  api_ml: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2027,
+           langs: "${_vars.eu}"}
+  web_ml: {class_name: FacetSource, family: web_task, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2027,
+           langs: "${_vars.eu}"}
+  api_mt: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2027,
+           scenario_set: scenarios_mt}
+  api_plan: {class_name: FacetSource, family: api_domain, taxonomy: "${_vars.taxonomy}", n: 1000, seed: 2027,
+             scenario_set: scenarios_plan}
+  tables: {class_name: ShardedJsonlSource, dir: "${_vars.tables}"}
+
+tasks:
+  - {name: sess_data_ml, category: tool, part: P, source: data_ml, target: 20, export: false,
+     generator: {class_name: DataTaskGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: sess_api_ml, category: tool, part: P, source: api_ml, target: 20, export: false,
+     generator: {class_name: ApiDomainGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
+  - {name: sess_web_ml, category: tool, part: P, source: web_ml, target: 20, export: false,
+     generator: {class_name: WebTaskGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 web_store: "${_vars.web_store}"}}
+  - {name: sess_api_mt, category: tool, part: P, source: api_mt, target: 20, export: false,
+     generator: {class_name: ApiDomainGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 fc: {max_user_turns: 7}}}
+  - {name: sess_plan, category: tool, part: P, source: api_plan, target: 20, export: false,
+     generator: {class_name: ApiDomainGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 fc: {max_user_turns: 7}}}
+  - {name: sess_data_real, category: tool, part: P, source: tables, target: 20, export: false,
+     generator: {class_name: RealDataGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink}}
