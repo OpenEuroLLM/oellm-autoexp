@@ -181,9 +181,10 @@ assistant's reply.
 Decide for each turn:
 - abstains: the reply says the text does not contain / does not support the answer (it may add related facts \
 from the text, or clearly marked general knowledge).
-- correct: for an answerable question, the reply's answer agrees with the reference answer (wording may differ; \
-partial = false); for an unanswerable question, the reply does NOT present an answer as if the text gave it.
-- unsupported: the reply states something as coming from the text that the text does not say.
+- correct: ONLY for a question the text answers: the reply's answer agrees with the reference answer (wording may \
+differ; partial = false). For a question the text does not answer, write null.
+- unsupported: the reply states something as coming from the text that the text does not say (for a question the \
+text does not answer: it presents an answer as if the text gave it).
 {covered_rule}
 TEXT:
 <<<
@@ -193,7 +194,7 @@ TEXT:
 {turns}
 
 Return one JSON object and nothing else: {{"verdicts": [{{"i": 1, "abstains": false, "correct": true, \
-"unsupported": false{covered_field}}}, ...]}}"""
+"unsupported": false{covered_field}}}, {{"i": 2, "abstains": true, "correct": null, "unsupported": false}}, ...]}}"""
 
 COVERED_RULE = ("- covered (summary turns only): the numbers of the reference facts the reply contains (the list "
                 "is given with the turn).\n")
@@ -586,6 +587,8 @@ class RcGenerator(BaseGenerator):
         keep, reasons = passing_prefix(qs[:n_turns], local, verdicts)
         meta.update(turn_problems=local, verdicts=verdicts, turns_answered=n_turns, turns_kept=keep,
                     quotes=quotes_meta, prefix_reasons=reasons)
+        if keep < n_turns:                                   # the first failing reply (probe analysis)
+            meta["failed_reply"] = msgs[_ai(msgs, keep)]["content"][:1500]
         if keep < min(c.min_turns, len(qs)):
             drops = _drop_reasons(reasons or (["judge"] if verdicts is None else ["verifier"]))
             return new_record(ctx, gen, iid, None, drops, u, **meta)
@@ -716,7 +719,9 @@ def turn_problems(content: str, q: Mapping, cx: Context, c: RcGeneratorConfig) -
     p: list[str] = []
     qs = extract_quotes(content)
     found = [(x, quote_pos(x, cx.norm)) for x in qs]
-    verified = [(x, pos) for x, pos in found if pos >= 0 and words(x) >= c.min_quote_words]
+    ans = norm(q.get("answer") or "")
+    verified = [(x, pos) for x, pos in found if pos >= 0 and (words(x) >= c.min_quote_words
+                                                              or (len(ans) >= 1 and ans in norm(x)))]
     fabricated = [x for x, pos in found if pos < 0 and words(x) >= c.fabricated_quote_words
                   and norm(x) not in norm(q["question"])]
     if fabricated:
@@ -741,7 +746,7 @@ def turn_problems(content: str, q: Mapping, cx: Context, c: RcGeneratorConfig) -
         if a and a not in norm(content) and not _num_match(q["answer"], content):
             p.append("answer_missing")              # the verdict may still accept a reworded answer: advisory only
     qm = {"quotes": len(found), "verified": len(verified), "fabricated": len(fabricated),
-          "units": sorted({cx.unit_of(pos) for _x, pos in verified})}
+          "units": sorted({cx.unit_of(pos) for _x, pos in verified}), "fabricated_text": [x[:200] for x in fabricated][:3]}
     return p, qm
 
 
@@ -818,8 +823,6 @@ def passing_prefix(qs: Sequence[Mapping], local: Sequence[Sequence[str]], verdic
         else:
             if not v.get("abstains"):
                 probs.append("answered_unanswerable")
-            if not v.get("correct"):
-                probs.append("presented_answer")
         if v.get("unsupported"):
             probs.append("unsupported")
         if probs:

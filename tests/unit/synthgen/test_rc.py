@@ -74,8 +74,10 @@ def test_passing_prefix():
     good = [{"i": 1, "abstains": False, "correct": True}, {"i": 2, "abstains": True, "correct": True},
             {"i": 3, "abstains": False, "correct": True}]
     assert rc.passing_prefix(qs, [[], [], []], good) == (3, [])
-    bad = [good[0], {"i": 2, "abstains": False, "correct": False}, good[2]]
-    assert rc.passing_prefix(qs, [[], [], []], bad) == (1, ["answered_unanswerable", "presented_answer"])
+    bad = [good[0], {"i": 2, "abstains": False, "correct": None, "unsupported": True}, good[2]]
+    assert rc.passing_prefix(qs, [[], [], []], bad) == (1, ["answered_unanswerable", "unsupported"])
+    odd = [good[0], {"i": 2, "abstains": True, "correct": False}, good[2]]       # correct is ignored when unanswerable
+    assert rc.passing_prefix(qs, [[], [], []], odd) == (3, [])
     assert rc.passing_prefix(qs, [["answer_missing"], ["fabricated_citation"], []], good) == (1, ["fabricated_citation"])
 
 
@@ -127,7 +129,7 @@ def rc_policy(over_answer: bool = False, fabricate: bool = False, blind_answers_
                                  r"(?=\n\nTURN \d+|\Z)", last, re.S):
                 absent = "does NOT" in m.group(3)
                 abst = "does not say" in m.group(4)
-                vs.append({"i": int(m.group(1)), "abstains": abst, "correct": (abst if absent else not abst),
+                vs.append({"i": int(m.group(1)), "abstains": abst, "correct": None if absent else not abst,
                            "unsupported": not abst and absent})
             return {"content": json.dumps({"verdicts": vs})}
         q = str([m for m in msgs if m["role"] == "user"][-1]["content"])
