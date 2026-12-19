@@ -16,8 +16,11 @@
 # ',' is reserved by sbatch --export: lists use ':' (PARTS) -- TASKS may use ':' too.
 set -uo pipefail
 B=/scratch/project_465002530/poppelko_serve
-R=$B/repo; G=$B/env/gen
 MODE=${MODE:-prod}; PLAN=${PLAN:-config/posttrain/synthgen/cool2t_v1.yaml}
+# code: prod = $B/repo (git archive of a commit, sync_repo_lumi.sh commit); smoke = $B/repo_wip (working tree)
+R=$B/repo; [ "$MODE" = smoke ] && R=$B/repo_wip
+G=$B/env/gen
+echo "code: $R ($(cat $R/SYNC_STAMP))"
 TASKS=${TASKS:?TASKS}; TASKS=${TASKS//:/,}
 IFS=: read -r -a PARTS_A <<< "${PARTS:?PARTS}"
 PART=${PARTS_A[${SLURM_ARRAY_TASK_ID:-0}]}
@@ -61,10 +64,11 @@ echo "server up after $(( $(date +%s) - t0 )) s"
 
 # generator (host python, no container: runner synth only; synth_container / tool runners need the MN5 image)
 SEG=${SEGMENT_S:-999999}
+SITE=(--site lumi --placement-key "$PLAN"); [ "$MODE" = smoke ] && SITE=(--site any)
 cd $R
-PY=$G/bin/python IFDEPS=$B/deps/posttrain_ifdeps REPO=$R $G/bin/python -u scripts/posttrain/traces/synthgen_run.py \
+PYTHONPATH=$R PY=$G/bin/python IFDEPS=$B/deps/posttrain_ifdeps REPO=$R $G/bin/python -u scripts/posttrain/traces/synthgen_run.py \
   --plan $LPLAN --part $PART --tasks "$TASKS" --teacher ds41flash --spec "" --url http://localhost:8400 --no-guard \
-  --segment-s $SEG --end-margin-s 600 --concurrency $CONC --state-dir $OUT/_runs/lumi --group lumi_$MODE
+  --segment-s $SEG --end-margin-s 600 --concurrency $CONC --state-dir $OUT/_runs/lumi --group lumi_$MODE "${SITE[@]}"
 RC=$?
 echo "generator rc $RC $(date)"
 pkill -TERM -u $USER -f "cli.main serve"; sleep 20; pkill -KILL -u $USER -f "VLLM::"; pkill -KILL -u $USER -f "cli.main serve"

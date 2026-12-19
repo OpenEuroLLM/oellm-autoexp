@@ -237,6 +237,62 @@ def load_plan(path: str, part: str, tasks: list[str] = (), tags: list[str] = (),
     return plan, tasks
 
 
+PLACEMENT_FILE = "config/posttrain/synthgen/placement.yaml"
+SITES = ("mn5", "lumi", "any")
+
+
+def placement_of(placement_path: Path, plan_key: str) -> tuple[str, dict] | None:
+    """(default site, {site: {task: "all" | [parts]}}) of ``plan_key`` in placement.yaml, or None when the file or
+    the plan's entry is missing (no constraint)."""
+    import yaml
+
+    try:
+        doc = yaml.safe_load(Path(placement_path).read_text()) or {}
+    except OSError:
+        return None
+    entry = (doc.get("plans") or {}).get(plan_key)
+    if entry is None:
+        return None
+    return str(entry.get("default", "mn5")), dict(entry.get("sites") or {})
+
+
+def task_site(task: str, part: str, default: str, sites: dict) -> str:
+    """The site that owns ``task`` x ``part`` (a task listed under a site with "all" or with the part)."""
+    for site, tasks in sites.items():
+        owned = (tasks or {}).get(task)
+        if owned == "all" or (isinstance(owned, list) and part in owned):
+            return site
+    return default
+
+
+def apply_placement(tasks: list[dict], site: str, plan_key: str,
+                    placement_path: Path | None = None) -> tuple[list[dict], list[str]]:
+    """Keep the tasks this site owns (placement.yaml); ``site="any"`` keeps all (smoke runs with their own out_root).
+    Returns (kept, skipped names)."""
+    if site == "any":
+        return tasks, []
+    pl = placement_of(placement_path or ROOT / PLACEMENT_FILE, plan_key)
+    if pl is None:
+        return tasks, []
+    default, sites = pl
+    kept, skipped = [], []
+    for t in tasks:
+        typed = t.get("_typed")
+        base = (getattr(typed, "shard_of", None) if typed is not None else None) or str(t["name"]).split(".")[0]
+        owner = task_site(base, str(t.get("part")), default, sites)
+        (kept if owner == site else skipped).append(t if owner == site else f"{t['name']}@{owner}")
+    return kept, skipped
+
+
+def plan_key_of(plan_path: str) -> str:
+    """placement.yaml key of a plan: its path relative to the repo (an outside path is its own key)."""
+    p = Path(plan_path).resolve()
+    try:
+        return str(p.relative_to(ROOT.resolve()))
+    except ValueError:
+        return str(plan_path)
+
+
 def _items(task: dict, plan: dict) -> str | None:
     it = task.get("items")
     return it.format(**plan.get("items", {})) if it else None
@@ -570,10 +626,21 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-guard", action="store_true", help="skip the placement guard and the yield (tests only)")
     ap.add_argument("--url", default="", help="use a running server instead of serving (client test)")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--site", default="mn5", choices=SITES,
+                    help=f"skip the task x part that {PLACEMENT_FILE} assigns to another site; any = no check (smoke)")
+    ap.add_argument("--placement-key", default="",
+                    help="the plan's key in placement.yaml (default: its repo-relative path; a LUMI plan copy "
+                         "passes the original's)")
     a = ap.parse_args(argv)
     t_start = time.time()
     os.chdir(ROOT)
     plan, tasks = load_plan(a.plan, a.part, _csv(a.tasks), _csv(a.tags), parse_weights(a.weights))
+    tasks, skipped = apply_placement(tasks, a.site, a.placement_key or plan_key_of(a.plan))
+    if skipped:
+        print(f"[synthgen] site {a.site}: skipping {skipped} (placed elsewhere, {PLACEMENT_FILE})", flush=True)
+    if not tasks:
+        print(f"[synthgen] site {a.site}: no task of part {a.part} is placed here", flush=True)
+        return 0
     resolve_teacher_args(a, plan)
     a.state_dir = a.state_dir or str(Path(plan["out_root"]) / "_runs")
     nodes, rank = pt.pool_nodes()
