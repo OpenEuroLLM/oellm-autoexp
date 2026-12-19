@@ -59,7 +59,7 @@ REFUSAL = re.compile(r"^\W*(i\s*(?:'m|am)\s*(?:sorry|unable|not able)|i\s*(?:can
 def cmd_items(a) -> int:
     import cool2t_items as ci
 
-    cfg = ci.load_config(a.items_config)
+    cfg = ci.load_config(a.items_config, list(a.items_override or []))
     out = Path(a.out) / "items"
     out.mkdir(parents=True, exist_ok=True)
     rng = random.Random(a.seed)
@@ -359,6 +359,8 @@ def main(argv=None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("items")
     p.add_argument("--items-config", default=str(ROOT / "config/posttrain/synthgen/items/cool2t_items_v1.yaml"))
+    p.add_argument("--items-override", nargs="*", default=[],
+                   help="dotlist overrides of the items config, e.g. pools.nothink_doc.doc_seed.snippets=<local corpus>")
     p.add_argument("--pools", nargs="+", required=True, help="pool or pool:n")
     p.add_argument("--n", type=int, default=40)
     p.add_argument("--seed", type=int, default=2026)

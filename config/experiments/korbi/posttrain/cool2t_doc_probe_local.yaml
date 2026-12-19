@@ -1,0 +1,57 @@
+# @package _global_
+# Re-probe of the document-grounded spec tasks (semantic_breadth.md §5.3) on the _passages_v1 corpus: items built
+# with the pool builder's code from the LOCAL corpus copy (output/passage_corpus/corpus.jsonl.gz = the file pushed to
+# MN5), full generation against the DS TEST endpoint (local job, no GPU, no Slurm), then spec_probe.py analyze
+# (kept rate, kept tokens per item, generated / kept, drops, diversity). From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor -C config \
+#     --config-name experiments/korbi/posttrain/cool2t_doc_probe_local --yes
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  concurrency: 16
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/cool2t_doc_probe
+  plan: ${aux.code}/config/posttrain/synthgen/cool2t_doc_probe_api.yaml
+  corpus: ${aux.code}/output/passage_corpus/corpus.jsonl.gz
+  pylibs: ${oc.env:HOME}/.cache/oellm/pylibs
+  lid_model: ${oc.env:HOME}/.cache/oellm/lid/lid.176.ftz
+  tasks: nothink_doc if_doc mtif_doc bridge_doc
+  env: PYTHONPATH=${aux.pylibs}:${aux.code} OELLM_LID_MODEL=${aux.lid_model}
+  ov: -o out_root=${aux.out} -o _vars.items=${aux.out}/items
+  sg: ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/synthgen.py
+  probe: ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/spec_probe.py
+
+backend:
+  command: >-
+    mkdir -p ${aux.out} &&
+    (test -s ${aux.out}/items/bridge_doc.jsonl || ${aux.probe} items --out ${aux.out} --n 40
+    --pools nothink_doc if_doc mtif_doc:30 bridge_doc:48
+    --items-override pools.nothink_doc.doc_seed.snippets=${aux.corpus} pools.if_doc.doc_seed.snippets=${aux.corpus}
+    pools.mtif_doc.doc_seed.snippets=${aux.corpus} pools.bridge_doc.doc_seed.snippets=${aux.corpus}) &&
+    ${aux.sg} validate --plan ${aux.plan} ${aux.ov} &&
+    for t in ${aux.tasks}; do ${aux.sg} run-task --plan ${aux.plan} ${aux.ov} --task $t
+    --concurrency ${aux.concurrency} || exit 1; done &&
+    ${aux.probe} analyze --plan ${aux.plan} ${aux.ov} --out ${aux.out}
+
+job:
+  local: true
+  name: cool2t_doc_probe
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  sbatch:
+    nodes: 1
+    time: "06:00:00"
+
+stage: posttrain

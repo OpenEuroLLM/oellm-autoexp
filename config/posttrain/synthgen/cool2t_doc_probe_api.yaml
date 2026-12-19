@@ -1,0 +1,34 @@
+# Re-probe of the document-grounded spec tasks of cool2t_v1.yaml on the _passages_v1 corpus (semantic_breadth.md §5.3):
+# full generation (writer + answer + checks) on small local samples of nothink_doc / if_doc / mtif_doc / bridge_doc,
+# built with the pool builder's code (spec_probe.py items --items-override ...snippets=<local corpus>: the same ids
+# and passages as the MN5 pools). Teacher / writer = the DS test endpoint (TESTING ONLY). Generator settings = the
+# cool2t_v1 *_doc tasks. Run: config/experiments/korbi/posttrain/cool2t_doc_probe_local.yaml.
+_vars:
+  items: output/cool2t_doc_probe/items
+  doc: {persona_from_doc: true, max_copy: 10}
+
+seed: 2026
+out_root: output/cool2t_doc_probe
+concurrency: 16
+
+sources:
+  nothink_doc: {class_name: JsonlSource, paths: ["${_vars.items}/nothink_doc.jsonl"]}
+  if_doc: {class_name: JsonlSource, paths: ["${_vars.items}/if_doc.jsonl"]}
+  mtif_doc: {class_name: JsonlSource, paths: ["${_vars.items}/mtif_doc.jsonl"]}
+  bridge_doc: {class_name: JsonlSource, paths: ["${_vars.items}/bridge_doc.jsonl"]}
+
+tasks:
+  - {name: nothink_doc, category: nothink, part: P, source: nothink_doc, target: 40, export: false,
+     generator: {class_name: SpecGenerator, mode: nothink, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 doc_seed: "${_vars.doc}"}}
+  - {name: if_doc, category: if, part: P, source: if_doc, target: 40, export: false,
+     generator: {class_name: SpecGenerator, mode: if, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 doc_seed: "${_vars.doc}"}}
+  - {name: mtif_doc, category: if_multi_turn, part: P, source: mtif_doc, target: 30, export: false,
+     generator: {class_name: SpecGenerator, mode: mtif, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 doc_seed: "${_vars.doc}"}}
+  - {name: bridge_doc, category: multilingual, part: P, source: bridge_doc, target: 48, export: false,
+     generator: {class_name: SpecGenerator, mode: bridge, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                 doc_seed: "${_vars.doc}",
+                 bridge: {conditions: {free: 0.5, instr_en: 0.25, instr_other: 0.2, nothink_flag: 0.05},
+                          other_input: 1.0, retries: 0}}}
