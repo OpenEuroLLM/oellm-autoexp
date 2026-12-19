@@ -137,3 +137,17 @@ def test_grounded_copy_check(tmp_path, fake_server):
     prompts = {k: r["rows"][0]["messages"][0]["content"] for k, r in recs.items() if r["keep"]}
     assert prompts["spec/nothink/1/0"].startswith("Why do storks")        # explain: copied -> rewritten
     assert prompts["spec/nothink/1/1"].startswith("Can you explain this")  # summarize may paste the text
+
+
+def test_doc_for_match_lang(tmp_path):
+    p = tmp_path / "snips.jsonl"
+    p.write_text("".join(json.dumps({"id": f"{lang}{k}", "text": f"{lang} passage {k}", "lang": lang}) + "\n"
+                         for lang in ("en", "de") for k in range(5)))
+    cfg = DocSeedConfig(snippets=str(p), match_lang=True)
+    for k in range(20):
+        assert doc_for({"id": f"i{k}", "lang": "de", "spec": dict(SPEC)}, cfg)["id"].startswith("de")
+        assert doc_for({"id": f"i{k}", "lang": "en", "spec": dict(SPEC)}, cfg)["id"].startswith("en")
+        assert doc_for({"id": f"i{k}", "lang": "fi", "spec": dict(SPEC)}, cfg) is not None   # none in fi: all
+    plain = [doc_for({"id": f"i{k}", "lang": "de", "spec": dict(SPEC)}, DocSeedConfig(snippets=str(p)))["id"]
+             for k in range(40)]
+    assert any(x.startswith("en") for x in plain)                                           # default: any language

@@ -206,6 +206,8 @@ class DocSeedConfig(ConfigInterface):
     # (prompt_copied); tasks that paste a text to work on may copy (0 = off). Probe 12-19: 12 % of grounded prompts
     # pasted >= 10 8-grams, mostly outside these tasks (semantic_breadth.md §3.1)
     max_copy: int = 10
+    # pick the passage among those in the item's language (snippet field "lang"; none in that language -> all)
+    match_lang: bool = False
     copy_ok_tasks: list[str] = field(default_factory=lambda: ["summarize", "rewrite", "proofread", "extract",
                                                               "data_table", "feedback", "classify"])
 
@@ -231,6 +233,25 @@ def load_snippets(path: str) -> tuple[tuple[str, str], ...]:
     return tuple(out)
 
 
+@functools.lru_cache(maxsize=4)
+def load_snippets_by_lang(path: str) -> dict[str, tuple[tuple[str, str], ...]]:
+    """lang -> (id, text) of a snippet file, in file order; snippets without a ``lang`` field count as ``""``."""
+    import gzip
+    import json
+
+    op = gzip.open if str(path).endswith(".gz") else open
+    out: dict[str, list] = {}
+    with op(path, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            d = json.loads(line)
+            if d.get("text"):
+                out.setdefault(str(d.get("lang") or ""), []).append((str(d.get("id")), str(d["text"])))
+    return {k: tuple(v) for k, v in out.items()}
+
+
 def doc_for(it: Mapping[str, Any], cfg: DocSeedConfig | None) -> dict | None:
     """The passage an item is grounded on: its own ``spec.doc``, else (``cfg.snippets``) a snippet chosen by a hash of
     the item id for a ``cfg.frac`` share of the items; None = the item is written from the taxonomy topic."""
@@ -241,7 +262,10 @@ def doc_for(it: Mapping[str, Any], cfg: DocSeedConfig | None) -> dict | None:
     if not doc and cfg.snippets:
         iid = str(it.get("id"))
         if stable_hash(iid, "doc_seed_frac") % 10_000 < round(float(cfg.frac) * 10_000):
-            snips = load_snippets(cfg.snippets)
+            snips = None
+            if cfg.match_lang:
+                snips = load_snippets_by_lang(cfg.snippets).get(str(it.get("lang") or "en"))
+            snips = snips or load_snippets(cfg.snippets)
             sid, text = snips[stable_hash(iid, "doc_seed") % len(snips)]
             doc = {"id": sid, "text": text}
     if not doc:
@@ -422,4 +446,4 @@ def spec_rng(seed: int, kind: str, k: int) -> random.Random:
 
 __all__ = ["SpecGenerator", "SpecGeneratorConfig", "DocSeedConfig", "writer_prompt", "written_style",
            "tag_reasoning_lang", "MODES", "spec_rng", "PRIOR_CONTEXT", "UNGROUNDED_STYLES", "doc_for", "load_snippets",
-           "GROUNDED_MODES", "copied_ngrams"]
+           "GROUNDED_MODES", "copied_ngrams", "load_snippets_by_lang"]
