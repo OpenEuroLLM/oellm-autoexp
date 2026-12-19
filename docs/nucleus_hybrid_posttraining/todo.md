@@ -159,6 +159,16 @@ measured budgets; (c) as above.
   2-node DP serve failure of 12-15/16 (peer used its own address, `5d0ee0c1`) and the driver's numpy import
   (`5e2b61f0`). [you] `pool_ctl set max_runs_per_host=140` on e264 (9 today: only 4 fleet runs would start).
   Excluded: sess_explore_* (unprobed), seed-only regen (undecided). Later waves (Inkling, explore) resume the same files.
+- [ ] **Semantic breadth of the written prompts** [me: measured + levers built 12-19; you: OKs]
+  ([semantic_breadth.md](semantic_breadth.md), overview [mix_overview.md](mix_overview.md)).
+  - Finding: within one task x topic, the current writer repeats the same problem template (pair cosine 0.59 vs
+    0.20 random). At the planned sizes (~520 items per unit), every nothink / if / mtif / chat / edgy item has
+    ~3 reworded twins and ~20-30 same-template siblings that MinHash does not see.
+  - Built: `SemanticDedupStep` (export) and document-grounded writing (`SpecGenerator.doc_seed`, + persona from the
+    passage, copy check; default off). Grounding removes the within-unit collapse (0.29); FinePDFs-Edu alone skews
+    the topics toward school material.
+  - [you] (1) wave-1 export: `SemanticDedupStep` dry run, then 0.9 + per-block caps;
+    (2) wave 2: grounded tasks on a broad FineWeb / FinePDFs snippet corpus.
 - [ ] **Go for tranche 1 on the buffer nodes.** [you] ~0.5B kept tokens, ~160 GPU-h, low priority. It never sits
   on nodes the main run could use, and yields within 1-3 min to a waiting main run ([synthgen_mn5.md](synthgen_mn5.md) §1).
   - [x] Before it: build the tool and long-context item files: done 12-16 (`synthgen_items.py` + typed configs;
