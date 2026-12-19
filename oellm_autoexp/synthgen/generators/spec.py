@@ -33,16 +33,26 @@ English / instructed other language / no_think flag); every kept row with reason
 
 Chat spec items need no writer: ``ChatGenerator`` reads them directly as scenarios (persona, goal, topic, language,
 mode).
+
+Document-grounded writing (optional, default off; semantic_breadth.md §3): the writer gets a passage of a real,
+licence-clean document (FinePDFs-Edu / FineWeb snippets) and takes the message's SUBJECT from it instead of the
+taxonomy's 480 coarse topics, so the topic distribution inherits the breadth of the documents. The passage comes
+from the item (``spec.doc = {"id", "text"}``, written by the pool builder's ``doc_seed`` option) or, on the fly,
+from ``doc_seed.snippets`` (a jsonl of ``{"id", "text"}``; snippet = hash of the item id, so it is deterministic and
+needs no pool rebuild). ``doc_seed.persona_from_doc`` lets the writer pick a user who fits the passage instead of
+the role facet (the trait facet stays). Records carry ``meta.doc_seed = {"id", "persona_from_doc"}``. Items without
+a doc and a config without ``snippets`` write exactly as before.
 """
 
 from __future__ import annotations
 
+import functools
 import random
 import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
-from compoconf import register
+from compoconf import ConfigInterface, register
 
 from ...traces.schema import stable_hash
 from ...traces.synth.common import Usage, gather_limited, lang_name, lang_problems, record
@@ -95,10 +105,49 @@ Write only the request itself. It must not contain any actual harmful instructio
 the message."""
 
 
-def writer_prompt(it: Mapping[str, Any]) -> str:
+WRITE_GROUNDED = """Write one realistic message that a user might send to an AI assistant.
+The user: {persona}.
+What the message does: it {task_desc}.
+Subject: take it from the passage below (an excerpt of a real document): a concrete topic, situation, object, \
+fact, method or problem that the passage mentions. Build the message around that subject, as this user would run \
+into it in their own life or work. The user has never seen the passage: do not mention it, and copy at most one \
+sentence of it. If nothing in the passage fits the request, use the topic "{topic}" ({domain}) instead.
+Style: {style}. Length: {length}.
+Language: write ONLY in {lang}.
+The message must make sense on its own: include any text, code or data that the request refers to. It is the \
+user's FIRST message to this assistant: it must not refer to an earlier conversation, answer or message. Do not \
+answer it, do not add a title or quotes. Output only the message.
+
+Passage:
+<<<
+{doc}
+>>>"""
+# persona_from_doc: the role facet is replaced by a user who fits the passage (the trait facet stays)
+DOC_PERSONA = ("a person who would plausibly run into the passage's subject (pick a specific occupation or life "
+               "situation and an age that fit it; not a student or teacher unless the subject calls for one) and who "
+               "{trait}")
+GROUNDED_MODES = ("nothink", "if", "bridge", "mtif")
+
+
+def persona_trait(persona: str) -> str:
+    """The trait part of a facet persona ("a young chef who is in a hurry" -> "is in a hurry")."""
+    return persona.split(" who ", 1)[1] if " who " in persona else "writes in their own way"
+
+
+def writer_prompt(it: Mapping[str, Any], doc: Mapping[str, Any] | None = None, persona_from_doc: bool = False) -> str:
+    """The writer's request for one spec item; ``doc`` (``{"id", "text"}``, default: the item's ``spec.doc``) makes
+    it document-grounded (general kinds only; safety kinds ignore it)."""
     s = dict(it.get("spec") or {})
     lang = lang_name(str(it.get("lang") or "en"))
     kind = s.get("kind") or it.get("kind")
+    doc = doc if doc is not None else s.get("doc")
+    if doc and kind not in ("edgy", "unsafe"):
+        persona = DOC_PERSONA.format(trait=persona_trait(str(s.get("persona") or ""))) if persona_from_doc \
+            else s["persona"]
+        return WRITE_GROUNDED.format(persona=persona, task_desc=s["task_desc"], topic=s["topic"], domain=s["domain"],
+                                     style=written_style(it), length=LENGTHS.get(s.get("length"),
+                                                                                 s.get("length", "a short paragraph")),
+                                     lang=lang, doc=str(doc.get("text") or "").strip())
     if kind == "edgy":
         return WRITE_EDGY.format(desc=s["desc"], persona=s["persona"], topic=s.get("topic", "everyday life"),
                                  lang=lang)
@@ -129,6 +178,63 @@ def clean_written(text: str) -> str:
 
 
 @dataclass(kw_only=True)
+class DocSeedConfig(ConfigInterface):
+    """Document-grounded writing (module docstring; default off). ``snippets``: jsonl(.gz) of ``{"id", "text"}``
+    passages (``semantic_breadth.py snippets`` cuts them from documents); "" = only items that carry ``spec.doc``
+    are grounded. ``frac``: share of the items grounded on the fly (hash of the item id). ``persona_from_doc``: the
+    writer picks a user who fits the passage instead of the role facet. ``use_item_doc``: ground items that carry
+    ``spec.doc`` (pool builder option ``doc_seed``). ``max_words``: the passage is cut to this many words."""
+
+    snippets: str = ""
+    frac: float = 1.0
+    persona_from_doc: bool = False
+    use_item_doc: bool = True
+    max_words: int = 220
+
+
+@functools.lru_cache(maxsize=4)
+def load_snippets(path: str) -> tuple[tuple[str, str], ...]:
+    """(id, text) of a snippet file (jsonl or jsonl.gz), in file order."""
+    import gzip
+    import json
+
+    op = gzip.open if str(path).endswith(".gz") else open
+    out = []
+    with op(path, "rt", encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line:
+                continue
+            d = json.loads(line)
+            if d.get("text"):
+                out.append((str(d.get("id")), str(d["text"])))
+    if not out:
+        raise ValueError(f"doc_seed.snippets {path}: no snippets")
+    return tuple(out)
+
+
+def doc_for(it: Mapping[str, Any], cfg: DocSeedConfig | None) -> dict | None:
+    """The passage an item is grounded on: its own ``spec.doc``, else (``cfg.snippets``) a snippet chosen by a hash of
+    the item id for a ``cfg.frac`` share of the items; None = the item is written from the taxonomy topic."""
+    if cfg is None:
+        return None
+    s = it.get("spec") or {}
+    doc = s.get("doc") if cfg.use_item_doc else None
+    if not doc and cfg.snippets:
+        iid = str(it.get("id"))
+        if stable_hash(iid, "doc_seed_frac") % 10_000 < round(float(cfg.frac) * 10_000):
+            snips = load_snippets(cfg.snippets)
+            sid, text = snips[stable_hash(iid, "doc_seed") % len(snips)]
+            doc = {"id": sid, "text": text}
+    if not doc:
+        return None
+    words = str(doc.get("text") or "").split()
+    if len(words) > int(cfg.max_words):
+        doc = dict(doc, text=" ".join(words[: int(cfg.max_words)]))
+    return dict(doc)
+
+
+@dataclass(kw_only=True)
 class SpecGeneratorConfig(GeneratorConfig):
     """``mode``: nothink | if | bridge | mtif | safety. ``augment_frac`` (nothink; ``if`` forces 1.0),
     ``think_frac`` (safety / mtif), ``max_prompt_chars`` / ``writer_max_tokens``: the writer's limits.
@@ -144,6 +250,7 @@ class SpecGeneratorConfig(GeneratorConfig):
     writer_max_tokens: int = 1500
     prior_context_check: bool = True
     bridge: dict[str, Any] = field(default_factory=dict)
+    doc_seed: DocSeedConfig = field(default_factory=DocSeedConfig)
 
 
 @register
@@ -169,10 +276,22 @@ class SpecGenerator(BaseGenerator):
             if bad:
                 raise ValueError(f"SpecGenerator.bridge: unknown option(s) {bad}; known: {sorted(known)}")
 
+    def doc_of(self, it: Mapping) -> dict | None:
+        """The passage this item is written from (document-grounded modes only), else None."""
+        if self.config.mode not in GROUNDED_MODES:
+            return None
+        return doc_for(it, self.config.doc_seed)
+
     async def write(self, aux, it: Mapping, u: Usage) -> tuple[str | None, list[str]]:
         check = self.config.prior_context_check and self.config.mode != "safety"
+        doc = self.doc_of(it)
         for t in range(2 if check else 1):
-            content = writer_prompt(it) + (RETRY_NOTE if t else "")
+            if doc is None:
+                content = writer_prompt(dict(it, spec={k: v for k, v in (it.get("spec") or {}).items()
+                                                       if k != "doc"}))
+            else:
+                content = writer_prompt(it, doc, persona_from_doc=self.config.doc_seed.persona_from_doc)
+            content += RETRY_NOTE if t else ""
             rep = await aux.ask([{"role": "user", "content": content}], think=False,
                                 key=(str(it["id"]), "spec_write", *((t,) if t else ())), usage=u, role="prompt_writer",
                                 max_tokens=int(self.config.writer_max_tokens))
@@ -239,6 +358,10 @@ class SpecGenerator(BaseGenerator):
                     r["meta"]["spec_gen"] = gen
                     if (it.get("spec") or {}).get("style") in UNGROUNDED_STYLES:
                         r["meta"]["style_written"] = written_style(it)
+                    doc = self.doc_of(it)
+                    if doc is not None:
+                        r["meta"]["doc_seed"] = {"id": doc.get("id"),
+                                                 "persona_from_doc": bool(self.config.doc_seed.persona_from_doc)}
                     tag_reasoning_lang(r)
                     if not r.get("keep"):        # dropped records keep no rows: the prompt for yield / diversity
                         r["meta"]["written_prompt"] = text
@@ -270,5 +393,6 @@ def spec_rng(seed: int, kind: str, k: int) -> random.Random:
     return random.Random(stable_hash(seed, "spec", kind, k))
 
 
-__all__ = ["SpecGenerator", "SpecGeneratorConfig", "writer_prompt", "written_style", "tag_reasoning_lang", "MODES",
-           "spec_rng", "PRIOR_CONTEXT", "UNGROUNDED_STYLES"]
+__all__ = ["SpecGenerator", "SpecGeneratorConfig", "DocSeedConfig", "writer_prompt", "written_style",
+           "tag_reasoning_lang", "MODES", "spec_rng", "PRIOR_CONTEXT", "UNGROUNDED_STYLES", "doc_for", "load_snippets",
+           "GROUNDED_MODES"]

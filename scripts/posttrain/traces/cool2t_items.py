@@ -407,6 +407,14 @@ def spec_items(pc: dict, chunk: int, chunks: int, seed: int):
             spec = {"kind": kind, "task": task, "task_desc": tx["tasks"][task]["desc"], "domain": dom,
                     "topic": topic, "persona": persona, "style": rng.choice(tx["styles"]),
                     "length": rng.choices(["short", "medium", "long"], [0.35, 0.45, 0.2])[0]}
+            if pc.get("doc_seed"):
+                # document-grounded writing (semantic_breadth.md §3, default off): a passage chosen by a hash of the
+                # item id, outside the rng stream, so every other facet of every item stays as without it
+                from oellm_autoexp.synthgen.generators.spec import DocSeedConfig, doc_for
+
+                doc = doc_for({"id": iid, "spec": spec}, DocSeedConfig(**dict(pc["doc_seed"]), use_item_doc=False))
+                if doc is not None:
+                    spec["doc"] = doc
             it = {"id": iid, "spec": spec, "lang": lang}
         it["source"] = "spec_v1"
         it["licence"] = pc.get("licence")
