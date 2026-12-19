@@ -91,7 +91,8 @@ async def run(cfg: dict, out: Path) -> None:
             variants[sev] = typo_text(p["prompt"], p["lang"], sev, random.Random(stable_hash("probe", p["id"], sev)),
                                       protect=verbatim_strings(p["constraints"]))
         res = {"id": p["id"], "src": p["src"], "lang": p["lang"], "task": p["task"], "variants": {}}
-        for name, (text, info) in variants.items():
+
+        async def variant(name, text, info):     # the four variants of a prompt run concurrently
             rep = await teacher.ask([{"role": "user", "content": text}], think=think, key=(p["id"], name), usage=u,
                                     max_tokens=int(cfg.get("max_tokens", 4096)))
             ans = rep.content or ""
@@ -105,6 +106,9 @@ async def run(cfg: dict, out: Path) -> None:
             if p["lang"] != "en" and ans:
                 v["lang_ok"] = not lang_problems(ans, p["lang"])
             v["judge"] = await judge_one(p["prompt"], text, ans, (p["id"], name, "judge")) if ans else None
+            return name, v
+
+        for name, v in await asyncio.gather(*(variant(n, t, i) for n, (t, i) in variants.items())):
             res["variants"][name] = v
         res["usage"] = u.to_dict()
         with rec_path.open("a") as fh:
