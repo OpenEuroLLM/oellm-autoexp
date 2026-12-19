@@ -398,6 +398,16 @@ def intro_role(text: str) -> str | None:
     return " ".join(out) or None
 
 
+def copy_rate(rows: list[dict], snippets: str, many: int = 10) -> dict:
+    """Share of grounded prompts that share >= 1 / >= ``many`` word 8-grams with their passage."""
+    from oellm_autoexp.synthgen.generators.spec import copied_ngrams, load_snippets
+
+    text = dict(load_snippets(snippets))
+    k = [copied_ngrams(d["prompt"], text.get(d.get("doc_id"), "")) for d in rows if d.get("doc_id")]
+    return {"n": len(k), "any": round(sum(x >= 1 for x in k) / max(1, len(k)), 3),
+            f"ge_{many}": round(sum(x >= many for x in k) / max(1, len(k)), 3)}
+
+
 def nearest_domains(emb_model, e, cfg: SemanticBreadthConfig) -> dict:
     """Each prompt -> the nearest of the taxonomy's 40 domains (embedding of "<domain>: <topics>"): the share of
     the top domains and the normalized entropy (1 = uniform over 40). A coarse topic-skew diagnostic."""
@@ -503,6 +513,9 @@ def cmd_measure(cfg: SemanticBreadthConfig) -> int:
             top = next(iter(a["combo"]["per_combo"]), None)
             if top:
                 a["combo"]["examples"] = [d["prompt"][:260] for d in com if d["combo"] == top][: cfg.examples]
+        dcfg = cfg.probe.arms.get(arm)
+        if dcfg is not None and dcfg.snippets and rnd:
+            a["random"]["copy"] = copy_rate([d for d in rows if d["set"] != "snip"], dcfg.snippets)
         snip = [d for d in rows if d["set"] == "snip"]
         if len(snip) >= 2:
             e = embed(f"probe:{arm}:snip", [d["prompt"] for d in snip])
@@ -603,6 +616,12 @@ def report_md(rep: dict) -> str:
                 L.append(f"| {arm} | {key} | {a['written']} | {len(c.get('per_combo') or {})} | {c['pairs']} | "
                          f"{_f(c.get('pair_mean'))} | " + " | ".join(_f((c.get('p_pair_gt') or {}).get(str(t)), 4)
                                                              for t in th) + f" | {_f(r.get('pair_mean'))} |")
+        L += ["", "Passage copying (prompts sharing word 8-grams with their passage):", ""]
+        for arm, a in rep["probe"].items():
+            c = (a.get("random") or {}).get("copy")
+            if c:
+                L.append(f"- {arm}: n {c['n']}, any shared 8-gram {c['any']:.0%}, >= 10 shared {c['ge_10']:.0%}; "
+                         f"writer drops {a['drops'] or '-'}")
         L += ["", "Self-introduced roles in the random-set prompts (persona breadth):", ""]
         for arm, a in rep["probe"].items():
             ir = (a.get("random") or {}).get("intro_roles")
