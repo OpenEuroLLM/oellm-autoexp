@@ -136,7 +136,12 @@ def cmd_summary(a) -> int:
         from oellm_autoexp.traces.schema import read_jsonl
 
         refs.update({str(it["id"]): reference_of(it) for it in read_jsonl(p)})
-    res = summarize(recs, refs)
+    if recs and all(r.get("gen") == "intent" for r in recs):     # the intent family (mt_noise_intent.md §3)
+        from oellm_autoexp.synthgen.generators.intent import summarize as intent_summary
+
+        res = intent_summary(recs)
+    else:
+        res = summarize(recs, refs)
     if a.out:
         Path(a.out).write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))

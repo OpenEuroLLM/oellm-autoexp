@@ -1,0 +1,20 @@
+# Teacher robustness to typo'd prompts per severity (scripts/posttrain/traces/noise_probe.py, mt_noise_intent.md §2.4).
+# DS TEST endpoint (testing only, small n). Prompts: kept rows of the 12-17 spec probe (output/cool2t_spec_probe):
+# 20 no-think English, 10 IF (programmatic constraints), 10 bridge (EU languages). Each prompt: clean + light /
+# medium / heavy -> 4 teacher answers (no-think, as the no-think / IF rows) + 4 misread-judge calls.
+# The judge here is the same family as the teacher (DS no-think): a probe only; the production check is the
+# cross-family MisreadCheckStep (registry use noise_misread = Inkling 2 Small).
+client_config: config/posttrain/traces/synth_v0.yaml
+teacher: ds41flash_api_nothink
+judge: ds41flash_api_nothink
+template: noise_misread_v1
+think: false
+max_tokens: 4096
+concurrency: 6
+seed: 2026
+# the answer IS the user's text corrected / transformed: not used (usernoise.SKIP_SPEC_TASKS)
+skip_tasks: [proofread, rewrite, translate_explain, extract, data_table, fact_check]
+sources:
+  - {name: nothink_spec, path: output/cool2t_spec_probe/nothink_spec/spec_nothink.jsonl, n: 20}
+  - {name: if_spec, path: output/cool2t_spec_probe/if_spec/spec_if.jsonl, n: 10}
+  - {name: bridge_spec, path: output/cool2t_spec_probe/bridge_spec/spec_bridge.jsonl, n: 10}

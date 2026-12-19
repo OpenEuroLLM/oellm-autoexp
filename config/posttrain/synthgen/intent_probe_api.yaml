@@ -1,0 +1,23 @@
+# Probe of the intent family (generators/intent.py, mt_noise_intent.md §3.4): how often does DeepSeek-V4.1-Flash ask /
+# warn / surface the goal when it is warranted (underspecified, xy_problem, hidden_risk, conflicting_goals) vs when it
+# is not (clear, assume_ok)? n = 30 per kind (equal weights), think 50 %, hidden hint on 30 %. Teacher: the DS TEST
+# endpoint (synth_v0.yaml ds41flash_api*, TESTING ONLY). The judge here is the aux teacher (DS no-think, the SAME family:
+# probe only; production = registry use intent_judge, Inkling 2 Small). Run from the workstation
+# (config/experiments/korbi/posttrain/intent_probe_local.yaml).
+seed: 2026
+out_root: output/intent_probe
+concurrency: 8
+
+sources:
+  intent: {class_name: IntentSource, n: 5000, shards: 64, seed: 2026,
+           kinds: {underspecified: 1, xy_problem: 1, hidden_risk: 1, conflicting_goals: 1, clear: 1, assume_ok: 1}}
+
+tasks:
+  - name: intent_probe
+    category: intent
+    part: P
+    source: intent
+    target: 180
+    export: false
+    generator: {class_name: IntentGenerator, teacher: ds41flash_api, aux_teacher: ds41flash_api_nothink,
+                think_frac: 0.5, hint_share: 0.3, max_tokens: 8192}

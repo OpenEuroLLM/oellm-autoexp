@@ -1,0 +1,39 @@
+# @package _global_
+# Probe of the intent family (mt_noise_intent.md §3.4): ask / warn rates of DeepSeek-V4.1-Flash when warranted vs not,
+# n = 30 per kind (config/posttrain/synthgen/intent_probe_api.yaml). Teacher = the DS TEST endpoint (10.6.0.30:8000,
+# testing only, <= 16 in flight), so it runs on the WORKSTATION as a local job: no GPU, no Slurm. From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor --config-name experiments/korbi/posttrain/intent_probe_local --yes
+# Result: ${aux.out}/intent_probe/summary.json (synthgen.py summary -> intent.summarize). Resumable.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  task: intent_probe
+  n: 180
+  concurrency: 8
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/intent_probe
+  plan: ${aux.code}/config/posttrain/synthgen/intent_probe_api.yaml
+  pylibs: ${oc.env:HOME}/.cache/oellm/pylibs
+  lid_model: ${oc.env:HOME}/.cache/oellm/lid/lid.176.ftz
+  sg: PYTHONPATH=${aux.pylibs}:${aux.code} OELLM_LID_MODEL=${aux.lid_model} ${aux.py} ${aux.code}/scripts/posttrain/traces/synthgen.py
+
+backend:
+  command: mkdir -p ${aux.out} && ${aux.sg} validate --plan ${aux.plan} -o out_root=${aux.out} && ${aux.sg} run-task --plan ${aux.plan} -o out_root=${aux.out} --task ${aux.task} --n ${aux.n} --concurrency ${aux.concurrency} && ${aux.sg} summary --records ${aux.out}/${aux.task}/*.jsonl --out ${aux.out}/${aux.task}/summary.json
+
+job:
+  local: true
+  name: intent_probe
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+slurm:
+  launcher_cmd: ""

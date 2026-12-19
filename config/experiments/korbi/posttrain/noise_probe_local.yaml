@@ -1,0 +1,38 @@
+# @package _global_
+# Teacher robustness to typo'd user prompts per severity (mt_noise_intent.md §2.4) against the DS TEST endpoint
+# (10.6.0.30:8000, testing only, <= 8 in flight), on the WORKSTATION as a local job (no GPU, no Slurm). Script:
+# scripts/posttrain/traces/noise_probe.py, config: config/posttrain/synthgen/noise_probe_api.yaml. From the repo root:
+#   PYTHONPATH=. python scripts/run_autoexp.py --no-monitor --config-name experiments/korbi/posttrain/noise_probe_local --yes
+# Result: ${aux.out}/report.json, samples.md, records.jsonl (resumable).
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: local
+  - /sweep: none
+  - _self_
+
+aux:
+  code: ${oc.env:PWD}
+  py: python
+  out: ${oc.env:PWD}/output/noise_probe
+  config: ${aux.code}/config/posttrain/synthgen/noise_probe_api.yaml
+  pylibs: ${oc.env:HOME}/.cache/oellm/pylibs
+  lid_model: ${oc.env:HOME}/.cache/oellm/lid/lid.176.ftz
+  env: PYTHONPATH=${aux.pylibs}:${aux.code} OELLM_LID_MODEL=${aux.lid_model}
+
+backend:
+  command: >-
+    cd ${aux.code} && mkdir -p ${aux.out} &&
+    ${aux.env} ${aux.py} ${aux.code}/scripts/posttrain/traces/noise_probe.py --config ${aux.config} --out ${aux.out}
+
+job:
+  local: true
+  name: noise_probe
+  base_output_dir: ${aux.out}/_runs/${job.name}
+  est_steps: 1
+  est_step_time_s: 3600
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
