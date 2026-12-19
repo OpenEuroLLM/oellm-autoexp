@@ -52,7 +52,10 @@ if [ "${HOLD:-0}" = 1 ]; then
   # touch $C.restart: kill the whole server process group (then the .args restart applies)
   ( while true; do
       if [ -f $C.restart ]; then rm -f $C.restart; P=$(cat $C.pid 2>/dev/null)
-        [ -n "$P" ] && { kill -TERM -- -$P 2>/dev/null; sleep 20; kill -KILL -- -$P 2>/dev/null; }; fi
+        [ -n "$P" ] && { kill -TERM -- -$P 2>/dev/null; sleep 20; kill -KILL -- -$P 2>/dev/null; }
+        # stragglers outside the group (engine / workers / API servers hold the pinned Engram host memory)
+        pkill -KILL -u $USER -f 'VLLM::' 2>/dev/null; pkill -KILL -u $USER -f 'cli.main serve' 2>/dev/null
+        for _ in $(seq 30); do pgrep -u $USER -f 'VLLM::|cli.main serve' >/dev/null || break; sleep 2; done; fi
       [ -f $C.stop ] && break; sleep 5; done ) &
   while true; do
     echo $SRV > $C.pid
@@ -60,6 +63,7 @@ if [ "${HOLD:-0}" = 1 ]; then
     [ -f $C.stop ] && break
     until [ -f $C.args ] || [ -f $C.stop ]; do sleep 10; done
     [ -f $C.stop ] && break
+    pkill -KILL -u $USER -f 'VLLM::' 2>/dev/null; sleep 3
     EXTRA=$(cat $C.args); rm -f $C.args; ENV2=(); [ -f $C.env ] && read -r -a ENV2 < $C.env
     echo "restart with: $EXTRA env: ${ENV2[*]}"; date
     eval "set -- $EXTRA"

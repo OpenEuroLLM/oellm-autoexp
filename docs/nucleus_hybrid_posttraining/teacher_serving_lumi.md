@@ -86,7 +86,16 @@ Launch flags (in `serve_lumi.sh`):
 - **Load time:** 305–340 s with `--enable-expert-parallel` + `VLLM_SAFETENSORS_PREFETCH_WINDOW=2`. Without them: 1,815 s (EP only), and TP-sliced experts over mmap did not finish in 2 h.
 - **Memory:** 37.1 GiB weights per GCD. With `--max-num-batched-tokens 1024 --max-num-seqs 64 --gpu-memory-utilization 0.95`: 19.5 GiB KV per GCD = 5.86M tokens (compressed CSA2 cache).
 - **Correctness:** correct answers (Canberra, 1591, Fibonacci with docstring, German translation, 3 h 35 min) with normal DeepSeek reasoning.
-- **Throughput:** c=1: 10 tok/s (HIP graphs). Larger batches are still to be measured (§6).
+- **Throughput (decode-heavy bench, 768 output tokens, no thinking):**
+
+| config | c=1 | c=16 | c=64 | c=128 |
+|---|---|---|---|---|
+| HIP graphs, torch mHC fallback | 12.5 | 162 | 420 | 610 |
+| + fused Triton mHC pre (`mhc_pre_delayed_triton`) | **22.3** | **273** | **587** | **792** |
+
+  - **Profile before the mHC kernel** (c=64, per step, GPU busy 72 %): MXFP4 MoE 40 ms, RCCL 19 ms, ~3,400 tiny torch elementwise/reduce kernels ≈ 42 ms (the mHC Sinkhorn reference, 80 calls/step), hipBLASLt GEMMs ~23 ms, sparse MLA decode 10.5 ms.
+  - **Kernel check:** the fused kernel matches the torch reference (gates to 2e-7, layer input to 1 bf16 ulp) at 0.18 vs 1.06 ms per call.
+- **DSpark (5 drafts):** the first attempt died from a host-RAM OOM in its graph capture. The cause was a leaked earlier server instance in the HOLD restart (now fixed: stragglers are killed). A rerun is pending.
 - **OOM at larger prefill chunks:** `--max-num-batched-tokens 4096` OOMs in the warmup profile run. ~22 GB per GCD appears outside PyTorch's allocator at the first MoE layer of the profile forward. It is **not RCCL**: two communicators plus an all-gather cost 0.85 GiB, measured with `rccl_mem.py`. The cause is open. Prefill chunks of 1024 are fine for data generation.
 
 ## 5. Profile and what is next for speed
