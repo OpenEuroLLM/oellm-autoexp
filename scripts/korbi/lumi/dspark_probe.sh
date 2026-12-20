@@ -19,8 +19,9 @@ SOAK_S=${SOAK_S:-1200}
 WAIT_S=${WAIT_S:-5400}
 export MAXSEQS=${MAXSEQS:-128} UTIL=${UTIL:-0.85} MAXBT=${MAXBT:-1024} SQFS=${SQFS:-1} EAGER=${EAGER:-0}
 export VLLM_SAFETENSORS_PREFETCH_WINDOW=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-2}
+export VLLM_ENABLE_CUDAGRAPH_GC=${VLLM_ENABLE_CUDAGRAPH_GC:-0}
 echo "probe $SLURM_JOB_ID node $(hostname) $(date -Is)"
-echo "UTIL=$UTIL MAXSEQS=$MAXSEQS MAXBT=$MAXBT EAGER=$EAGER window=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-unset} extras='$EXTRA' soak=${SOAK_N}x${SOAK_S}s"
+echo "UTIL=$UTIL MAXSEQS=$MAXSEQS MAXBT=$MAXBT EAGER=$EAGER window=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-unset} gc=${VLLM_ENABLE_CUDAGRAPH_GC} extras='$EXTRA' soak=${SOAK_N}x${SOAK_S}s"
 
 memlog() {
   while true; do
@@ -30,6 +31,10 @@ memlog() {
       [ -r "$f" ] && echo "cgroup $(cat "$f") ($f)"
     done
     ps -eo pid,rss,cmd --sort=-rss | awk 'NR==1 || $2 > 500000' | cut -c1-160 | head -14
+    p=$(pgrep -f 'VLLM::Worker_TP0_EP0' | head -1)
+    if [ -n "$p" ] && [ -r "/proc/$p/smaps_rollup" ]; then
+      echo "tp0_smaps: $(awk '/^(Rss|Pss|Pss_Anon|Pss_File|Pss_Shmem|Anonymous|Locked|Private_Dirty|Shared_Dirty|Private_Hugetlb|Shared_Hugetlb):/{printf "%s %s kB; ", $1, $2}' /proc/$p/smaps_rollup)"
+    fi
     sleep 15
   done
 }
