@@ -232,7 +232,9 @@ def fetch_source(cfg: PassageCorpusConfig, s: SourceConfig, pool=None) -> int:
     rng = random.Random(stable(cfg.seed, s.name, len(done)))
     own = pool is None
     pool = pool or cf.ProcessPoolExecutor(cfg.threads)
-    nrg = dict(zip(files, pool.map(_num_rgs, files))) if len(files) <= 400 else {}
+    # metadata of a random subset of files only (one ~1 s read per file); more files when the subset runs out
+    files = sorted(rng.sample(files, min(len(files), max(8, cfg.threads))))
+    nrg = dict(zip(files, pool.map(_num_rgs, files)))
     sd = {k: getattr(s, k) for k in ("name", "dataset", "revision", "lang", "licence", "docs_per_rg", "per_doc",
                                      "edu", "title_field")}
 
@@ -250,7 +252,9 @@ def fetch_source(cfg: PassageCorpusConfig, s: SourceConfig, pool=None) -> int:
     with open(out, "a", encoding="utf-8") as fo, open(rgf, "a") as fr:
         while have < s.candidates:
             batch = []
-            for _ in range(cfg.threads * 2):
+            # about as many row groups as the remaining passages need (half the documents give a passage)
+            need = max(1, -(-(s.candidates - have) * 2 // max(1, s.docs_per_rg * s.per_doc)))
+            for _ in range(min(cfg.threads * 2, need + 2)):
                 p = pick()
                 if p is None:
                     break

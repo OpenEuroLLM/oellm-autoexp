@@ -9,7 +9,7 @@ work: output/passage_corpus
 seed: 2026
 words: 160
 min_words: 80
-threads: 24
+threads: 32
 max_domain_share: 0.05
 max_edu_share: 0.2
 min_domain_sim: 0.1
@@ -28,98 +28,98 @@ sources:
   - {name: finepdfs_edu_en, dataset: HuggingFaceFW/finepdfs-edu, revision: 9cfabe2127faca99b3d5c4dc6d1fcb397399ebde, path: data/eng_Latn/train,
      lang: en, licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 90000, share: 0.15, docs_per_rg: 250, per_doc: 2, edu: true}
   - {name: fineweb2_bg, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/bul_Cyrl/train, lang: bg,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_bg, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.bg, lang: bg,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_cs, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/ces_Latn/train, lang: cs,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_cs, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.cs, lang: cs,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_da, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/dan_Latn/train, lang: da,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_da, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.da, lang: da,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_de, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/deu_Latn/train, lang: de,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_de, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.de, lang: de,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_el, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/ell_Grek/train, lang: el,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_el, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.el, lang: el,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_es, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/spa_Latn/train, lang: es,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_es, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.es, lang: es,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_et, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/ekk_Latn/train, lang: et,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_et, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.et, lang: et,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_fi, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/fin_Latn/train, lang: fi,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_fi, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.fi, lang: fi,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_fr, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/fra_Latn/train, lang: fr,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_fr, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.fr, lang: fr,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_ga, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/gle_Latn/train, lang: ga,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_ga, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.ga, lang: ga,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_hr, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/hrv_Latn/train, lang: hr,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_hr, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.hr, lang: hr,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_hu, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/hun_Latn/train, lang: hu,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_hu, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.hu, lang: hu,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_it, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/ita_Latn/train, lang: it,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_it, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.it, lang: it,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_lt, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/lit_Latn/train, lang: lt,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_lt, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.lt, lang: lt,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_lv, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/lvs_Latn/train, lang: lv,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_lv, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.lv, lang: lv,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_mt, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/mlt_Latn/train, lang: mt,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_mt, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.mt, lang: mt,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_nl, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/nld_Latn/train, lang: nl,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_nl, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.nl, lang: nl,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_no, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/nob_Latn/train, lang: "no",
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_no, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.no, lang: "no",
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_pl, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/pol_Latn/train, lang: pl,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_pl, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.pl, lang: pl,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_pt, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/por_Latn/train, lang: pt,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_pt, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.pt, lang: pt,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_ro, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/ron_Latn/train, lang: ro,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_ro, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.ro, lang: ro,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_sk, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/slk_Latn/train, lang: sk,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_sk, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.sk, lang: sk,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_sl, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/slv_Latn/train, lang: sl,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_sl, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.sl, lang: sl,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
   - {name: fineweb2_sv, dataset: HuggingFaceFW/fineweb-2, revision: af9c13333eb981300149d5ca60a8e9d659b276b9, path: data/swe_Latn/train, lang: sv,
-     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 150, per_doc: 1}
+     licence: "ODC-By 1.0, subject to the Common Crawl terms of use", candidates: 11000, share: 0.6, docs_per_rg: 500, per_doc: 1}
   - {name: wiki_sv, dataset: wikimedia/wikipedia, revision: b04c8d1ceb2f5cd4588862100d08de323dccfbaa, path: 20231101.sv, lang: sv,
-     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 100, per_doc: 2, title_field: title}
+     licence: "CC BY-SA 4.0 (Wikipedia, dump 20231101; text also GFDL)", candidates: 8000, share: 0.4, docs_per_rg: 400, per_doc: 2, title_field: title}
