@@ -12,6 +12,9 @@
 # env: TASKS (comma list of plan task names), PARTS (colon list, element i = SLURM_ARRAY_TASK_ID i), MODE prod|smoke,
 #      PLAN (repo-relative, default cool2t_v1), SEGMENT_S (default: until the allocation ends - margin),
 #      CONC (client concurrency, default 256), MAXSEQS (server, default 256), MAXLEN (server, default 32768),
+#      EAGER (serve_lumi.sh: 1 = --enforce-eager, the default; 0 = HIP/CUDA graphs),
+#      SPEC_CONFIG_FILE (JSON file passed as --speculative-config, e.g. the DSpark config of §4.1),
+#      CUDAGRAPH_JSON_FILE (JSON file passed as --compilation-config, e.g. the bounded capture grid of §4.1),
 #      LIMIT (smoke: max items per task via -o tasks.N.target is not used; the segment bounds a smoke instead).
 # ',' is reserved by sbatch --export: lists use ':' (PARTS) -- TASKS may use ':' too.
 set -uo pipefail
@@ -53,7 +56,14 @@ sed -e "s#^  items: .*#  items: $B/data/_items_cool2t#" -e "s#^out_root: .*#out_
 grep -q "^  items: $B/data/_items_cool2t" $LPLAN && grep -q "^out_root: $OUT" $LPLAN || { echo "plan rewrite failed"; exit 4; }
 
 # server (background, same allocation)
-PORT=8400 HOLD=0 SMOKE=0 bash $B/serve_lumi.sh ds41 > $B/logs/synth_${SLURM_JOB_ID}_server.out 2>&1 &
+SERVE_ARGS=()
+if [ -n "${SPEC_CONFIG_FILE:-}" ] && [ -r "$SPEC_CONFIG_FILE" ]; then
+  SERVE_ARGS+=(--speculative-config "$(tr -d '\n' < "$SPEC_CONFIG_FILE")")
+fi
+if [ -n "${CUDAGRAPH_JSON_FILE:-}" ] && [ -r "$CUDAGRAPH_JSON_FILE" ]; then
+  SERVE_ARGS+=(--compilation-config "$(tr -d '\n' < "$CUDAGRAPH_JSON_FILE")")
+fi
+PORT=8400 HOLD=0 SMOKE=0 bash $B/serve_lumi.sh ds41 "${SERVE_ARGS[@]}" > $B/logs/synth_${SLURM_JOB_ID}_server.out 2>&1 &
 SRV=$!
 t0=$(date +%s)
 until curl -s -m 5 localhost:8400/v1/models > /dev/null; do

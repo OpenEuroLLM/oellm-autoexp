@@ -4,6 +4,9 @@
 #   sbatch -J ds41 serve_lumi.sh ds41 [extra vllm args]      DeepSeek-V4.1-Flash-1214
 #   sbatch -J m5f  serve_lumi.sh m5f  [extra vllm args]      Mistral 5 Flash Preview (NemoChonk-Flash-422B-A24B)
 # SMOKE=1: run smoke_client.py against the server, then exit.
+# EAGER=1 (default) adds --enforce-eager; the measured throughputs assume EAGER=0 (HIP graphs).
+# With graphs, host RSS grows ~0.3 GB per worker per captured graph during capture (see
+# docs/nucleus_hybrid_posttraining/teacher_serving_lumi.md §4.1); the default 512-token grid is near the node limit.
 set -uo pipefail
 B=/scratch/project_465002530/poppelko_serve
 V=$B/env/vllm_m5; SIF=$B/sif/rocm-dev-7.2.4.sif

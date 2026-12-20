@@ -1,0 +1,1 @@
+{"prefill_cudagraph_capture_token_sizes":[1,2,4,8,16,32,64,128,256,512],"decode_cudagraph_capture_request_sizes":[1,2,4,8,16,32,64,128]}
