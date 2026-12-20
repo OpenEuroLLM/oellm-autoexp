@@ -115,7 +115,8 @@ Launch flags (in `serve_lumi.sh`):
 - Memory: workers 41.1 GB RSS each during serving (329 GB total; 183 GB free; `Committed_AS` 332 GB) — no OOM, no GPU fault.
 - Soak (`soak.py --which ds41 --n 64 --secs 1200`, `reasoning_effort` 60): 912 completions, 0 errors, **695 tok/s average** (engine steady 713 tok/s mean, max 773), mean acceptance length **2.77** (median 2.74; p10 2.58, p90 2.85; 5 drafts).
 - Baseline reference (no DSpark, HIP graphs, same soak type, §4): c=64 587 tok/s → DSpark **+18–21 % at c=64**. Production job `24625140` ran `EAGER=1` (`serve_lumi.sh` default) at c=256 and averaged ~399 tok/s over its 10,200 s segment.
-- Open: an earlier all-GCD `Memory access fault ... Reason: Unknown` (job `24624382`, legacy 5-graph grid, after 20 min serving) did not recur in this 22 min soak; a longer soak and c=128/256 scale tests are still needed. C=128 probe `24644565` is running.
+- Probe `24644565` (same config, c=128, 15 min soak): 795 completions, 0 errors, **754 tok/s average** (steady mean 804 tok/s, max 890), mean acceptance length 2.54 (median 2.42), peak worker RSS 40.5 GB; server alive after soak. At c=128 the steady throughput equals the no-DSpark HIP-graph baseline (~792 tok/s, §4), so the measured DSpark gain is concentrated at c=64 (+18–21 % vs the graph bench; +47 % vs the 474 tok/s c=64 soak above).
+- Open: an earlier all-GCD `Memory access fault ... Reason: Unknown` (job `24624382`, legacy 5-graph grid, after 20 min serving) did not recur in either soak (22 min at c=64, 18 min at c=128). A longer soak and c=256 scaling (needs `decode_cudagraph_capture_request_sizes` up to 256 and `MAXBT` ≥ 1536, plus more KV) are still untested.
 
 **What caused the earlier host OOM** (jobs `24620495`, `24619188`, `24641154`):
 - Default capture grid: `max_cudagraph_capture_size` 512 → 48 draft graphs. Worker RSS grows 28 → 62.5 GB during `capture_model` (private anonymous, `Pss_Anon` 60 GB; `Pss_File` ~0.1 GB) and drops back when the capture round ends. `--release-weight-page-cache` does not fix it (page cache stayed ~3 GB).
@@ -201,4 +202,4 @@ Counted as allocated MI250 GCDs × elapsed, from `sacct` (8 per node-hour). This
 | date | item | GCD-h | cumulative |
 |---|---|---|---|
 | 2026-12-18/19 | bring-up + optimisation (build, smoke, profiles, benches; all jobs since 12-18) | 169 | 169 |
-| 2026-12-20 | DSpark probes, dev-g 1 node (`24641154`, `24641879`, `24642817`, `24643300`) | 24 | 193 |
+| 2026-12-20 | DSpark probes, dev-g 1 node (`24641154`, `24641879`, `24642817`, `24643300`, `24644565`) | 32 | 201 |
