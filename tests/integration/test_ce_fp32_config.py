@@ -45,9 +45,7 @@ def test_ce_fp32_recipe(monkeypatch, tmp_path):
     assert "--cpus-per-task=288" in cfg.slurm.srun_opts
     assert cfg.job.checkpoint_hook_command == ""
     assert cfg.job.restart_pre_command == ""
-    policy = yaml.safe_load(
-        Path("config/job/auto_restart_ckptreset_faultscan.yaml").read_text()
-    )
+    policy = yaml.safe_load(Path("config/job/auto_restart_ckptreset_faultscan.yaml").read_text())
     assert [e.name for e in cfg.job.log_events] == [e["name"] for e in policy["log_events"]]
 
 
