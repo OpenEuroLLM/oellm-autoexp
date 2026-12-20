@@ -44,6 +44,58 @@ class BaseJob:
     array_len: int = 1
     base_config: Any = field(default_factory=dict)
 
+    # Run this job as a LOCAL process on the submitting host instead of
+    # submitting it to Slurm. Per-JOB counterpart to the global `--local` flag,
+    # which applies to every job in the plan and so cannot express "this stage
+    # is a filesystem operation, that one needs 512 nodes".
+    #
+    # Intended for cheap setup stages -- e.g. the seed stage of
+    # experiments/oellm_32b_dense/oellm_32b_dense_cont2_from64k, which just
+    # symlinks a checkpoint and writes a tracker file. Combined with a
+    # BashBackend the local command is the backend's `command` verbatim, so no
+    # adaptation is needed.
+    #
+    # Do NOT set this on anything that needs an allocation: it runs on the login
+    # node, with no Slurm accounting, cgroup or time limit.
+    local: bool = False
+
+    # Sweep points that name the same array group are submitted as ONE SLURM job
+    # array (orchestrator._bind_array_groups): one rendered script that dispatches
+    # on $SLURM_ARRAY_TASK_ID, one record per point. Each point stays a job of its
+    # own in the plan -- priced, monitored and restarted (as a one-task array)
+    # individually -- so a 400-eval stage is visible at config level without
+    # 400 sbatch calls. Members must agree on everything but their command.
+    array_group: str | None = None
+
+    # Run this job INSIDE a pool's host allocation instead of as its own SLURM
+    # job (oellm_autoexp/monitor/pool.py): the monitor renders the job's sbatch
+    # script into a step script and queues it in <pool_dir>/runs/, and a host's
+    # supervisor runs it as an srun step. The job keeps its own config, log,
+    # events and restarts; only the allocation is shared. Set it in the config
+    # (`job.pool_dir`) or with `run_autoexp.py --pool <dir>`.
+    pool_dir: str | None = None
+
+
+def dump_job_config(path, job: BaseJob) -> None:
+    """Write a job's resolved config (``config-<id>.yaml``).
+
+    The enqueue-time code provenance (``metadata["provenance"]`` of the record,
+    see oellm_autoexp/utils/provenance.py) is injected as
+    ``config.metadata.provenance``: RootConfig.metadata is a free-form dict, so
+    the file still parses, validates and renders exactly as before, and the
+    provenance never enters the config the job id is hashed from.
+    """
+    import yaml
+    from compoconf import asdict
+
+    payload = asdict(job.base_config)
+    provenance = (job.metadata or {}).get("provenance")
+    if provenance and isinstance(payload, dict) and isinstance(payload.get("config"), dict):
+        meta = payload["config"].get("metadata")
+        payload["config"]["metadata"] = {**(meta or {}), "provenance": provenance}
+    with open(path, "w") as fp:
+        yaml.dump(payload, fp)
+
 
 @dataclass(kw_only=True)
 class SlurmJobConfig(BaseJob, ConfigInterface):

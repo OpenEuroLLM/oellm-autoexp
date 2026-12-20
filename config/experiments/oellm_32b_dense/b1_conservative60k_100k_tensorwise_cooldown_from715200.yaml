@@ -1,0 +1,42 @@
+# @package _global_
+#
+# ============================================================================
+# B1-conservative60k FROM 100k, TENSORWISE FP8: COOLDOWN 715200 -> 894000
+# ============================================================================
+# The cooldown phase that starts at the 80 % transition point (715200) and ends
+# at the schedule's end (894000): 178800 iterations of linear WSD decay
+# (178800 * 4096 = 732364800 samples). The parent's own decay window is
+# 366182400 samples (89400 iterations, 804600 -> 894000), so this variant makes
+# the decay 2x longer and starts it 89400 iterations earlier.
+#
+# Everything else is the parent recipe unchanged: same data and cache, same
+# batch, lr 3e-4 at the start of the decay, min_lr 0, tensorwise FP8 with bf16
+# edge layers, 1k persistent saves.
+#
+# SAME checkpoint tree, no fork and no seed copy: the variant is inherited
+# unchanged, so the run resumes from whatever the tracker says at start time --
+# the stop variant's exit save iter_0715200. Nothing is copied.
+#
+# The WSD scheduler derives the decay start from train_samples and
+# lr_wsd_decay_samples, so the single override below is the whole cooldown:
+#   decay starts at (3661824000 - 732364800) / 4096 = 715200
+#   decay ends   at  3661824000 / 4096             = 894000
+#
+# Parent is the NO-EVAL variant (eval_interval 1000000, eval_iters 900):
+# Megatron-internal validation stays off for the whole cooldown (its boundaries
+# would be 1000000 > 894000), and the valid split stays at 3,686,400 so the
+# valid-index cache remains a hit.
+#
+# The stop variant must have run first:
+#   b1_conservative60k_100k_tensorwise_ckpt1k_stop715200
+#
+#   PYTHONPATH=. python scripts/run_autoexp.py \
+#       --config-name experiments/oellm_32b_dense/b1_conservative60k_100k_tensorwise_cooldown_from715200 --dry-run
+defaults:
+  - b1_conservative60k_100k_tensorwise_continue_ckpt1k_noeval
+  - _self_
+
+backend:
+  megatron:
+    # linear WSD decay over 715200 -> 894000 (parent: 804600 -> 894000)
+    lr_wsd_decay_samples: 732364800
