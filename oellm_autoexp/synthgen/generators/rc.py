@@ -57,7 +57,7 @@ from ...traces.synth.common import Usage, check_assistant, conv_row, lang_name, 
 from .. import seeds
 from ..record import DropReason
 from . import BaseGenerator, GeneratorConfig
-from ..usernoise import merge_meta, noise_user_text
+from ..usernoise import merge_meta, noise_user_text, trim_turns
 from .behaviour import new_record, run_native
 
 # --------------------------------------------------------------------------- question kinds
@@ -601,6 +601,8 @@ class RcGenerator(BaseGenerator):
                        unanswerable_turns=n_un, outside=outside,
                        sources=[{k: u2.get(k) for k in ("id", "url", "title", "source", "licence")}
                                 for u2 in _units(it)])
+        if noise_meta:
+            noise_meta = trim_turns(noise_meta, keep)       # only the kept prefix turns are in the row
         if noise_meta:
             row["meta"]["user_noise"] = noise_meta
             meta["user_noise"] = {k: v for k, v in noise_meta.items() if k not in ("clean", "sent")}

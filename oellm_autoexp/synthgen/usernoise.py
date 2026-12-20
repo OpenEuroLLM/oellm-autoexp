@@ -129,6 +129,20 @@ def noise_user_text(cfg: UserNoiseConfig | Mapping | None, text: str, *, key: st
                  "clean": {str(turn): text}, "sent": {str(turn): new}, "stage": "generation"}
 
 
+def trim_turns(meta: Mapping | None, keep: int) -> dict | None:
+    """Drop the noise records of turns >= ``keep`` (a generator truncated the conversation to its kept prefix)."""
+    if not isinstance(meta, Mapping):
+        return None
+    clean = {k: v for k, v in (meta.get("clean") or {}).items() if int(k) < int(keep)}
+    sent = {k: v for k, v in (meta.get("sent") or {}).items() if int(k) < int(keep)}
+    if not clean and not sent:
+        return None
+    out = dict(meta)
+    out["clean"], out["sent"] = clean, sent
+    out["turns"] = [t for t in (meta.get("turns") or []) if int(t) < int(keep)]
+    return out
+
+
 def merge_meta(acc: dict | None, more: dict | None) -> dict | None:
     """Accumulate the per-turn generation-time records of one conversation."""
     if more is None:
@@ -593,5 +607,5 @@ class NoiseVerifyStep(BaseStep):
 
 __all__ = ["UserNoiseConfig", "NoiseStep", "NoiseStepConfig", "MisreadCheckStep", "MisreadCheckStepConfig",
            "NoiseVerifyStep", "NoiseVerifyConfig", "verify_noise_meta", "gate", "noise_turn", "noise_user_text",
-           "merge_meta", "noise_messages_export", "shared_ngrams", "constraint_dicts", "verbatim_strings",
+           "merge_meta", "trim_turns", "noise_messages_export", "shared_ngrams", "constraint_dicts", "verbatim_strings",
            "skip_reason", "parse_misread", "misread_requests"]

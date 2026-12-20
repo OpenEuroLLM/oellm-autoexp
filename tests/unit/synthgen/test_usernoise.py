@@ -340,3 +340,75 @@ def test_noise_step_multi_row_record_and_verify():
     assert all((r["meta"].get("user_noise") or {}).get("clean") for r in rows)   # both rows of every record noised
     ver = un.NoiseVerifyStep(un.NoiseVerifyConfig(action="flag")).apply(out, task=TASK, plan=None)
     assert all(rec.meta["noise_verify"]["ok"] for rec in ver)
+
+
+def test_chat_noise_meta_drops_a_rejected_turn(monkeypatch):
+    """A user turn popped when its assistant reply fails must not stay in meta.user_noise (verify would flag it)."""
+    import asyncio
+    import dataclasses
+
+    from oellm_autoexp.synthgen.record import Record
+    from oellm_autoexp.traces.synth import chat as ch
+    from oellm_autoexp.traces.user_sim import UserTurn
+
+    class _Sim:
+        def __init__(self, *a, **k):
+            self.turn = 0
+
+        def system(self, persona, goal):
+            return "sys"
+
+        async def next_message(self, system, msgs):
+            self.turn += 1
+            if self.turn <= 3:
+                return UserTurn(text="could you please explain how the water cycle works for my class today",
+                                done=False, usage={})
+            return UserTurn(text="", done=True, usage={})
+
+    calls = {"n": 0}
+
+    class _Teacher:
+        name = "fake"
+
+        async def ask(self, msgs, think=True, key=(), usage=None, **kw):
+            return types.SimpleNamespace(content="The water cycle moves water between ocean, air and land.",
+                                         reasoning_content="", finish_reason="stop", error="", usage={})
+
+    class _Reply:
+        def __init__(self, content):
+            self.content, self.reasoning, self.finish_reason, self.usage = content, None, "stop", {}
+
+    class _Client:
+        async def chat(self, msgs, n=1, sampling=None, extra_body=None):
+            return types.SimpleNamespace(choices=[_Reply("could you please explain how the water cycle works")])
+
+    def check(rep, *a, **k):
+        calls["n"] += 1
+        if calls["n"] > 2:
+            return None, ["bad"]
+        return {"role": "assistant", "content": rep.content}, []
+
+    aux = types.SimpleNamespace(client=_Client(), extra_body={}, think_off={}, name="fake_aux",
+                                seed=lambda *k: 1)
+    monkeypatch.setattr(ch, "UserSimulator", _Sim)
+    monkeypatch.setattr(ch, "user_message_problems", lambda *a, **k: [])
+    monkeypatch.setattr(ch, "lang_problems", lambda *a, **k: [])
+    monkeypatch.setattr(ch, "check_assistant", check)
+    item = {"id": "c2", "persona": "p", "task": sorted(ch.CHAT_TASKS)[0], "lang": "en", "think": False}
+    un_cfg = un.UserNoiseConfig(enabled=True, share=1.0, severity={"heavy": 1.0})
+    recs = asyncio.run(ch.run(_Teacher(), aux, [item], n=1, concurrency=1, user_noise=dataclasses.asdict(un_cfg)))
+    assert recs and recs[0]["keep"]
+    um = recs[0]["meta"]["user_noise"]
+    users = [m for m in recs[0]["rows"][0]["messages"] if m["role"] == "user"]
+    assert len(users) == 2 and set(um["clean"]) == {"0", "1"}     # the rejected third turn is not in the meta
+    ver = un.NoiseVerifyStep(un.NoiseVerifyConfig(action="flag")).apply([Record.from_dict(recs[0])], task=TASK,
+                                                                        plan=None)
+    assert ver[0].meta["noise_verify"]["ok"] is True
+
+
+def test_trim_turns():
+    meta = {"severity": "light", "ops": {"letter": 2}, "turns": [0, 1, 2],
+            "clean": {"0": "a", "1": "b", "2": "c"}, "sent": {"0": "x", "1": "y", "2": "z"}, "stage": "generation"}
+    out = un.trim_turns(meta, 2)
+    assert set(out["clean"]) == {"0", "1"} and set(out["sent"]) == {"0", "1"} and out["turns"] == [0, 1]
+    assert un.trim_turns(meta, 0) is None and un.trim_turns(None, 2) is None

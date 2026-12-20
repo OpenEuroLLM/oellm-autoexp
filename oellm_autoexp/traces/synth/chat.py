@@ -76,13 +76,14 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
                 probs += [f"user{t + 1}:{x.split(':')[0]}" for x in (p or ["early_done"])]
                 break
             text = ut.text
+            turn_noise = None
             if un:
                 from oellm_autoexp.synthgen.usernoise import merge_meta, noise_user_text
 
                 new_text, nm = noise_user_text(un, text, key=sc["id"], lang=sc.get("lang") or "en", turn=t)
                 if nm is not None:
                     text = new_text
-                    user_noise_meta = merge_meta(user_noise_meta, nm)
+                    turn_noise = nm
             elif noisy:
                 text, applied = noise_text(text, rate=float(noise_cfg.get("rate", 0.03)),
                                            rng=random.Random(stable_hash(seed, sc["id"], t, "typo")))
@@ -102,6 +103,8 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
                 users.pop()
                 probs.append(f"assistant{t + 1}:{(pa or ['rejected'])[0].split(':')[0]}")
                 break
+            if turn_noise is not None:      # only turns that stay in the conversation carry noise meta
+                user_noise_meta = merge_meta(user_noise_meta, turn_noise)
             msgs.append(m)
         n_user = len(users)
         drop = [] if n_user >= min_user_turns else (probs or ["too_short"])
