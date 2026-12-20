@@ -4,6 +4,7 @@ outputs."""
 from pathlib import Path
 
 import pytest
+import yaml
 
 from oellm_autoexp.backends.megatron_backend import MegatronBackend
 from oellm_autoexp.config.loader import load_config_reference
@@ -44,7 +45,10 @@ def test_ce_fp32_recipe(monkeypatch, tmp_path):
     assert "--cpus-per-task=288" in cfg.slurm.srun_opts
     assert cfg.job.checkpoint_hook_command == ""
     assert cfg.job.restart_pre_command == ""
-    assert len(cfg.job.log_events) == 37
+    policy = yaml.safe_load(
+        Path("config/job/auto_restart_ckptreset_faultscan.yaml").read_text()
+    )
+    assert [e.name for e in cfg.job.log_events] == [e["name"] for e in policy["log_events"]]
 
 
 def test_ce_fp32_requires_explicit_run_settings(monkeypatch):

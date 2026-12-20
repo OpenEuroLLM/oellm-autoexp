@@ -270,7 +270,10 @@ def test_max_attempts_stops_the_rollover_loop(tmp_path, client):
     assert job.runtime.final_state == "finished"
 
 
-@pytest.mark.parametrize("policy", ["auto_restart", "auto_restart_ckptreset"])
+@pytest.mark.parametrize(
+    "policy",
+    ["auto_restart", "auto_restart_ckptreset", "auto_restart_ckptreset_faultscan"],
+)
 def test_every_restart_action_is_bounded(policy):
     """No unbounded RestartAction may exist in a restart policy.
 
@@ -286,6 +289,8 @@ def test_every_restart_action_is_bounded(policy):
     with initialize_config_dir(config_dir=str(config_dir), version_base=None):
         cfg = compose(config_name="autoexp", overrides=[f"job={policy}"])
 
+    names = [e["name"] for e in cfg.job.log_events]
+    assert len(names) == len(set(names)), f"duplicate log event names in {policy}: {names}"
     unbounded = [
         e["name"]
         for e in cfg.job.log_events
