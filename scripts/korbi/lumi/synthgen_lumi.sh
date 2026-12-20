@@ -17,8 +17,8 @@
 set -uo pipefail
 B=/scratch/project_465002530/poppelko_serve
 MODE=${MODE:-prod}; PLAN=${PLAN:-config/posttrain/synthgen/cool2t_v1.yaml}
-# code: prod = $B/repo (git archive of a commit, sync_repo_lumi.sh commit); smoke = $B/repo_wip (working tree)
-R=$B/repo; [ "$MODE" = smoke ] && R=$B/repo_wip
+# code: commit (default) = $B/repo (git archive of HEAD, sync_repo_lumi.sh commit); wip = $B/repo_wip (working tree)
+CODE=${CODE:-commit}; R=$B/repo; [ "$CODE" = wip ] && R=$B/repo_wip
 G=$B/env/gen
 echo "code: $R ($(cat $R/SYNC_STAMP))"
 TASKS=${TASKS:?TASKS}; TASKS=${TASKS//:/,}
