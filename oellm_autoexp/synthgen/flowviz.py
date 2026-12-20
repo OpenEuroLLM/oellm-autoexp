@@ -14,7 +14,6 @@ raw target counts otherwise. The graph is deterministic: the same plan and profi
 
 from __future__ import annotations
 
-import dataclasses
 import datetime as dt
 import hashlib
 import html
@@ -112,8 +111,11 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
     block_vol: dict[str, dict] = {}
     trace_types: dict[str, float] = {}
     modes: dict[str, float] = {}
-    post = {"noise_export": [], "noise_generation": [], "revise": [], "judges": [], "verify": [],
+    post = {"noise_export": [], "noise_generation": [], "noise_verify": [], "noise_misread": [], "revise": [],
+            "judges": [], "verify": [],
             "env": {"sandbox": [], "web": [], "heldout": [], "docs": [], "fc": [], "repair": []}}
+    warnings: list[str] = []
+    noise_cfgs: list[Any] = []
     export_steps = [_class_name(s) for s in (getattr(plan, "export", None).steps or [])]
     total_kept = total_gen = 0.0
     total_tried = 0
@@ -142,6 +144,20 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
         tags = list(getattr(t, "tags", []) or [])
         un = getattr(t, "user_noise", None)
         user_noise = bool(getattr(un, "enabled", False)) if un is not None else False
+        export_noise = "NoiseStep" in step_names
+        noise_stage = "both" if (user_noise and export_noise) else (
+            "generation" if user_noise else ("export" if export_noise else "none"))
+        noise_verify = "NoiseVerifyStep" in step_names
+        noise_misread = "MisreadCheckStep" in step_names
+        if user_noise:
+            noise_cfgs.append(un)
+        else:
+            sm = next((st for st in t.steps if _class_name(st) == "NoiseStep"), None)
+            noise_cfgs.append(getattr(sm, "noise", None) if sm is not None else None)
+        if noise_stage == "none" and "no_noise" not in tags:
+            warnings.append(f"task {t.name}: no typo-noise stage (add user_noise or NoiseStep, or tag no_noise)")
+        if noise_stage != "none" and not noise_verify:
+            warnings.append(f"task {t.name}: {noise_stage} noise without NoiseVerifyStep (deterministic post-check)")
 
         row = {
             "task": t.name, "block": block, "category": t.category, "source": t.source or "(inline)",
@@ -149,7 +165,8 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
             "generator_family": _GENERATOR_FAMILY.get(gen_class, gen_class),
             "steps": step_names, "target": tried, "target_requested": int(t.target), "weight": float(t.weight),
             "tags": tags,
-            "user_noise": user_noise, "trace_type": trace_type, "think": think,
+            "user_noise": user_noise, "noise_stage": noise_stage, "noise_verify": noise_verify,
+            "noise_misread": noise_misread, "trace_type": trace_type, "think": think,
             "kept_tokens": kept_tok, "generated_tokens": gen_tok,
             "status": profile.get("status", "n/a"),
         }
@@ -178,10 +195,14 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
                 kept_tok or int(t.target))
 
         # post-modifications and environment setups, from the record steps and the generator config
-        if "NoiseStep" in step_names:
+        if export_noise:
             post["noise_export"].append(t.name)
         if user_noise:
             post["noise_generation"].append(t.name)
+        if noise_verify:
+            post["noise_verify"].append(t.name)
+        if noise_misread:
+            post["noise_misread"].append(t.name)
         if "ReviseStep" in step_names:
             post["revise"].append(t.name)
         if "VerifyStep" in step_names:
@@ -208,7 +229,6 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
             post["env"]["repair"].append(t.name)
 
     blocks_out = []
-    ch_sampled_B = float((ledger or {}).get("ch_sampled_B") or 0)
     needed = (ledger or {}).get("needed_unique_B") or {}
     for block, bv in sorted(block_vol.items()):
         row = dict(bv)
@@ -224,6 +244,17 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
         for name, share in (("G1", 0.25), ("G2", 0.11), ("G3", 0.23), ("G4", 0.21), ("G6", 0.20)):
             anneal[name] = round(share * others / 1.0, 3)
 
+    shares = sorted({round(float(getattr(nc, "share", 0)), 4) for nc in noise_cfgs if nc is not None})
+    sevs = sorted({str(dict(getattr(nc, "severity", {}) or {})) for nc in noise_cfgs if nc is not None})
+    noise_summary = {
+        "share": shares[0] if len(shares) == 1 else (shares or None),
+        "severity": sevs[0] if len(sevs) == 1 else (sevs or None),
+        "tasks_generation": len(post["noise_generation"]), "tasks_export": len(post["noise_export"]),
+        "tasks_verify": len(post["noise_verify"]), "tasks_misread": len(post["noise_misread"]),
+        "tasks_none": sorted(x["task"] for x in tasks_out if x["noise_stage"] == "none"),
+        "tasks_no_noise_tag": sorted(x["task"] for x in tasks_out if "no_noise" in x["tags"]),
+    }
+
     flow = {
         "meta": {
             "plan": plan_path, "plan_sha256": _sha256_file(plan_path) if plan_path else "",
@@ -236,6 +267,7 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
             "export_steps": export_steps,
             "total_tasks": len(tasks_out), "total_attempted": total_tried,
             "total_kept_tokens": total_kept, "total_generated_tokens": total_gen,
+            "noise": noise_summary,
         },
         "sources": sorted(source_kinds.values(), key=lambda x: (-x["tasks"], x["class"])),
         "blocks": blocks_out,
@@ -244,6 +276,7 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
         "ratios": {"trace_type": trace_types, "mode": modes},
         "anneal": anneal,
         "ledger": dict(ledger or {}),
+        "warnings": warnings,
     }
     return flow
 
@@ -328,8 +361,6 @@ def render_svg(flow: Mapping[str, Any], width: int = 1180, height: int | None = 
     def ribbons(src_boxes, src_vals, dst_boxes, dst_vals, x0, x1, colours, op):
         # m[i][j] = src_vals[i] * dst_vals[j] (sums to 1 on each side)
         out = []
-        src_off = [0.0] * len(src_boxes)
-        dst_off = [b["y"] - (top - 0) + 0.0 for b in dst_boxes]
         # start offsets at each box's top (they are laid out top-down)
         dst_cursor = [b["y"] for b in dst_boxes]
         for i, sb in enumerate(src_boxes):
@@ -355,7 +386,6 @@ def render_svg(flow: Mapping[str, Any], width: int = 1180, height: int | None = 
     parts += ribbons(s_boxes, svals, b_boxes, bvals, left, mid, _COLOURS, 0.25)
     # blocks -> anneal: send each block to CH proportionally to CH's share; the rest to the other groups
     ch_idx = a_names.index("CH") if "CH" in a_names else 0
-    ch_h = a_boxes[ch_idx]["h"] if a_boxes else 0.0
     # each block's height is distributed: CH gets ch_share of every block's flow, the other groups split the rest
     ch_share = avals[ch_idx] if a_names else 1.0
     other_idx = [k for k in range(len(a_names)) if k != ch_idx]
@@ -459,6 +489,10 @@ def render_html(flow: Mapping[str, Any]) -> str:
             mods.append("noise(export)")
         if t["user_noise"]:
             mods.append("noise(gen)")
+        if t.get("noise_verify"):
+            mods.append("noise-verify")
+        if t.get("noise_misread"):
+            mods.append("noise-misread")
         if "ReviseStep" in t["steps"]:
             mods.append("revise")
         if "VerifyStep" in t["steps"]:
@@ -489,9 +523,17 @@ def render_html(flow: Mapping[str, Any]) -> str:
            "<div class='card'><h3>think / no-think</h3>",
            _table(mode_rows, ["mode", "weight"], numeric={1}), "</div></div>",
            "<h2>Post-modifications</h2><div class='card'>",
-           "<h3>Typo noise on user turns</h3>",
+           "<h3>Typo noise on user turns (unified config)</h3>",
+           f"<p>share <code>{_esc(meta.get('noise', {}).get('share'))}</code> · severity "
+           f"<code>{_esc(meta.get('noise', {}).get('severity'))}</code> · generation-time "
+           f"{meta.get('noise', {}).get('tasks_generation', 0)} tasks · export-time "
+           f"{meta.get('noise', {}).get('tasks_export', 0)} tasks · none "
+           f"{len(meta.get('noise', {}).get('tasks_none', []))} tasks (tagged no_noise: "
+           f"{_esc(', '.join(meta.get('noise', {}).get('tasks_no_noise_tag', [])) or 'none')})</p>",
            "<p><b>export-time (NoiseStep):</b> " + pill_list(post["noise_export"]) + "</p>",
            "<p><b>generation-time (user_noise):</b> " + pill_list(post["noise_generation"]) + "</p>",
+           "<p><b>deterministic post-check (NoiseVerifyStep):</b> " + pill_list(post.get("noise_verify", [])) + "</p>",
+           "<p><b>semantic judge (MisreadCheckStep, opt-in):</b> " + pill_list(post.get("noise_misread", [])) + "</p>",
            "<h3>Critique / revise (ReviseStep) and verifiers</h3>",
            "<p><b>revise:</b> " + pill_list(post["revise"]) + "</p>",
            "<p><b>verify:</b> " + pill_list(post["verify"]) + "</p>",
@@ -505,6 +547,10 @@ def render_html(flow: Mapping[str, Any]) -> str:
            "<p><b>repair / mutation loops:</b> " + pill_list(env.get("repair", [])) + "</p>",
            "<h3>Export pipeline (in order)</h3>",
            "<p>" + " &rarr; ".join(f"<code>{_esc(s)}</code>" for s in meta["export_steps"]) + "</p>",
+           "</div>",
+           "<h2>Plan checks</h2><div class='card'>",
+           ("<ul>" + "".join(f"<li>{_esc(w)}</li>" for w in flow.get("warnings", [])) + "</ul>")
+           if flow.get("warnings") else "<p><i>no warnings</i></p>",
            "</div>",
            "<h2>Tasks (provenance)</h2><div class='card'>",
            _table(task_rows, ["task", "block", "category", "source", "generator", "post-modifications", "target",
@@ -522,7 +568,6 @@ def render_md(flow: Mapping[str, Any]) -> str:
            f"{meta['total_tasks']} tasks, {meta['shards']} shards, {meta['total_attempted']:,} attempted items, "
            f"generated {meta['generated']}.", "",
            "## Blocks", "", "| block | tasks | kept | share | generated | vs ledger |", "|---|---:|---:|---:|---:|---:|"]
-    total_kept = meta.get("total_kept_tokens") or 0
     for b in sorted(flow["blocks"], key=lambda x: -(x.get("kept_tokens") or 0)):
         out.append(f"| {b['block']} | {b['tasks']} | {_fmt_b(b.get('kept_tokens'))} | "
                    f"{(b.get('share', 0) * 100):.1f}% | {_fmt_b(b.get('generated_tokens'))} | "
@@ -532,6 +577,8 @@ def render_md(flow: Mapping[str, Any]) -> str:
     out += ["", "## Post-modifications", "",
             f"- typo noise, export-time: {', '.join(post['noise_export']) or 'none'}",
             f"- typo noise, generation-time: {', '.join(post['noise_generation']) or 'none'}",
+            f"- noise post-check (deterministic): {', '.join(post.get('noise_verify', [])) or 'none'}",
+            f"- noise misread judge (opt-in): {', '.join(post.get('noise_misread', [])) or 'none'}",
             f"- revise: {', '.join(post['revise']) or 'none'}",
             f"- verify: {', '.join(post['verify']) or 'none'}",
             f"- sandbox: {', '.join(post['env'].get('sandbox', [])) or 'none'}",
@@ -542,8 +589,11 @@ def render_md(flow: Mapping[str, Any]) -> str:
             "## Tasks", "", "| task | block | source | generator | steps | target |", "|---|---|---|---|---|---:|"]
     for t in sorted(flow["tasks"], key=lambda x: x["task"]):
         mods = [m for m, on in (("noise(export)", "NoiseStep" in t["steps"]), ("noise(gen)", t["user_noise"]),
+                                ("noise-verify", t.get("noise_verify")), ("noise-misread", t.get("noise_misread")),
                                 ("revise", "ReviseStep" in t["steps"]), ("verify", "VerifyStep" in t["steps"])) if on]
         out.append(f"| {t['task']} | {t['block']} | {t['source_class']} | {t['generator']} | "
                    f"{', '.join(mods) or '-'} | {t['target']:,} |")
+    if flow.get("warnings"):
+        out += ["", "## Plan checks", ""] + [f"- {w}" for w in flow["warnings"]]
     out.append("")
     return "\n".join(out)

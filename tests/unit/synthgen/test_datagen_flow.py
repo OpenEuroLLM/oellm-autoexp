@@ -60,6 +60,14 @@ def test_build_flow_maps_sources_tasks_blocks_and_post_mods(tmp_path):
     post = flow["post_mods"]
     assert post["noise_export"] == ["nothink_spec"]
     assert post["noise_generation"] == ["sess_data"]
+    assert post["noise_verify"] == [] and post["noise_misread"] == []
+    by_name = {t["task"]: t for t in flow["tasks"]}
+    assert by_name["nothink_spec"]["noise_stage"] == "export"
+    assert by_name["chat"]["noise_stage"] == "none"
+    assert by_name["sess_data"]["noise_stage"] == "generation"
+    assert any("task chat: no typo-noise stage" in w for w in flow["warnings"])
+    assert any("nothink_spec: export noise without NoiseVerifyStep" in w for w in flow["warnings"])
+    assert flow["meta"]["noise"]["tasks_generation"] == 1 and flow["meta"]["noise"]["tasks_export"] == 1
     assert post["revise"] == ["chat"]
     assert post["env"]["sandbox"] == ["sess_data"]
     assert post["env"]["heldout"] == ["sess_data"]
@@ -83,6 +91,7 @@ def test_render_outputs_are_self_contained_and_deterministic(tmp_path):
     assert "Post-modifications" in html_out and "noise(export)" in html_out
     assert "sess_data" in html_out and "DataTaskGenerator" in html_out
     assert "<script" not in html_out  # self-contained, no external assets
+    assert "deterministic post-check" in html_out and "Plan checks" in html_out
 
     md = fv.render_md(flow)
     assert "| block |" in md and "nothink_spec" in md and "sandbox: sess_data" in md

@@ -75,13 +75,17 @@ long-context QA, tool calling (single), problem seeds.
 
 ## Post-modifications
 
-- **Typo noise on user turns** (`mt_noise_intent.md` §2):
-  - export-time `NoiseStep` (share 0.3; protects verbatim constants, code, numbers and text the answer repeats) on
-    the wave-1 native tasks;
-  - generation-time `user_noise` (share 0.3; severity light/medium/heavy 0.6/0.3/0.1) on wave-2 native tasks
-    (doc-grounded spec, IF-turn sessions, intent, RC, long docs, extra tool sessions);
-  - synth-adapter tasks (`chat`, `levels`, `longctx`, `if_human`, `bridge`, `regen`, problems) use `synth_v0.yaml`'s
-    `noise` block (`noise.py`, share 0.3, rate 0.02). They get neither of the other two.
+- **Typo noise on user turns** (`mt_noise_intent.md` §2): one `_vars.noise` config block (share 0.3; severity
+  light/medium/heavy 0.6/0.3/0.1) and exactly one stage per task:
+  - generation-time `user_noise`: the teacher answers the typo'd turn — native spec modes, session families, intent,
+    RC, long docs, pushback/premise, chat (simulated user turns) and explore sessions;
+  - export-time `NoiseStep` (`keep_clean: true`): rows generated clean get their user turns noised at export, with
+    verbatim constraint strings, quotes, code, numbers and answer-quoted text protected — wave-1 native tasks, tool
+    traces and the adapters `levels`, `bridge`, `if_human`, `longctx`;
+  - clean by decision (`tags: [no_noise]`): `identity`, `regen_*`, `prob_*`;
+  - **deterministic post-check** `NoiseVerifyStep` on every noised task (metadata complete, `sent` present in the
+    messages, protected spans byte-identical; flag/drop); `MisreadCheckStep` (cross-family judge) stays opt-in;
+  - `synth_v0.yaml`'s legacy `noise.py` block is no longer used by typed plans (adapter clients run `--no-noise`).
 - **Critique -> revise** (`ReviseStep`, max 2 rounds, cross-family judge `Inkling 2 Small` for DeepSeek-written
   records) on no-think rows failing a revisable check.
 - **Verifiers / checks**: `VerifyStep` (pushback hold), `FilterStep` (safety/premise), `TrainTurnsStep`, near-dup
@@ -97,8 +101,9 @@ long-context QA, tool calling (single), problem seeds.
 2. The ratio of every block in the generated volume, its share of CH and coverage against the ledger
    (`needed_unique_B`).
 3. Concept mix: trace type, think / no-think.
-4. Which tasks carry typo noise (and at which stage), revise, verification, judges, sandbox/web/heldout/doc
-   environments.
+4. Which tasks carry typo noise (and at which stage), the deterministic `NoiseVerifyStep` post-check, revise,
+   verification, judges, sandbox/web/heldout/doc environments, and the plan-check warnings (missing noise stage or
+   check).
 5. Reproducibility: plan path + sha256, seed, shard count, export name, export steps, `out_root`.
 
 ## Limits
