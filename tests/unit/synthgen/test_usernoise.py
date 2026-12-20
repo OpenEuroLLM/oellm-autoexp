@@ -296,3 +296,15 @@ def test_chat_generator_unified_user_noise(monkeypatch):
     users = [m["content"] for m in recs[0]["rows"][0]["messages"] if m["role"] == "user"]
     assert any(um["sent"]["0"] in u for u in users) and users[0] != um["clean"]["0"]
     assert "noise" not in recs[0]["meta"]
+
+
+def test_noise_step_export_rows_pass_noise_verify():
+    recs = [_rec(i) for i in range(12)]
+    step = un.NoiseStep(un.NoiseStepConfig(noise=un.UserNoiseConfig(enabled=True, share=1.0), keep_clean=True))
+    out = step.apply(recs, task=TASK, plan=None)
+    ver = un.NoiseVerifyStep(un.NoiseVerifyConfig(action="flag")).apply(out, task=TASK, plan=None)
+    noised = [r for r in ver if (r.rows[0].get("meta") or {}).get("user_noise")]
+    assert noised and all(r.meta["noise_verify"]["ok"] for r in noised)
+    assert all("clean" in r.rows[0]["meta"]["user_noise"] and "sent" in r.rows[0]["meta"]["user_noise"]
+               for r in noised)
+    assert noised[0].rows[0]["meta"]["user_noise"]["stage"] == "export"

@@ -233,7 +233,8 @@ def noise_messages_export(cfg: UserNoiseConfig, messages: list[dict], *, key: st
         if info.get("changed"):
             m["content"] = new
             meta = merge_meta(meta, {"severity": sev, "lang": info.get("lang", lang), "ops": info.get("ops", {}),
-                                     "turns": [turn], "clean": {str(turn): text}, "stage": "export"})
+                                     "turns": [turn], "clean": {str(turn): text}, "sent": {str(turn): new},
+                                     "stage": "export"})
     return out, meta
 
 
