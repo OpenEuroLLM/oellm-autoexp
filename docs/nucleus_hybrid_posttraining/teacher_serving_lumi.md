@@ -97,8 +97,33 @@ Launch flags (in `serve_lumi.sh`):
   - **Kernel check:** the fused kernel matches the torch reference (gates to 2e-7, layer input to 1 bf16 ulp) at 0.18 vs 1.06 ms per call.
 - **Batch scaling (engine steady-state decode, `--max-num-seqs` = running requests, 1024 batched tokens):** 128 → ~790 tok/s, 256 → **~1,050 tok/s**, 512 → **~1,230 tok/s** per node. KV capacity (5.9M tokens) is not the limit. Per request: 6.2 / 4.1 / 2.4 tok/s.
 - **Realistic thinking soak** (64 concurrent, `reasoning_effort` 60, 12 math / code / essay prompts, 15 min, `soak.py`): 503 completions, 0 errors, 474 tok/s average including the drain. Median reasoning 1.5k characters, median answer 2.1k; 2 of 503 hit the 8k cap. About **1,600 such samples per node-hour** at 64 concurrency, more at 256–512.
-- **DSpark (5 drafts): blocked by host RAM.** Each worker grows from ~27 GB to ~62 GB RSS once the drafter is loaded (8 × 62 ≈ 500 GB of the node's 503 GB). Graph capture then hits a host OOM (reproduced twice). Not caused by the draft layers' Engram: they get no Engram layout. Open.
+- **DSpark (5 drafts): works with a bounded capture grid (2026-12-20, §4.1).** The host OOM is not the drafter weights: during graph capture every worker's anonymous host memory grows by ~0.25–0.35 GB per captured graph (28 → 41–62 GB RSS) and is freed when the capture round ends. The default ROCm grid (`max_cudagraph_capture_size` 512: 53 prefill + 28 FULL + 11 replay + 48 draft graphs) needs ~500 GB and OOMs the 480 GiB job limit; a bounded split grid (61 graphs) peaks at 41 GB/worker (329 GB total, 183 GB free) and serves.
 - **OOM at larger prefill chunks:** `--max-num-batched-tokens 4096` OOMs in the warmup profile run. ~22 GB per GCD appears outside PyTorch's allocator at the first MoE layer of the profile forward. It is **not RCCL**: two communicators plus an all-gather cost 0.85 GiB, measured with `rccl_mem.py`. The cause is open. Prefill chunks of 1024 are fine for data generation.
+
+### 4.1 DSpark on LUMI: working configuration (2026-12-20)
+
+[V] Probe job `24643300` (1 node, nid005006, dev-g) ran the full DSpark path for 22 min with 0 errors.
+
+**Working config** (in addition to the `serve_lumi.sh ds41` defaults):
+- `--speculative-config` from `scripts/korbi/lumi/dspark_spec_k5.json`: `{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":true}`
+- `--compilation-config` from `scripts/korbi/lumi/dspark_grid_small.json`: `{"prefill_cudagraph_capture_token_sizes":[1,2,4,8,16,32,64,128,256,512],"decode_cudagraph_capture_request_sizes":[1,2,4,8,16,32,64,128]}`
+  (10 PIECEWISE prefill + 30 varlen FULL + 13 decoder-replay + 8 DSpark = 61 graphs; graph pool 2.67–2.74 GiB)
+- `EAGER=0 UTIL=0.85 MAXSEQS=128 MAXBT=1024 VLLM_SAFETENSORS_PREFETCH_WINDOW=2`; no `--release-weight-page-cache`.
+
+**Measurements `24643300` [V]:**
+- Startup 2042 s (cold node); weight loads 359 + 300 s; capture 49 + 88 s; KV cache 6.38 GiB = 1.78M tokens.
+- Memory: workers 41.1 GB RSS each during serving (329 GB total; 183 GB free; `Committed_AS` 332 GB) — no OOM, no GPU fault.
+- Soak (`soak.py --which ds41 --n 64 --secs 1200`, `reasoning_effort` 60): 912 completions, 0 errors, **695 tok/s average** (engine steady 713 tok/s mean, max 773), mean acceptance length **2.77** (median 2.74; p10 2.58, p90 2.85; 5 drafts).
+- Baseline reference (no DSpark, HIP graphs, same soak type, §4): c=64 587 tok/s → DSpark **+18–21 % at c=64**. Production job `24625140` ran `EAGER=1` (`serve_lumi.sh` default) at c=256 and averaged ~399 tok/s over its 10,200 s segment.
+- Open: an earlier all-GCD `Memory access fault ... Reason: Unknown` (job `24624382`, legacy 5-graph grid, after 20 min serving) did not recur in this 22 min soak; a longer soak and c=128/256 scale tests are still needed. C=128 probe `24644565` is running.
+
+**What caused the earlier host OOM** (jobs `24620495`, `24619188`, `24641154`):
+- Default capture grid: `max_cudagraph_capture_size` 512 → 48 draft graphs. Worker RSS grows 28 → 62.5 GB during `capture_model` (private anonymous, `Pss_Anon` 60 GB; `Pss_File` ~0.1 GB) and drops back when the capture round ends. `--release-weight-page-cache` does not fix it (page cache stayed ~3 GB).
+- `VLLM_ENABLE_CUDAGRAPH_GC=1` did not remove the growth and caused a GPU memory access fault during decoder-replay capture (the `gc_utils.py` warning about a GC cycle invalidating captured graphs).
+- The same growth occurs without DSpark with the 512-token grid (job `24620833`: MaxRSS 497 GB, barely fits). It scales with the number of captured graphs; the exact host allocation (HIP/RCCL graph-capture path suspected) is still unidentified.
+- Cold-load straggler: `--release-weight-page-cache` adds a world barrier after load; one rank reading shards at ~40 MB/s on cold Lustre made the other 7 hit the 1800 s gloo timeout (job `24642817`). Leave page cache on, or set `--cpu-distributed-timeout-seconds`.
+
+Scripts: `scripts/korbi/lumi/dspark_probe.sh` (probe launcher), `scripts/korbi/lumi/sync_vllm_lumi.sh` (local fork → LUMI + src sqfs rebuild), `scripts/korbi/lumi/sync_lumi_scripts.sh`.
 
 ## 5. Profile and what is next for speed
 
@@ -116,13 +141,13 @@ Kernels added for gfx90a (all in the `lumi-gfx90a` branch, tests under `tests/ro
 | torch prefill fallback | head-chunked |
 
 Next, in order:
-1. DSpark host-memory growth (+35 GB per worker), then DSpark at low/mid batch (1.4–1.5× on H100 in deepinfer_hopper.md).
+1. DSpark: working bounded-grid config measured (§4.1); next a longer soak and c=128/256 scale test.
 2. Mistral `--api-server-count 4` + batch 256 (the API server saturated one core at ~1.4k tok/s).
 3. DeepSeek's remaining per-step costs after the mHC fix: MoE ~40 ms, RCCL ~19 ms, hipBLASLt GEMMs ~23 ms (some fp32) at c=64.
 4. The 22 GB non-PyTorch allocation at large prefill chunks (DeepSeek, `--max-num-batched-tokens 4096`).
 
 **Recommended data-generation settings (one server per node):**
-- **DeepSeek:** `HOLD=0 SQFS=1 UTIL=0.95 MAXBT=1024 MAXSEQS=256` (or 512 for pure throughput) with `VLLM_SAFETENSORS_PREFETCH_WINDOW=2`; ~1.0–1.2k tok/s per node.
+- **DeepSeek:** `HOLD=0 SQFS=1 UTIL=0.95 MAXBT=1024 MAXSEQS=256` (or 512 for pure throughput) with `VLLM_SAFETENSORS_PREFETCH_WINDOW=2`; ~1.0–1.2k tok/s per node. **Note:** those are HIP-graph numbers; `serve_lumi.sh` defaults to `EAGER=1` (`--enforce-eager`), which is what production job `24625140` ran (~399 tok/s average). Set `EAGER=0` for graphs; with MAXSEQS=256/512 the 512-token default grid peaks near 497 GB host (tight). DSpark config: §4.1.
 - **Mistral:** `SQFS=1 MAXSEQS=128` (default MoE tiles now tuned); ~1.4k tok/s per node.
 - Startup to first request is about 10–15 min, including weight load and warmup.
 
@@ -176,3 +201,4 @@ Counted as allocated MI250 GCDs × elapsed, from `sacct` (8 per node-hour). This
 | date | item | GCD-h | cumulative |
 |---|---|---|---|
 | 2026-12-18/19 | bring-up + optimisation (build, smoke, profiles, benches; all jobs since 12-18) | 169 | 169 |
+| 2026-12-20 | DSpark probes, dev-g 1 node (`24641154`, `24641879`, `24642817`, `24643300`) | 24 | 193 |
