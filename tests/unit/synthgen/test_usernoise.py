@@ -168,6 +168,12 @@ def test_generation_time_noise_in_a_native_generator(tmp_path, fake_server):
         assert un_["stage"] == "generation" and un_["clean"]["0"] == r["meta"]["question"]
         if r["rows"]:
             assert r["rows"][0]["messages"][0]["content"] == un_["sent"]["0"] != r["meta"]["question"]
+    from oellm_autoexp.synthgen.record import Record
+
+    verified = un.NoiseVerifyStep(un.NoiseVerifyConfig(action="flag")).apply(
+        [Record.from_dict(r) for r in recs], task=TASK, plan=None)
+    with_noise = [r for r in verified if r.keep and r.meta.get("user_noise")]
+    assert with_noise and all(r.meta["noise_verify"]["ok"] for r in with_noise)
 
 
 def test_clean_turn_keeps_appended_text():
