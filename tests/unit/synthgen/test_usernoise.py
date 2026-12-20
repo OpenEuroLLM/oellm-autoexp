@@ -308,3 +308,29 @@ def test_noise_step_export_rows_pass_noise_verify():
     assert all("clean" in r.rows[0]["meta"]["user_noise"] and "sent" in r.rows[0]["meta"]["user_noise"]
                for r in noised)
     assert noised[0].rows[0]["meta"]["user_noise"]["stage"] == "export"
+
+
+def test_noise_step_multi_row_record_and_verify():
+    """A multi-row record (levels: 2 rows per item) noises every row; rec.meta does not make a sibling 'already'."""
+    from oellm_autoexp.synthgen.record import Record
+
+    def mkrec(i):
+        return Record.from_dict({
+            "id": f"l{i}", "gen": "levels", "keep": True, "drop": [], "usage": {}, "meta": {"teacher": "fake"},
+            "rows": [{"id": f"l{i}#medium", "source": "synth_levels",
+                      "messages": [{"role": "user", "content": PROMPT},
+                                   {"role": "assistant", "content": ANSWER}],
+                      "meta": {"thinking_level": "medium", "arm": "medium"}},
+                     {"id": f"l{i}#high", "source": "synth_levels",
+                      "messages": [{"role": "user", "content": PROMPT},
+                                   {"role": "assistant", "content": ANSWER}],
+                      "meta": {"thinking_level": "high", "arm": "high"}}]})
+
+    recs = [mkrec(i) for i in range(20)]
+    out = un.NoiseStep(un.NoiseStepConfig(noise=un.UserNoiseConfig(enabled=True, share=1.0,
+                                                                   severity={"heavy": 1.0}), keep_clean=True)) \
+        .apply(recs, task=TASK, plan=None)
+    rows = [r for rec in out for r in rec.rows]
+    assert all((r["meta"].get("user_noise") or {}).get("clean") for r in rows)   # both rows of every record noised
+    ver = un.NoiseVerifyStep(un.NoiseVerifyConfig(action="flag")).apply(out, task=TASK, plan=None)
+    assert all(rec.meta["noise_verify"]["ok"] for rec in ver)

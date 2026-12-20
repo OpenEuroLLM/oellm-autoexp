@@ -312,6 +312,7 @@ class NoiseStep(BaseStep):
                     rec.meta["user_noise"] = self._meta(meta)
                     stats["noised"] += 1
                 continue
+            rec_noise_meta = None
             for i, row in enumerate(rec.rows):
                 stats["rows"] += 1
                 if _already_noised(rec, row):
@@ -331,8 +332,11 @@ class NoiseStep(BaseStep):
                 if meta is not None:
                     row["messages"] = msgs
                     row["meta"] = {**rmeta, "user_noise": self._meta(meta)}
-                    rec.meta["user_noise"] = {k: v for k, v in meta.items() if k not in ("clean", "sent")}
+                    if rec_noise_meta is None:
+                        rec_noise_meta = {k: v for k, v in meta.items() if k not in ("clean", "sent")}
                     stats["noised"] += 1
+            if rec_noise_meta is not None:      # after the rows: a sibling row must not look already noised
+                rec.meta["user_noise"] = rec_noise_meta
         print(f"[steps] {task.name}: user noise {stats}", flush=True)
         return records
 
@@ -554,7 +558,11 @@ class NoiseVerifyStep(BaseStep):
             for row in rows:
                 stats["rows"] += 1
                 rmeta = row.get("meta") if isinstance(row, Mapping) else None
-                un = (rmeta or {}).get("user_noise") or rec.meta.get("user_noise")
+                un = (rmeta or {}).get("user_noise")
+                if not isinstance(un, Mapping):
+                    cand = rec.meta.get("user_noise")
+                    if isinstance(cand, Mapping) and (not rec.rows or cand.get("clean") or cand.get("sent")):
+                        un = cand
                 if not isinstance(un, Mapping):
                     stats["skipped_no_meta"] += 1
                     continue
