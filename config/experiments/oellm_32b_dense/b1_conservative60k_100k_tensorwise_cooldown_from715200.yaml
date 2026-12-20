@@ -22,13 +22,18 @@
 #   decay starts at (3661824000 - 732364800) / 4096 = 715200
 #   decay ends   at  3661824000 / 4096             = 894000
 #
+# Parent is the NO-EVAL variant (eval_interval 1000000, eval_iters 900):
+# Megatron-internal validation stays off for the whole cooldown (its boundaries
+# would be 1000000 > 894000), and the valid split stays at 3,686,400 so the
+# valid-index cache remains a hit.
+#
 # The stop variant must have run first:
 #   b1_conservative60k_100k_tensorwise_ckpt1k_stop715200
 #
 #   PYTHONPATH=. python scripts/run_autoexp.py \
 #       --config-name experiments/oellm_32b_dense/b1_conservative60k_100k_tensorwise_cooldown_from715200 --dry-run
 defaults:
-  - b1_conservative60k_100k_tensorwise_continue_ckpt1k
+  - b1_conservative60k_100k_tensorwise_continue_ckpt1k_noeval
   - _self_
 
 backend:

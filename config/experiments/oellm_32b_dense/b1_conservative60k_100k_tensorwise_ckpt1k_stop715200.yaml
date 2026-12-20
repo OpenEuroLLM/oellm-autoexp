@@ -15,6 +15,12 @@
 # (The periodic saves around it are 715000 from save_interval 1000 and the
 # rolling 715125; the exit save is the exact transition point.)
 #
+# Parent is the NO-EVAL variant (eval_interval 1000000, eval_iters 900): the
+# Megatron-internal validation is off, so the next eval boundary would be
+# 1000000 > exit anyway. (With the parent's 10000/10 the eval at 710000 would
+# fire inside this run, the same point where every resume hung at 700000.)
+# The valid-split size stays 3,686,400, so the valid-index cache stays a hit.
+#
 # The exit is not restarted by the job policy (same mechanism as the 894000
 # exit), so the pool stops on its own and needs no cancel at the right moment.
 #
@@ -29,7 +35,7 @@
 #   PYTHONPATH=. python scripts/run_autoexp.py \
 #       --config-name experiments/oellm_32b_dense/b1_conservative60k_100k_tensorwise_ckpt1k_stop715200 --dry-run
 defaults:
-  - b1_conservative60k_100k_tensorwise_continue_ckpt1k
+  - b1_conservative60k_100k_tensorwise_continue_ckpt1k_noeval
   - _self_
 
 backend:
