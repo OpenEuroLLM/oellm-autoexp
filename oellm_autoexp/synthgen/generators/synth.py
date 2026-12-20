@@ -25,7 +25,9 @@ def user_noise_dict(cfg: Any) -> dict | None:
     """Plain dict of a ``usernoise.UserNoiseConfig`` (or None) for ``--kwargs`` / client argv."""
     if cfg is None or not getattr(cfg, "enabled", False):
         return None
-    return _dc.asdict(cfg) if _dc.is_dataclass(cfg) else dict(cfg)
+    d = _dc.asdict(cfg) if _dc.is_dataclass(cfg) else dict(cfg)
+    d.pop("class_name", None)
+    return d
 
 
 class SynthAdapter(BaseGenerator):
@@ -233,7 +235,6 @@ class ChatGeneratorConfig(GeneratorConfig):
     max_user_turns: int | None = None
     en_frac: float | None = None
     think_frac: float | None = None
-    user_noise: dict[str, Any] | None = None      # unified generation-time noise (injected from task.user_noise)
 
 
 @register
@@ -308,7 +309,8 @@ def adapter_for(impl: str, options: Mapping[str, Any] | None = None, **base) -> 
 
 def validate_kwargs(impl: str, kwargs: Mapping[str, Any]) -> dict:
     """``synth_data.py run``: the merged ``generators.<impl>`` block + ``--kwargs`` against the typed config.
-    Returns the kwargs unchanged; raises on an unknown option or a wrong type."""
-    kw = {k: v for k, v in dict(kwargs).items() if k != "noise"}
+    Returns the kwargs unchanged; raises on an unknown option or a wrong type. ``noise`` (legacy block) and
+    ``user_noise`` (the plan's unified block, injected by the typed adapter for chat) are client plumbing, not config."""
+    kw = {k: v for k, v in dict(kwargs).items() if k not in ("noise", "user_noise")}
     adapter_for(impl, kw)
     return dict(kwargs)
