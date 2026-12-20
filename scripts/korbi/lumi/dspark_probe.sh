@@ -13,15 +13,20 @@ B=/scratch/project_465002530/poppelko_serve
 W=$B/logs/dprobe_${SLURM_JOB_ID:-local}
 mkdir -p "$W"
 DSPARK=${DSPARK:-'{"method":"dspark","num_speculative_tokens":5,"draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":true}'}
-EXTRA=${EXTRA---release-weight-page-cache}
+RELEASE_PC=${RELEASE_PC:-1}
 SOAK_N=${SOAK_N:-64}
 SOAK_S=${SOAK_S:-1200}
 WAIT_S=${WAIT_S:-5400}
+# Optional capture grid JSON (no commas in the env var: read from a file)
+CUDAGRAPH_JSON=""
+if [ -n "${CUDAGRAPH_JSON_FILE:-}" ] && [ -r "$CUDAGRAPH_JSON_FILE" ]; then
+  CUDAGRAPH_JSON=$(tr -d '\n' < "$CUDAGRAPH_JSON_FILE")
+fi
 export MAXSEQS=${MAXSEQS:-128} UTIL=${UTIL:-0.85} MAXBT=${MAXBT:-1024} SQFS=${SQFS:-1} EAGER=${EAGER:-0}
 export VLLM_SAFETENSORS_PREFETCH_WINDOW=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-2}
 export VLLM_ENABLE_CUDAGRAPH_GC=${VLLM_ENABLE_CUDAGRAPH_GC:-0}
 echo "probe $SLURM_JOB_ID node $(hostname) $(date -Is)"
-echo "UTIL=$UTIL MAXSEQS=$MAXSEQS MAXBT=$MAXBT EAGER=$EAGER window=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-unset} gc=${VLLM_ENABLE_CUDAGRAPH_GC} extras='$EXTRA' soak=${SOAK_N}x${SOAK_S}s"
+echo "UTIL=$UTIL MAXSEQS=$MAXSEQS MAXBT=$MAXBT EAGER=$EAGER window=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-unset} gc=${VLLM_ENABLE_CUDAGRAPH_GC} release_pc=$RELEASE_PC cudagraph='${CUDAGRAPH_JSON:-default}' soak=${SOAK_N}x${SOAK_S}s"
 
 memlog() {
   while true; do
@@ -49,8 +54,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
+ARGS=(--speculative-config "$DSPARK")
+[ "$RELEASE_PC" = 1 ] && ARGS+=(--release-weight-page-cache)
+[ -n "$CUDAGRAPH_JSON" ] && ARGS+=(--compilation-config "$CUDAGRAPH_JSON")
 echo "starting server $(date -Is)"
-setsid bash "$B/serve_lumi.sh" ds41 --speculative-config "$DSPARK" $EXTRA > "$W/server.out" 2>&1 &
+setsid bash "$B/serve_lumi.sh" ds41 "${ARGS[@]}" > "$W/server.out" 2>&1 &
 SRV=$!
 t0=$(date +%s)
 while ! curl -s -m 5 localhost:8400/v1/models >/dev/null; do
