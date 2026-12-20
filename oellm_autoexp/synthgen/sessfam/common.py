@@ -345,7 +345,7 @@ def user_simulator(aux, max_tokens: int = 2048):
 async def solve_session(session: Mapping[str, Any], ctx, *, gen: str, env: Mapping | None = None,
                         sandbox_cfg: Mapping | None = None, web=None, client_config: str | None = None,
                         wrap_toolset: Callable | None = None, system: str | None = None, if_turns=None,
-                        lang: str | None = None, plan_key: str | None = None) -> dict:
+                        lang: str | None = None, plan_key: str | None = None, noise_variant: int = 0) -> dict:
     """The teacher (as the assistant) solves a session (tool_sessions.py layout) with real tools; every segment is
     verified (``env_followups.run_env_session``). Returns the tool record (``generator`` = ``gen``).
 
@@ -362,7 +362,8 @@ async def solve_session(session: Mapping[str, Any], ctx, *, gen: str, env: Mappi
         plan = IT.plan_session(str(plan_key or session["id"]), str(session.get("family") or gen),
                                len(session["segments"]), if_turns, session["segments"], base_lang=lang or "en")
         session = IT.apply_plan(session, plan)
-    session, noise_meta = noise_session(session, ctx, lang=lang or "en", key=str(plan_key or session["id"]))
+    session, noise_meta = noise_session(session, ctx, lang=lang or "en", key=str(plan_key or session["id"]),
+                                        variant=int(noise_variant))
     ecfg = EnvConfig.from_dict({"rephrase": False, "free_followup": 0.0, **dict(env or {})})
     if system:
         ecfg = dataclasses.replace(ecfg, system=system)
@@ -384,8 +385,10 @@ async def solve_session(session: Mapping[str, Any], ctx, *, gen: str, env: Mappi
     return rec
 
 
-def noise_session(session: Mapping[str, Any], ctx, *, lang: str = "en", key: str = "") -> tuple[dict, dict | None]:
-    """Generation-time typo noise (``ctx.user_noise``) on the segment prompts (must-keep strings protected)."""
+def noise_session(session: Mapping[str, Any], ctx, *, lang: str = "en", key: str = "",
+                  variant: int = 0) -> tuple[dict, dict | None]:
+    """Generation-time typo noise (``ctx.user_noise``) on the segment prompts (must-keep strings protected).
+    ``variant`` (sample index) gives every solve of one design its own noise style."""
     cfg = getattr(ctx, "user_noise", None)
     if cfg is None or not getattr(cfg, "enabled", False):
         return dict(session), None
@@ -394,7 +397,7 @@ def noise_session(session: Mapping[str, Any], ctx, *, lang: str = "en", key: str
     segs, meta = [], None
     for k, seg in enumerate(session["segments"]):
         text, m = noise_user_text(cfg, seg["prompt"], key=key or str(session["id"]), lang=lang, turn=k,
-                                  protect=[str(x) for x in seg.get("must_keep") or []])
+                                  protect=[str(x) for x in seg.get("must_keep") or []], variant=int(variant))
         segs.append({**seg, "prompt": text})
         meta = merge_meta(meta, m)
     return {**session, "segments": segs}, meta

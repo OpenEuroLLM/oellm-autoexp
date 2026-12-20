@@ -175,3 +175,124 @@ def test_clean_turn_keeps_appended_text():
     assert un.clean_turn(un_, 0, "cna u explain teh water cycle\n\nAnswer in at most 50 words.") == \
         "can you explain the water cycle\n\nAnswer in at most 50 words."
     assert un.clean_turn(un_, 1, "ok") == "ok"
+
+
+def test_variant_draws_independent_noise():
+    cfg = un.UserNoiseConfig(enabled=True, share=1.0)
+    variants = [un.noise_user_text(cfg, PROMPT, key="item1", variant=v) for v in range(16)]
+    texts = [t for t, _ in variants]
+    assert len(set(texts)) > 1                                   # samples of one item get different noise
+    assert variants[3] == un.noise_user_text(cfg, PROMPT, key="item1", variant=3)
+    assert variants[0] == un.noise_user_text(cfg, PROMPT, key="item1")   # default variant keeps the plain key
+
+
+def test_noise_verify_step_checks_metadata_and_protection():
+    prompt = ('Please quote "quarterly sales" for EUR 42.50 at https://example.com/x and explain why. '
+              'I need the figures before the meeting tomorrow morning.')
+    cfg = un.UserNoiseConfig(enabled=True, share=1.0, severity={"medium": 1.0})
+    noisy, meta = un.noise_user_text(cfg, prompt, key="item7")
+    assert meta is not None and noisy != prompt
+    um = {**meta, "stage": "generation"}
+
+    def rec(rid, text, un_):
+        return {"id": rid, "gen": "x", "keep": True, "drop": [], "usage": {}, "meta": {},
+                "rows": [{"id": f"{rid}#r", "source": "x", "messages": [{"role": "user", "content": text},
+                                                                         {"role": "assistant", "content": ANSWER}],
+                          "meta": {"language": "en", "user_noise": un_}}]}
+
+    from oellm_autoexp.synthgen.record import Record
+
+    st = un.NoiseVerifyStep(un.NoiseVerifyConfig())
+    good = st.apply([Record.from_dict(rec("r1", noisy, um))], task=TASK, plan=None)[0]
+    assert good.keep and good.meta["noise_verify"]["ok"] is True
+
+    bad_meta = {**um, "sent": {"0": um["sent"]["0"].replace("42.50", "43.50")}}
+    bad = st.apply([Record.from_dict(rec("r2", bad_meta["sent"]["0"], bad_meta))], task=TASK, plan=None)[0]
+    assert bad.keep and bad.meta["noise_verify"]["ok"] is False
+    assert any("protected_changed" in p for p in bad.meta["noise_verify"]["problems"])
+
+    mismatch = dict(um)
+    mismatch["sent"] = {"0": "a totally different sentence"}
+    mismatch_rec = st.apply([Record.from_dict(rec("r3", noisy, mismatch))], task=TASK, plan=None)[0]
+    assert mismatch_rec.meta["noise_verify"]["ok"] is False
+
+    no_meta = {"stage": "export", "severity": "light", "ops": {"letter": 1}}
+    missing = st.apply([Record.from_dict(rec("r4", noisy, no_meta))], task=TASK, plan=None)[0]
+    assert missing.meta["noise_verify"]["ok"] is False
+    dropping = un.NoiseVerifyStep(un.NoiseVerifyConfig(action="drop"))
+    dropped = dropping.apply([Record.from_dict(rec("r5", noisy, no_meta))], task=TASK, plan=None)[0]
+    assert not dropped.keep
+
+
+def test_plan_chat_uses_unified_noise_argv():
+    from synthgen_helpers import ROOT
+
+    plan = sp.load_plan(ROOT / "config/posttrain/synthgen/cool2t_v1.yaml")
+    t = next(x for x in plan.tasks if x.name == "chat")
+    argv = sp.task_argv(plan, t, url="http://HEAD:8200", concurrency=4, remaining=10, plan_path="plan.yaml",
+                        write_items=False)
+    assert "--no-noise" in argv
+    kw = json.loads(argv[argv.index("--kwargs") + 1])
+    assert kw["user_noise"]["enabled"] is True and kw["user_noise"]["share"] == 0.3
+    # a legacy task (no unified noise stage) keeps the pre-unification argv without --no-noise
+    old = sp.load_plan(ROOT / "config/posttrain/synthgen/tranche1.yaml")
+    got = sp.task_argv(old, next(x for x in old.tasks if x.name == "nothink"), url="u", concurrency=4,
+                       remaining=1, write_items=False)
+    assert "--no-noise" not in got
+
+
+def test_chat_generator_unified_user_noise(monkeypatch):
+    """chat.run with the unified user_noise block: simulated user turns are noised, metadata is generation-time."""
+    import asyncio
+
+    from oellm_autoexp.traces.synth import chat as ch
+    from oellm_autoexp.traces.user_sim import UserTurn
+
+    class _Sim:
+        def __init__(self, *a, **k):
+            self.turn = 0
+
+        def system(self, persona, goal):
+            return "sys"
+
+        async def next_message(self, system, msgs):
+            self.turn += 1
+            if self.turn <= 2:
+                return UserTurn(text="could you please explain how the water cycle works for my class",
+                                done=False, usage={})
+            return UserTurn(text="", done=True, usage={})
+
+    class _Teacher:
+        name = "fake"
+
+        async def ask(self, msgs, think=True, key=(), usage=None, **kw):
+            return types.SimpleNamespace(content="The water cycle moves water between ocean, air and land.",
+                                         reasoning_content="", finish_reason="stop", error="", usage={})
+
+    class _Reply:
+        def __init__(self, content):
+            self.content, self.reasoning, self.finish_reason, self.usage = content, None, "stop", {}
+
+    class _Client:
+        async def chat(self, msgs, n=1, sampling=None, extra_body=None):
+            return types.SimpleNamespace(choices=[_Reply("could you please explain how the water cycle works")])
+
+    aux = types.SimpleNamespace(client=_Client(), extra_body={}, think_off={}, name="fake_aux",
+                                seed=lambda *k: 1)
+    monkeypatch.setattr(ch, "UserSimulator", _Sim)
+    monkeypatch.setattr(ch, "user_message_problems", lambda *a, **k: [])
+    monkeypatch.setattr(ch, "lang_problems", lambda *a, **k: [])
+    monkeypatch.setattr(ch, "check_assistant", lambda rep, *a, **k: ({"role": "assistant", "content": rep.content}, []))
+
+    item = {"id": "c1", "persona": "a teapot", "task": sorted(ch.CHAT_TASKS)[0], "lang": "en", "think": False}
+    un_cfg = un.UserNoiseConfig(enabled=True, share=1.0, severity={"medium": 1.0})
+    import dataclasses
+
+    recs = asyncio.run(ch.run(_Teacher(), aux, [item], n=1, concurrency=1,
+                              user_noise=dataclasses.asdict(un_cfg)))
+    assert recs and recs[0]["meta"].get("user_noise")
+    um = recs[0]["meta"]["user_noise"]
+    assert um["stage"] == "generation" and um["clean"] and um["sent"]
+    users = [m["content"] for m in recs[0]["rows"][0]["messages"] if m["role"] == "user"]
+    assert any(um["sent"]["0"] in u for u in users) and users[0] != um["clean"]["0"]
+    assert "noise" not in recs[0]["meta"]

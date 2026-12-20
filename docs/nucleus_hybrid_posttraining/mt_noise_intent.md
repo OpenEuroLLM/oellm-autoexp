@@ -107,22 +107,40 @@ a probe of the IF-session yield (the 0.7 is an estimate; the DS test endpoint wa
 
 ## 2. Typo robustness
 
-### 2.1 State of wave 1 (verified in the code)
+### 2.1 Unified noise in the plan (verified in the code, 2026-12-20)
 
-The claim "native generators do not noise user turns; wave 1 is nearly clean except the typo style facet" holds for
-the native generators, but not for all of wave 1:
+Before 12-20 three noise paths coexisted (`synth_v0.yaml` legacy `noise.py` inside `synth_data.py`, `usernoise`
+generation-time, `usernoise.NoiseStep` export-time). The unified plan now has **one config block** (`_vars.noise`:
+`enabled, share, severity, ...` `UserNoiseConfig`) and **one stage per task**:
 
-- `synth_v0.yaml` has `noise: {enabled: true, rate: 0.02, share: 0.3}` (QWERTY slips, `noise.py`). In the fleet the
-  synth-adapter tasks run `synth_data.py run`, which **noises the items of every adapter at load** (`_items(...,
-  noise=...)`), and passes the block to `chat.run` (simulated user turns). So `chat` (16.9B), `levels` (1.1B),
-  `longctx` (1.8B), `if_human`, `prob_if` are noised: ~19.8B of wave 1's 116B kept, 30 % of their conversations ->
-  ~5.9B tokens (5 %) in conversations with typos [V code, est. tokens]. (`synthgen.py run-task`, the in-process path,
-  does not noise items: only `chat` gets the block there.)
-- The native generators (`SpecGenerator` in all modes, session families, pushback / premise, takeover) and the tool-trace
-  generators (fc / env / pi) do NOT noise: 96.4B (83 %) clean.
-- The spec style facet "informal with a small typo" is 8.3 % of the faceted spec tokens (~4.3B); the writer does follow
-  it (12-17 probe: "fix this pls ... r patterns of stars ... theyve").
-- In total ~10B (~9 %) of wave 1 carries any typo, almost all QWERTY letter slips in English.
+- **generation time** (`task.user_noise`): the generator noises the user turns before the teacher answers:
+  `SpecGenerator` (all modes), session families (`solve_session` / `NoisyUser`), `RcGenerator` / `LongDocGenerator`,
+  `PushbackGenerator` / `PremiseGenerator`, `IntentGenerator` / `IntentSessionGenerator`, and `ChatGenerator`
+  (simulated user turns; `chat.run` takes the unified block now, the legacy block only for direct `synth_data.py`
+  calls).
+- **export time** (`NoiseStep` in `task.steps`): rows generated clean get their user turns noised after generation,
+  with protection (verbatim constraint strings, quotes, code, numbers, answer-quoted text, proofread / rewrite / ...
+  skipped). Used by the wave-1 native tasks, the tool traces and the adapters (`levels`, `bridge`, `if_human`,
+  `longctx`, `pushback`, `premise`, ...).
+- **clean by decision** (`tags: [no_noise]`): `identity`, `regen_nothink` / `regen_think` / `regen_safety`, and the
+  problem seeds `prob_*`.
+- **synth-adapter clients** run with `--no-noise` when the task owns its noise in the plan, so `synth_v0.yaml`'s legacy
+  `noise_item` at item load is never applied in typed plans (legacy plans such as `tranche1.yaml` keep the old argv and
+  behaviour). In-process `run_task` follows the same rule.
+- **validation**: `synthgen.py validate` and `datagen_flow.py` warn on a task without a noise stage (unless tagged
+  `no_noise`) or with noise but without `NoiseVerifyStep`. The flow report shows the unified share / severity / stage
+  per task.
+- **diversity across samples**: `gate`, `noise_turn`, `noise_user_text` and `noise_messages_export` take a
+  `variant` (sample index): every sample/solve of one item gets its own gate, severity and edits instead of sharing
+  the item's noise pattern (`explore` solves pass `noise_variant=k`; API variants already had distinct keys).
+- **post-check (deterministic)**: `NoiseVerifyStep` (records step, default flag, no judge) checks every noised row:
+  stage / severity / ops present, `clean` and `sent` turn maps present and different, `sent` found in the record's
+  user messages, and every protected span of the clean turn (via `typos.protect_spans` + verbatim constraint
+  strings) byte-identical in the noisy turn. `NoiseStep` keeps `clean` + `sent` (`keep_clean: true` in the plan) so
+  export-stage rows are verifiable; `_already_noised` recognises both `meta.noise.applied` and `meta.user_noise`.
+
+The earlier state (for the record): `synth_v0.yaml` legacy noise covered the adapter items at load and `chat` turns;
+the native generators and tool traces were clean (~96.4B, 83 % of wave 1).
 
 ### 2.2 The noise model (`traces/typos.py`)
 
@@ -159,7 +177,10 @@ the export-time noise below, so one task is not half one kind, half the other) [
 **Misread check** (`MisreadCheckStep`, records scope, opt-in): for generation-time noise only, a cross-family judge
 (`noise_misread`: Inkling 2 Small for DeepSeek data) gets the clean turn, the typo'd turn and the answer and flags
 answers to a different request; default on medium + heavy rows (~12 % of the rows of a task with share 0.3), drop or
-flag. Cost: one short judge call (~1.5k prompt / ~100 completion tokens) per checked row.
+flag. Cost: one short judge call (~1.5k prompt / ~100 completion tokens) per checked row. It stays opt-in: append it
+to the task's `steps` (or `_vars.noise_verify`) when the judge is served. `NoiseVerifyStep` is the default
+deterministic post-check and stays on for every noised task; it catches broken protection and metadata mismatches
+without a judge, while the misread judge covers semantic misreading.
 
 ### 2.4 Export time (wave 1): `NoiseStep`
 
@@ -213,11 +234,11 @@ PROBE_NOISE_TABLE
 - [you] export-time share 0.3 for wave 1 (and the 0.6 / 0.3 / 0.1 severity mix); a higher share is cheap (no compute).
 - [open] continuing wave-1 tasks in wave 2: generation-time noise for their remaining items (then their outputs mix
   both stages; `NoiseStep` skips the generation-noised records).
-- [open] `MisreadCheckStep` is not in the plan yet: add it to the wave-2 noised tasks once Inkling 2 Small is served
-  (`steps: [..., {class_name: MisreadCheckStep}]`), else run it as part of the export with the DS entry for
-  Inkling-written records only.
-- The wave-1 QWERTY path (`noise.py` on chat / adapters) stays as is; replacing it by `typos.py` would change wave-1
-  outputs mid-run.
+- [done 12-20] unified noise config + `NoiseVerifyStep` (deterministic post-check) wired into all tasks; chat uses the
+  unified generation-time block; adapters run with `--no-noise` and get export-time `NoiseStep`; `no_noise` tag for
+  the clean tasks; variant-aware noise for multi-sample items; validation warnings for missing noise / check.
+- [open] `MisreadCheckStep` is still opt-in for the wave-2 tasks once Inkling 2 Small is served; the deterministic
+  `NoiseVerifyStep` does not depend on a judge.
 
 ## 3. Questioning the user's intent
 

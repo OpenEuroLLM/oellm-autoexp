@@ -15,7 +15,7 @@ from typing import Any, Iterable, Mapping
 from compoconf import asdict, parse_config
 
 from . import blocks, seeds
-from .config import CategoryConfig, PlanConfig, TaskConfig
+from .config import CategoryConfig, PlanConfig, TaskConfig, uses_unified_noise as _uses_unified_noise
 from .generators import ArgvContext, BaseGenerator
 from .interface import GeneratorInterface, ItemSourceInterface, StepInterface
 
@@ -639,6 +639,15 @@ def validate_plan(plan: PlanConfig, mix_groups: str | Path | None = blocks.MIX_G
                 s.validate()
             except Exception as e:  # noqa: BLE001
                 errors.append(f"{where}: step {k}: {e}")
+    if any(_uses_unified_noise(t) for t in plan.tasks):
+        for t in plan.tasks:
+            cl = {getattr(st, "class_name", type(st).__name__) for st in t.steps}
+            has_gen = bool(getattr(t.user_noise, "enabled", False))
+            has_exp = "NoiseStep" in cl
+            if not (has_gen or has_exp) and "no_noise" not in (t.tags or []):
+                warnings.append(f"task {t.name}: no typo-noise stage (add user_noise or NoiseStep, or tag no_noise)")
+            if (has_gen or has_exp) and "NoiseVerifyStep" not in cl:
+                warnings.append(f"task {t.name}: noised without NoiseVerifyStep (deterministic post-check)")
     errors += validate_teacher_mix(plan)
     if int(plan.shards) < 0:
         errors.append(f"shards must be >= 0, got {plan.shards}")
@@ -822,7 +831,8 @@ def run_task(plan: PlanConfig, task: TaskConfig, *, url: str | None = None, n: i
                      concurrency=int(concurrency), n=n, skip=skip,
                      on_record=TransportGuard(lambda r: append_jsonl(out, stamp_teacher(r, teacher.name, aux.name,
                                                                                        jname))),
-                     noise=noise_config(ccfg), max_completion_tokens=task.budget.max_completion_tokens,
+                     noise={} if _uses_unified_noise(task) else noise_config(ccfg),
+                     max_completion_tokens=task.budget.max_completion_tokens,
                      judge=judge, user_noise=task.user_noise if task.user_noise.enabled else None)
     return asyncio.run(gen.generate(items, ctx))
 

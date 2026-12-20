@@ -11,6 +11,7 @@ ones go into ``--kwargs``, so a converted plan produces the same client argv as 
 
 from __future__ import annotations
 
+import dataclasses as _dc
 import json
 from dataclasses import dataclass
 from typing import Any, ClassVar, Mapping
@@ -20,12 +21,24 @@ from compoconf import parse_config, register
 from . import SYNTH_CLI, ArgvContext, BaseGenerator, GeneratorConfig
 
 
+def user_noise_dict(cfg: Any) -> dict | None:
+    """Plain dict of a ``usernoise.UserNoiseConfig`` (or None) for ``--kwargs`` / client argv."""
+    if cfg is None or not getattr(cfg, "enabled", False):
+        return None
+    return _dc.asdict(cfg) if _dc.is_dataclass(cfg) else dict(cfg)
+
+
 class SynthAdapter(BaseGenerator):
-    """``synth_data.py run --gen <impl>``; in-process: ``traces.synth.<module>.run``."""
+    """``synth_data.py run --gen <impl>``; in-process: ``traces.synth.<module>.run``.
+
+    Typed plans own typo noise (task ``user_noise`` for generation time, ``NoiseStep`` for export time), so the
+    client gets ``--no-noise`` (the ``synth_v0.yaml`` legacy noise block stays for direct ``synth_data.py`` calls).
+    ``accepts_user_noise``: the run() takes the unified ``user_noise`` block (chat: its user turns are simulated)."""
 
     impl: ClassVar[str] = ""
     module: ClassVar[str] = ""
-    accepts_noise: ClassVar[bool] = False       # the run() takes the noise block itself (chat: no items to noise)
+    accepts_noise: ClassVar[bool] = False       # run() takes the legacy noise block (chat)
+    accepts_user_noise: ClassVar[bool] = False  # run() takes the unified usernoise block (chat)
 
     @property
     def stem(self) -> str:
@@ -46,20 +59,31 @@ class SynthAdapter(BaseGenerator):
         if ctx.shuffle:
             argv.append("--shuffle")
         argv += ["--seed", str(int(ctx.seed)), "--out", ctx.out]
+        from ..config import uses_unified_noise
+
+        if uses_unified_noise(getattr(ctx, "task", None)):
+            argv.append("--no-noise")           # typed plans own typo noise: no legacy synth_v0 noise block
         if ctx.items:
             argv += ["--items", ctx.items]
         opts = self.options()
+        un = user_noise_dict(getattr(getattr(ctx, "task", None), "user_noise", None))
+        if un and self.accepts_user_noise:
+            opts["user_noise"] = un
         if opts:
             argv += ["--kwargs", json.dumps(opts, separators=(",", ":"))]
         return argv
 
-    def run_kwargs(self, client_cfg: Mapping[str, Any], noise: Mapping | None = None) -> dict:
+    def run_kwargs(self, client_cfg: Mapping[str, Any], noise: Mapping | None = None,
+                   user_noise: Any = None) -> dict:
         """The kwargs ``synth_data.py run`` passes: the client config's block, the typed options over it, and
-        the noise block only where ``run()`` takes it."""
+        the noise block only where ``run()`` takes it (legacy noise or the unified usernoise config)."""
         kw = dict((client_cfg.get("generators") or {}).get(self.impl) or {})
         kw.update(self.options())
         if noise and self.accepts_noise:
             kw.setdefault("noise", dict(noise))
+        un = user_noise_dict(user_noise)
+        if un and self.accepts_user_noise:
+            kw.setdefault("user_noise", un)
         return kw
 
     async def generate(self, items: list[dict], ctx) -> list[dict]:
@@ -71,7 +95,7 @@ class SynthAdapter(BaseGenerator):
         cfg = client_config(self.config.client_config) if self.config.client_config else {}
         return await mod.run(ctx.teacher, ctx.aux, items, n=ctx.n, seed=ctx.seed, skip=ctx.skip,
                              concurrency=ctx.concurrency, on_record=ctx.on_record,
-                             **self.run_kwargs(cfg, ctx.noise))
+                             **self.run_kwargs(cfg, ctx.noise, getattr(ctx, "user_noise", None)))
 
 
 # --------------------------------------------------------------------------- the ten adapters
@@ -209,6 +233,7 @@ class ChatGeneratorConfig(GeneratorConfig):
     max_user_turns: int | None = None
     en_frac: float | None = None
     think_frac: float | None = None
+    user_noise: dict[str, Any] | None = None      # unified generation-time noise (injected from task.user_noise)
 
 
 @register
@@ -217,6 +242,7 @@ class ChatGenerator(SynthAdapter):
     impl = "chat"
     module = "chat"
     accepts_noise = True
+    accepts_user_noise = True
 
 
 @dataclass(kw_only=True)

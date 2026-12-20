@@ -82,38 +82,47 @@ def _cfg(cfg: Any) -> UserNoiseConfig | None:
     return cfg if getattr(cfg, "enabled", False) else None
 
 
-def gate(cfg: UserNoiseConfig | Mapping | None, key: str, lang: str = "en") -> str | None:
-    """The severity of conversation ``key``, or None when it stays clean."""
+def _variant(key: str, variant: int) -> tuple:
+    """Hash parts including the optional sample variant (0 = the plain key, existing outputs unchanged)."""
+    return (key,) if not variant else (key, int(variant))
+
+
+def gate(cfg: UserNoiseConfig | Mapping | None, key: str, lang: str = "en", *, variant: int = 0) -> str | None:
+    """The severity of conversation ``key``, or None when it stays clean. ``variant`` (sample index of an item)
+    draws an independent noise style for each sample; the default 0 keeps the plain key."""
     c = _cfg(cfg)
     if c is None:
         return None
     lg = (lang or "en").split("-")[0].lower()
     if c.langs and lg not in set(c.langs):
         return None
-    if random.Random(stable_hash(c.salt, "gate", key)).random() >= float(c.share):
+    kp = _variant(key, variant)
+    if random.Random(stable_hash(c.salt, "gate", *kp)).random() >= float(c.share):
         return None
-    return pick_severity(c.severity, random.Random(stable_hash(c.salt, "severity", key)))
+    return pick_severity(c.severity, random.Random(stable_hash(c.salt, "severity", *kp)))
 
 
 def noise_turn(cfg: UserNoiseConfig | Mapping, text: str, *, key: str, turn: int, severity: str, lang: str = "en",
-               protect: Sequence[str] = ()) -> tuple[str, dict]:
+               protect: Sequence[str] = (), variant: int = 0) -> tuple[str, dict]:
     """One user turn of a gated conversation. Turn 0 is always noised, later turns with ``turn_share``."""
     c = _cfg(cfg)
     if c is None or not isinstance(text, str) or len(text.split()) < int(c.min_words):
         return text, {"changed": False}
-    if turn > 0 and random.Random(stable_hash(c.salt, "turn", key, turn)).random() >= float(c.turn_share):
+    kp = _variant(key, variant)
+    if turn > 0 and random.Random(stable_hash(c.salt, "turn", *kp, turn)).random() >= float(c.turn_share):
         return text, {"changed": False}
-    return typo_text(text, lang, severity, random.Random(stable_hash(c.salt, "text", key, turn)), protect=protect)
+    return typo_text(text, lang, severity, random.Random(stable_hash(c.salt, "text", *kp, turn)), protect=protect)
 
 
 def noise_user_text(cfg: UserNoiseConfig | Mapping | None, text: str, *, key: str, lang: str = "en", turn: int = 0,
-                    protect: Sequence[str] = ()) -> tuple[str, dict | None]:
+                    protect: Sequence[str] = (), variant: int = 0) -> tuple[str, dict | None]:
     """Generation-time helper of the native generators: (text, meta) where meta is None when nothing changed, else
-    ``{"severity", "lang", "ops", "turns": [turn], "clean": {turn: clean text}, "stage": "generation"}``."""
-    sev = gate(cfg, key, lang)
+    ``{"severity", "lang", "ops", "turns": [turn], "clean": {turn: clean text}, "stage": "generation"}``.
+    ``variant``: sample index when several rows come from one item; each variant gets its own gate and edits."""
+    sev = gate(cfg, key, lang, variant=variant)
     if sev is None:
         return text, None
-    new, info = noise_turn(cfg, text, key=key, turn=turn, severity=sev, lang=lang, protect=protect)
+    new, info = noise_turn(cfg, text, key=key, turn=turn, severity=sev, lang=lang, protect=protect, variant=variant)
     if not info.get("changed"):
         return text, None
     return new, {"severity": sev, "lang": info.get("lang", lang), "ops": info.get("ops", {}), "turns": [turn],
@@ -204,9 +213,9 @@ def skip_reason(cfg: UserNoiseConfig, constraints: Sequence[Mapping], spec_task:
 
 
 def noise_messages_export(cfg: UserNoiseConfig, messages: list[dict], *, key: str, lang: str,
-                          protect: Sequence[str] = ()) -> tuple[list[dict], dict | None]:
+                          protect: Sequence[str] = (), variant: int = 0) -> tuple[list[dict], dict | None]:
     """Export-time noise of one conversation (tool or chat messages). Returns (messages, meta | None)."""
-    sev = gate(cfg, key, lang)
+    sev = gate(cfg, key, lang, variant=variant)
     if sev is None:
         return messages, None
     assistant = "\n".join(str(m.get("content") or "") + "\n" + str(m.get("reasoning_content") or "")
@@ -220,7 +229,7 @@ def noise_messages_export(cfg: UserNoiseConfig, messages: list[dict], *, key: st
         turn += 1
         text = m["content"]
         prot = list(protect) + shared_ngrams(text, assistant, int(cfg.answer_ngram))
-        new, info = noise_turn(cfg, text, key=key, turn=turn, severity=sev, lang=lang, protect=prot)
+        new, info = noise_turn(cfg, text, key=key, turn=turn, severity=sev, lang=lang, protect=prot, variant=variant)
         if info.get("changed"):
             m["content"] = new
             meta = merge_meta(meta, {"severity": sev, "lang": info.get("lang", lang), "ops": info.get("ops", {}),
@@ -451,6 +460,129 @@ class MisreadCheckStep(BaseStep):
         return records
 
 
-__all__ = ["UserNoiseConfig", "NoiseStep", "NoiseStepConfig", "MisreadCheckStep", "MisreadCheckStepConfig", "gate",
-           "noise_turn", "noise_user_text", "merge_meta", "noise_messages_export", "shared_ngrams",
-           "constraint_dicts", "verbatim_strings", "skip_reason", "parse_misread", "misread_requests"]
+# --------------------------------------------------------------------------------------------- deterministic post-check
+
+
+@dataclass(kw_only=True)
+class NoiseVerifyConfig(ConfigInterface):
+    """Deterministic post-check of ``meta.user_noise`` (both stages; no judge needed). For every noised row it checks
+    the metadata (stage, severity, ops), that every ``sent`` turn is in the record's user messages, that the noisy
+    turn differs from its clean form, and that every protected span of the clean turn (code, URLs, numbers, math,
+    quotes, tags, verbatim constraint strings) is byte-identical in the noisy turn. Failing rows are flagged
+    (``meta.noise_verify = {ok: False, problems}``) or dropped (``action: drop``). ``require_clean``: treat missing
+    ``clean``/``sent`` as a failure (generation-stage records always carry them; export-stage rows need
+    ``NoiseStep.keep_clean: true``). ``min_protected_len``: shorter protected strings are not checked."""
+
+    class_name: str = "NoiseVerifyStep"
+    action: str = "flag"
+    check_protected: bool = True
+    require_clean: bool = True
+    min_protected_len: int = 2
+
+
+def _row_messages(rec: Record, row: Mapping | None) -> list:
+    if isinstance(row, Mapping) and isinstance(row.get("messages"), list):
+        return list(row["messages"])
+    tr = rec.meta.get("trace") if isinstance(rec.meta.get("trace"), Mapping) else None
+    if tr is not None and isinstance(tr.get("conversation"), list):
+        return list(tr["conversation"])
+    return []
+
+
+def verify_noise_meta(un: Mapping, messages: Sequence[Mapping], *, row_meta: Mapping | None = None,
+                      check_protected: bool = True, require_clean: bool = True,
+                      min_protected_len: int = 2) -> list[str]:
+    """Problems of one ``meta.user_noise`` record against the actual messages (empty = verified)."""
+    probs: list[str] = []
+    if un.get("stage") not in ("generation", "export"):
+        probs.append(f"stage:{un.get('stage')}")
+    if un.get("severity") not in SEVERITIES:
+        probs.append(f"severity:{un.get('severity')}")
+    if not isinstance(un.get("ops"), Mapping) or not un.get("ops"):
+        probs.append("ops_empty")
+    clean, sent = un.get("clean"), un.get("sent")
+    if not isinstance(clean, Mapping) or not isinstance(sent, Mapping) or not clean or not sent:
+        if require_clean:
+            probs.append("clean_or_sent_missing")
+        return probs
+    users = [str(m.get("content") or "") for m in messages if isinstance(m, Mapping) and m.get("role") == "user"]
+    protect = verbatim_strings(constraint_dicts(row_meta))
+    if check_protected:
+        from oellm_autoexp.traces.typos import protect_spans
+    for k in sorted(set(map(str, clean)) | set(map(str, sent))):
+        c, st = clean.get(k), sent.get(k)
+        if not isinstance(c, str) or not isinstance(st, str) or not c or not st:
+            probs.append(f"turn{k}:empty")
+            continue
+        if c == st:
+            probs.append(f"turn{k}:unchanged")
+            continue
+        if not any(st in u for u in users):
+            probs.append(f"turn{k}:sent_not_in_messages")
+        if check_protected:
+            for a, b in protect_spans(c, protect):
+                span = c[a:b]
+                if len(span.strip()) < int(min_protected_len):
+                    continue
+                if span not in st:
+                    probs.append(f"turn{k}:protected_changed:{span[:40]!r}")
+                    break
+    return probs
+
+
+@register
+class NoiseVerifyStep(BaseStep):
+    config: NoiseVerifyConfig
+
+    def validate(self) -> None:
+        if self.config.action not in ("flag", "drop"):
+            raise ValueError("NoiseVerifyStep: action flag | drop")
+        if int(self.config.min_protected_len) < 1:
+            raise ValueError("NoiseVerifyStep: min_protected_len must be >= 1")
+
+    def apply(self, records: list, *, task, plan) -> list:
+        c = self.config
+        stats = {"rows": 0, "noised": 0, "verified": 0, "failed": 0, "skipped_no_meta": 0}
+        failures: list[str] = []
+        for rec in records:
+            if not rec.keep:
+                continue
+            rows = rec.rows or [{"messages": _row_messages(rec, None), "meta": rec.meta}]
+            bad_probs: list[str] = []
+            seen_noised = False
+            for row in rows:
+                stats["rows"] += 1
+                rmeta = row.get("meta") if isinstance(row, Mapping) else None
+                un = (rmeta or {}).get("user_noise") or rec.meta.get("user_noise")
+                if not isinstance(un, Mapping):
+                    stats["skipped_no_meta"] += 1
+                    continue
+                stats["noised"] += 1
+                seen_noised = True
+                probs = verify_noise_meta(un, _row_messages(rec, row), row_meta=rmeta,
+                                          check_protected=bool(c.check_protected),
+                                          require_clean=bool(c.require_clean),
+                                          min_protected_len=int(c.min_protected_len))
+                if probs:
+                    bad_probs.extend(probs)
+                    stats["failed"] += 1
+                    if len(failures) < 10:
+                        failures.append(f"{rec.id}: {'; '.join(probs)}")
+                else:
+                    stats["verified"] += 1
+            if bad_probs:
+                rec.meta["noise_verify"] = {"ok": False, "problems": sorted(set(bad_probs))}
+                if c.action == "drop":
+                    self.drop(rec, DropReason.verifier)
+            elif seen_noised:
+                rec.meta["noise_verify"] = {"ok": True}
+        print(f"[steps] {task.name}: noise verify {stats} ({c.action})", flush=True)
+        if failures:
+            print(f"[steps] {task.name}: noise verify examples: {failures[:3]}", flush=True)
+        return records
+
+
+__all__ = ["UserNoiseConfig", "NoiseStep", "NoiseStepConfig", "MisreadCheckStep", "MisreadCheckStepConfig",
+           "NoiseVerifyStep", "NoiseVerifyConfig", "verify_noise_meta", "gate", "noise_turn", "noise_user_text",
+           "merge_meta", "noise_messages_export", "shared_ngrams", "constraint_dicts", "verbatim_strings",
+           "skip_reason", "parse_misread", "misread_requests"]

@@ -531,7 +531,7 @@ async def run_item(item: Mapping, ctx, cfg) -> dict:
         rec = await solve_session(build_session(item, v, gen, k), ctx, gen=gen, env=cfg.env, sandbox_cfg=cfg.sandbox,
                                   client_config=cfg.client_config, system=system,
                                   if_turns=getattr(cfg, "if_turns", None), plan_key=str(item["id"]),
-                                  lang=(item.get("facets") or {}).get("lang"))
+                                  lang=(item.get("facets") or {}).get("lang"), noise_variant=k)
         st = search_stats(rec.get("conversation") or [], v["segments"]) if rec.get("conversation") else {}
         if rec.get("keep") and st:
             extra = process_problems(st, int(cfg.max_calls_per_question))

@@ -36,7 +36,7 @@ def scenario(k: int, seed: int, en_frac: float = 0.7, think_frac: float = 0.5,
 async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, seed: int = 0,
               skip: set = frozenset(), concurrency: int = 8, on_record=None, min_user_turns: int = 2,
               max_user_turns: int = 4, en_frac: float = 0.7, think_frac: float = 0.5,
-              noise: Mapping | None = None, **_) -> list[dict]:
+              noise: Mapping | None = None, user_noise: Mapping | None = None, **_) -> list[dict]:
     # spec items (cool2t_items.py kind ``specs``, chat): {"id", "persona", "goal" | "task", "lang", "think",
     # "topic"} are the scenarios; without items the scenarios come from the seed
     scen = ([{**it, "id": str(it["id"])} for it in items if str(it["id"]) not in skip][: n or None] if items else
@@ -55,11 +55,16 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
         msgs: list[dict] = []
         users: list[str] = []
         probs: list[str] = []
-        # typo noise on the simulated user turns (noise.py); one gate per conversation, one seed per turn
-        noise_cfg = dict(noise or {})
-        noisy = bool(noise_cfg) and random.Random(stable_hash(seed, sc["id"], "noise")).random() < float(
+        # typo noise on the simulated user turns: unified usernoise (task user_noise) when set, else the legacy
+        # noise.py block from synth_v0.yaml (one gate per conversation, one seed per turn)
+        un = dict(user_noise or {})
+        if un:
+            un.setdefault("enabled", True)
+        noise_cfg = {} if un else dict(noise or {})
+        noisy = (not un) and bool(noise_cfg) and random.Random(stable_hash(seed, sc["id"], "noise")).random() < float(
             noise_cfg.get("share", 0.3))
         noise_kinds: list[str] = []
+        user_noise_meta: dict | None = None
         for t in range(max_user_turns):
             ut = await sim.next_message(system, msgs)
             u.add("user_sim", ut.usage)
@@ -71,7 +76,14 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
                 probs += [f"user{t + 1}:{x.split(':')[0]}" for x in (p or ["early_done"])]
                 break
             text = ut.text
-            if noisy:
+            if un:
+                from oellm_autoexp.synthgen.usernoise import merge_meta, noise_user_text
+
+                new_text, nm = noise_user_text(un, text, key=sc["id"], lang=sc.get("lang") or "en", turn=t)
+                if nm is not None:
+                    text = new_text
+                    user_noise_meta = merge_meta(user_noise_meta, nm)
+            elif noisy:
                 text, applied = noise_text(text, rate=float(noise_cfg.get("rate", 0.03)),
                                            rng=random.Random(stable_hash(seed, sc["id"], t, "typo")))
                 noise_kinds.extend(applied)
@@ -96,8 +108,12 @@ async def run(teacher, aux, items: Sequence[Mapping] = (), n: int | None = 100, 
         row = conv_row(f"{sc['id']}#chat", "synth_chat", msgs, language=sc["lang"], persona=sc["persona"],
                        task=sc["task"], teacher=teacher.name, user_sim=aux.name,
                        thinking_level="medium" if sc["think"] else "no_think") if not drop else None
+        extra = {}
+        if user_noise_meta is not None:
+            extra["user_noise"] = user_noise_meta
+        elif noisy:
+            extra["noise"] = {"applied": bool(noise_kinds), "kinds": noise_kinds}
         return record("chat", sc["id"], row, drop, u, lang=sc["lang"], task=sc["task"], think=sc["think"],
-                      user_turns=n_user, turn_problems=probs,
-                      noise={"applied": bool(noise_kinds), "kinds": noise_kinds} if noisy else None)
+                      user_turns=n_user, turn_problems=probs, **extra)
 
     return await run_items(scen, n, skip, concurrency, on_record, one)

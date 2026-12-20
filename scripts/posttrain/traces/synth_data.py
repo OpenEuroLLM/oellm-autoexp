@@ -139,7 +139,7 @@ def cmd_run(a):
     kw = _gen_kwargs(cfg, a.gen)
     kw.update(json.loads(a.kwargs) if a.kwargs else {})
     validate_kwargs(a.gen, kw)
-    noise = _noise_cfg(cfg)
+    noise = {} if getattr(a, "no_noise", False) else _noise_cfg(cfg)
     items = _items(a.items, None, a.seed, shuffle=a.shuffle, noise=noise) if a.items else []
     if noise and adapter_for(a.gen).accepts_noise:
         kw.setdefault("noise", noise)
@@ -329,6 +329,7 @@ def main(argv=None):
     p.add_argument("--shuffle", action="store_true")
     p.add_argument("--n", type=int, default=100)
     p.add_argument("--kwargs", default=None, help="JSON overrides of the generator's config block")
+    p.add_argument("--no-noise", action="store_true", help="ignore the config's legacy noise block (typed plans own noise)")
     p.add_argument("--out", required=True)
     p.set_defaults(fn=cmd_run)
 

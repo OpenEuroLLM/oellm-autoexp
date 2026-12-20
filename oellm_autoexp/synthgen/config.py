@@ -20,6 +20,21 @@ from .interface import GeneratorInterface, ItemSourceInterface, StepInterface
 from .usernoise import UserNoiseConfig
 
 
+NO_NOISE_TAG = "no_noise"       # task tag: explicitly clean (identity, regeneration, problem seeds)
+
+
+def uses_unified_noise(task: Any) -> bool:
+    """Whether a task owns its typo noise through the unified plan layer (task ``user_noise`` or a ``NoiseStep`` /
+    ``NoiseVerifyStep`` / ``no_noise`` tag). False for legacy-style tasks: they keep the ``synth_v0.yaml`` noise block
+    and the old client argv."""
+    if getattr(getattr(task, "user_noise", None), "enabled", False):
+        return True
+    steps = getattr(task, "steps", None) or []
+    if any(getattr(s, "class_name", type(s).__name__) in ("NoiseStep", "NoiseVerifyStep") for s in steps):
+        return True
+    return NO_NOISE_TAG in (getattr(task, "tags", None) or [])
+
+
 @dataclass(kw_only=True)
 class BudgetConfig(ConfigInterface):
     """Stop conditions of one task (0 = no limit). ``max_items`` caps attempted items on top of ``target``;
