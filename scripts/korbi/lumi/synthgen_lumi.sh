@@ -29,6 +29,7 @@ export MAXSEQS=${MAXSEQS:-256} UTIL=${UTIL:-0.95} MAXBT=${MAXBT:-1024} SQFS=${SQ
 export VLLM_SAFETENSORS_PREFETCH_WINDOW=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-2}
 STEM=$(basename "$PLAN" .yaml)
 OUT=$B/out/$STEM; [ "$MODE" = smoke ] && OUT=$B/out_smoke/$STEM
+[ -n "${OUT_TAG:-}" ] && OUT=${OUT}_${OUT_TAG}
 echo "synth: mode $MODE plan $PLAN part $PART tasks $TASKS out $OUT node $(hostname) $(date)"
 
 # placement rule (prod): every task x part must be placed on lumi
