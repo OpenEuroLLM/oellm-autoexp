@@ -169,6 +169,19 @@ measured budgets; (c) as above.
     the topics toward school material.
   - [you] (1) wave-1 export: `SemanticDedupStep` dry run, then 0.9 + per-block caps;
     (2) wave 2: grounded tasks on a broad FineWeb / FinePDFs snippet corpus.
+- [ ] **Multi-turn IF in tool sessions, typo robustness, questioning the user's intent** [me: built 12-19; you: OKs]
+  ([mt_noise_intent.md](mt_noise_intent.md)).
+  - Built: IF turns inside sessions (`sessfam/ifturns.py`: instructions added / revoked / overridden across turns,
+    checked on replies AND tool calls, 25 % non-English); a language-aware typo model (`traces/typos.py`: keyboard
+    layouts, diacritics, casing, punctuation, abbreviations, severities) with generation-time noise in every native
+    generator (`user_noise`) and an export-time `NoiseStep` for wave 1; the intent family (`IntentGenerator` chat with
+    45 % calibration items where asking is wrong, `IntentSessionGenerator` ask-before-acting API sessions).
+  - Multi-turn IF + multi-turn tool sessions are already ~45 % of the planned kept tokens; new wave-2 tasks
+    `sess_data_if` / `sess_repo_if` (~5B kept), `intent_chat` / `sess_intent` (~2.2B kept), ~5.9k GPU-h [est.].
+  - [you] (1) the four targets; (2) export-time noise share 0.3 for wave 1 (wired, dry run done locally);
+    (3) intent rows in B1 or B9; (4) generation-time noise for the continuing wave-1 tasks in wave 2.
+  - [me] probes on the DS test endpoint (typo robustness per severity; ask / warn rates per kind) -> doc §2.5 / §3.3;
+    `MisreadCheckStep` + `intent_judge` on Inkling 2 Small once served.
 - [ ] **Go for tranche 1 on the buffer nodes.** [you] ~0.5B kept tokens, ~160 GPU-h, low priority. It never sits
   on nodes the main run could use, and yields within 1-3 min to a waiting main run ([synthgen_mn5.md](synthgen_mn5.md) §1).
   - [x] Before it: build the tool and long-context item files: done 12-16 (`synthgen_items.py` + typed configs;
