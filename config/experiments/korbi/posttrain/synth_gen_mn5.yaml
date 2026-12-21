@@ -42,6 +42,7 @@ aux:
   n_chat: 16
   # speed work: spec: "" | dspark5 ; bench: 1 runs bench_client.py instead of the generator batch
   spec: ""
+  layout: auto             # auto | dp | tppp (tppp = TP4 x PP2, no cross-node DP store, no DSpark)
   extra: ""                # extra engine flags, e.g. "--enable-prefix-caching --max-num-seqs 512"
   # --engram-across-dp (below) shards the Engram tables over TP x all DP ranks (~96 GB/node) instead of the
   # node-local DP group (~203 GB/node). The bench config always passed it; the generation config did not, which
@@ -57,7 +58,7 @@ backend:
     SPEC: ${aux.spec}
     EXTRA_ARGS: ${aux.extra}
     CONC: "192"             # in-flight requests per generator batch (server allows max-num-seqs 512)
-  command: ${aux.py} ${aux.guard} ${aux.py} ${aux.script} generate --teacher ${aux.teacher} --engine ${aux.engine} --work ${aux.work} --port ${aux.port} --config ${aux.synth} --items ${aux.items} --n-nothink ${aux.n_nothink} --n-bridge ${aux.n_bridge} --n-mtif ${aux.n_mtif} --n-safety ${aux.n_safety} --n-identity ${aux.n_identity} --n-levels ${aux.n_levels} --n-chat ${aux.n_chat} --engram-across-dp
+  command: ${aux.py} ${aux.guard} ${aux.py} ${aux.script} generate --teacher ${aux.teacher} --engine ${aux.engine} --work ${aux.work} --port ${aux.port} --config ${aux.synth} --items ${aux.items} --n-nothink ${aux.n_nothink} --n-bridge ${aux.n_bridge} --n-mtif ${aux.n_mtif} --n-safety ${aux.n_safety} --n-identity ${aux.n_identity} --n-levels ${aux.n_levels} --n-chat ${aux.n_chat} --engram-across-dp --layout ${aux.layout}
 
 job:
   name: synth_gen_${aux.teacher}
