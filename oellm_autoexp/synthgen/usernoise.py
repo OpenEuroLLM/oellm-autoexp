@@ -573,9 +573,9 @@ class NoiseVerifyStep(BaseStep):
                 stats["rows"] += 1
                 rmeta = row.get("meta") if isinstance(row, Mapping) else None
                 un = (rmeta or {}).get("user_noise")
-                if not isinstance(un, Mapping):
+                if not (isinstance(un, Mapping) and un.get("clean") and un.get("sent")):
                     cand = rec.meta.get("user_noise")
-                    if isinstance(cand, Mapping) and (not rec.rows or cand.get("clean") or cand.get("sent")):
+                    if isinstance(cand, Mapping) and ((cand.get("clean") and cand.get("sent")) or not rec.rows):
                         un = cand
                 if not isinstance(un, Mapping):
                     stats["skipped_no_meta"] += 1

@@ -412,3 +412,19 @@ def test_trim_turns():
     out = un.trim_turns(meta, 2)
     assert set(out["clean"]) == {"0", "1"} and set(out["sent"]) == {"0", "1"} and out["turns"] == [0, 1]
     assert un.trim_turns(meta, 0) is None and un.trim_turns(None, 2) is None
+
+
+def test_noise_verify_uses_record_meta_when_row_meta_is_a_summary():
+    """Intent rows carry only a partial user_noise on the row; the full clean/sent map lives on record meta."""
+    cfg = un.UserNoiseConfig(enabled=True, share=1.0, severity={"medium": 1.0})
+    noisy, meta = un.noise_user_text(cfg, PROMPT, key="i1")
+    from oellm_autoexp.synthgen.record import Record
+
+    rec = Record.from_dict({
+        "id": "i1", "gen": "intent", "keep": True, "drop": [], "usage": {},
+        "meta": {"teacher": "fake", "user_noise": meta},
+        "rows": [{"id": "i1#intent", "source": "synth_intent",
+                  "messages": [{"role": "user", "content": noisy}, {"role": "assistant", "content": ANSWER}],
+                  "meta": {"language": "en", "user_noise": {k: v for k, v in meta.items() if k != "clean"}}}]})
+    out = un.NoiseVerifyStep(un.NoiseVerifyConfig(action="flag")).apply([rec], task=TASK, plan=None)[0]
+    assert out.keep and out.meta["noise_verify"]["ok"] is True
