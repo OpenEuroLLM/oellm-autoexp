@@ -245,3 +245,4 @@ flash-linear-attention-legacy/
 
 # Coding-agent scratch: per-session background task output and delegate results.
 .pi/
+.worktrees/
