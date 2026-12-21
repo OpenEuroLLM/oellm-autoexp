@@ -6,9 +6,10 @@ Takes the typed synthgen plan (config/posttrain/synthgen/cool2t_v1.yaml), option
 shares (config/posttrain/anneal_groups_v1.yaml), and writes:
 
     output/datagen_flow/datagen_flow.json   machine-readable provenance graph (nodes, edges, ratios, post-mods)
-    output/datagen_flow/datagen_flow.html   self-contained report: Sankey-like SVG diagram + ratio tables +
-                                            post-modification inventory + per-task provenance table
-    output/datagen_flow/datagen_flow.md     Markdown summary
+    output/datagen_flow/datagen_flow.svg    standalone flow diagram (item sources -> blocks -> anneal)
+    output/datagen_flow/datagen_flow.html   self-contained dashboard: KPI cards, Sankey flow, block share/ledger
+                                            bars, trace-type & mode charts, post-mod dashboard, task explorer
+    output/datagen_flow/datagen_flow.md     concise Markdown summary with the diagram embedded
 
     python scripts/posttrain/traces/datagen_flow.py \
         --plan config/posttrain/synthgen/cool2t_v1.yaml \
@@ -87,7 +88,7 @@ def main(argv=None) -> int:
     ap.add_argument("--plan", default=str(DEFAULT_PLAN))
     ap.add_argument("--mix", default=str(DEFAULT_MIX))
     ap.add_argument("--anneal", default=str(DEFAULT_ANNEAL))
-    ap.add_argument("--out", default=str(DEFAULT_OUT), help="output prefix (writes .json, .html, .md)")
+    ap.add_argument("--out", default=str(DEFAULT_OUT), help="output prefix (writes .json, .svg, .html, .md)")
     ap.add_argument("--no-volumes", action="store_true", help="ignore the mix profiles (raw target counts only)")
     a = ap.parse_args(argv)
 
@@ -98,6 +99,7 @@ def main(argv=None) -> int:
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     Path(str(out) + ".json").write_text(json.dumps(flow, indent=1, ensure_ascii=False))
+    Path(str(out) + ".svg").write_text(flowviz.render_svg(flow))
     Path(str(out) + ".html").write_text(flowviz.render_html(flow))
     Path(str(out) + ".md").write_text(flowviz.render_md(flow))
     blocks = {b["block"]: round(b["share"] * 100, 1) for b in flow["blocks"]}

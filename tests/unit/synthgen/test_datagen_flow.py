@@ -85,16 +85,20 @@ def test_render_outputs_are_self_contained_and_deterministic(tmp_path):
     assert svg.startswith("<svg") and svg.endswith("</svg>")
     assert "<rect" in svg and "<path" in svg
     assert "B1_general" in svg and "B5_tools" in svg and "CH" in svg
+    assert "nothink_spec" in svg and "chat_spec" in svg     # source -> block edges are named
 
     html_out = fv.render_html(flow)
     assert "<!doctype html>" in html_out and "<svg" in html_out
     assert "Post-modifications" in html_out and "noise(export)" in html_out
     assert "sess_data" in html_out and "DataTaskGenerator" in html_out
-    assert "<script" not in html_out  # self-contained, no external assets
-    assert "deterministic post-check" in html_out and "Plan checks" in html_out
+    assert "task-explorer" in html_out and "Flow diagram" in html_out
+    assert "Post-check" in html_out and "Plan checks" in html_out
+    # self-contained: inline script, no external script/style assets
+    assert "<script>" in html_out and "<script src" not in html_out and "<link" not in html_out
 
     md = fv.render_md(flow)
-    assert "| block |" in md and "nothink_spec" in md and "sandbox: sess_data" in md
+    assert "![Data generation flow](datagen_flow.svg)" in md
+    assert "| block |" in md and "Post-modifications" in md
 
 
 def test_target_is_capped_by_pool_size(tmp_path):

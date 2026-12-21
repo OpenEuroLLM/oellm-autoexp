@@ -9,12 +9,22 @@ python scripts/posttrain/traces/datagen_flow.py \
     --plan   config/posttrain/synthgen/cool2t_v1.yaml \
     --mix    config/posttrain/synthgen/mix_overview_cool2t.yaml \
     --anneal config/posttrain/anneal_groups_v1.yaml
-# -> output/datagen_flow/datagen_flow.{json,html,md}
+# -> output/datagen_flow/datagen_flow.{json,svg,html,md}
 ```
 
-The HTML report is self-contained (inline CSS + SVG, light/dark, phone width). The JSON is the machine-readable
-provenance graph. The Markdown is a short summary. Nothing in the report is hand-maintained: a new task or step in
-the plan shows up in the diagram and the tables on the next run.
+Outputs:
+
+- **`datagen_flow.html`** - self-contained dashboard (inline CSS/SVG, light/dark, responsive): KPI cards, anneal
+  mix bar, Sankey flow diagram, block share-vs-ledger bars, trace-type and think/no-think charts, post-modification
+  cards with collapsible lists, and a filterable/searchable task explorer. No external assets; a small inline
+  script only enhances the task filters.
+- **`datagen_flow.svg`** - standalone flow diagram (top 10 item pools + other -> chat blocks -> anneal groups)
+  suitable for slides or embedding.
+- **`datagen_flow.json`** - machine-readable provenance graph.
+- **`datagen_flow.md`** - concise Markdown summary with the SVG embedded and a link to the dashboard.
+
+The JSON is the single source; HTML, SVG and Markdown are rendered from it. Nothing is hand-maintained: a new task
+or step in the plan shows up in the diagram, cards and explorer on the next run.
 
 ## What the script reads
 
@@ -38,9 +48,12 @@ item sources            generators / tasks                          post-modific
                          B9_behaviour Pushback/Premise
 ```
 
-The SVG diagram draws three columns with ribbon widths proportional to estimated kept tokens (or task counts when
-no profile exists): **item sources -> chat blocks -> anneal groups**, plus the post-modification inventory and a
-per-task provenance table.
+The SVG diagram draws three columns with ribbon widths following the actual source-pool -> block edge volumes
+(estimated kept tokens, or target counts when no profile exists): **top item pools -> chat blocks -> anneal
+groups**. The left column names the top 10 source pools (by volume) and groups the rest as "other pools"; the exact
+pool per task is in the task explorer. `datagen_flow.html` adds share and ledger-coverage bars, trace-type and
+think/no-think charts, post-modification summaries (noise stages, `NoiseVerifyStep`, revise, judges, environments)
+and the filterable task table.
 
 ## Models and their parts
 
@@ -112,5 +125,5 @@ long-context QA, tool calling (single), problem seeds.
   kept x `gen_per_kept`. The authoritative measured-volume table stays `mix_overview.md` (which also has the
   language/facet breakdown); this report is the provenance and structure view.
 - Language and topic facets are not duplicated here; they live in `mix_overview.md` §4-§5.
-- The diagram aggregates sources by class (not per pool) to stay readable; the per-task table has the exact source,
-  generator, steps and target.
+- The Sankey names the top 10 source pools and aggregates the remainder as "other pools"; the task explorer has the
+  exact source, generator, steps and target for every task.

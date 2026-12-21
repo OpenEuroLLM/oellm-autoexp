@@ -17,6 +17,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import html
+import math
 import os
 from typing import Any, Iterable, Mapping
 
@@ -300,188 +301,448 @@ def _esc(text: Any) -> str:
     return html.escape(str(text), quote=True)
 
 
-def _ribbon(x0: float, y0a: float, y0b: float, x1: float, y1a: float, y1b: float, colour: str, opacity: float) -> str:
+def _ribbon(x0: float, y0a: float, y0b: float, x1: float, y1a: float, y1b: float, colour: str,
+            opacity: float, title: str = "") -> str:
     """A cubic-bezier Sankey ribbon from (x0, [y0a, y0b]) to (x1, [y1a, y1b])."""
     xm = (x0 + x1) / 2
-    h0, h1 = max(0.5, y0b - y0a), max(0.5, y1b - y1a)
+    tip = f"<title>{_esc(title)}</title>" if title else ""
     return (f"<path d='M{x0:.1f},{y0a:.1f} C{xm:.1f},{y0a:.1f} {xm:.1f},{y1a:.1f} {x1:.1f},{y1a:.1f} "
             f"L{x1:.1f},{y1b:.1f} C{xm:.1f},{y1b:.1f} {xm:.1f},{y0b:.1f} {x0:.1f},{y0b:.1f} Z' "
-            f"fill='{colour}' fill-opacity='{opacity:.2f}'><title>{_esc(f'{h0:.0f}->{h1:.0f}')}</title></path>")
+            f"fill='{colour}' fill-opacity='{opacity:.2f}'>{tip}</path>")
 
 
-_COLOURS = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1", "#ff9da7", "#9c755f", "#bab0ac"]
+_COLOURS = ["#4e79a7", "#f28e2b", "#59a14f", "#e15759", "#76b7b2", "#edc948", "#b07aa1", "#ff9da7", "#9c755f",
+            "#bab0ac", "#8c6bb1", "#66c2a5", "#fc8d62", "#8da0cb"]
+
+
+def _short(text: Any, n: int = 26) -> str:
+    s = str(text)
+    return s if len(s) <= n else s[: max(1, n - 1)] + "…"
+
+
+def _flow_weights(flow: Mapping[str, Any]):
+    """Task weights for the diagram: kept tokens, or target counts when no profiles are available."""
+    tasks = list(flow.get("tasks") or [])
+    total = sum(float(t.get("kept_tokens") or 0) for t in tasks)
+    use_target = total <= 0
+
+    def w(t: Mapping[str, Any]) -> float:
+        return float(t.get("kept_tokens") or 0) if not use_target else float(t.get("target") or 0)
+
+    return tasks, w, use_target
+
+
+def _source_groups(flow: Mapping[str, Any], top_n: int = 10) -> list[dict]:
+    """Top ``top_n`` item-source pools by flow weight plus one 'other pools' group."""
+    tasks, w, _ = _flow_weights(flow)
+    totals: dict[str, dict] = {}
+    for t in tasks:
+        name = str(t.get("source") or "(inline)")
+        rec = totals.setdefault(name, {"name": name, "class": str(t.get("source_class") or ""), "tasks": 0,
+                                       "kept": 0.0})
+        rec["tasks"] += 1
+        rec["kept"] += w(t)
+    ranked = sorted([r for r in totals.values() if r["kept"] > 0], key=lambda r: (-r["kept"], r["name"]))
+    top = ranked[:top_n]
+    rest = ranked[top_n:]
+    if rest:
+        top.append({"name": f"other pools ({len(rest)})", "class": "mixed", "tasks": sum(r["tasks"] for r in rest),
+                    "kept": sum(r["kept"] for r in rest), "is_other": True})
+    return top
+
+
+def _graph_edges(flow: Mapping[str, Any], groups: list[dict]) -> tuple[dict, dict]:
+    """Actual (source group -> block) flow matrix, so the Sankey ribbons respect real task volumes."""
+    top_names = {r["name"] for r in groups if not r.get("is_other")}
+    other = next((r["name"] for r in groups if r.get("is_other")), None)
+    tasks, w, _ = _flow_weights(flow)
+    edges: dict[tuple[str, str], float] = {}
+    block_tot: dict[str, float] = {}
+    for t in tasks:
+        ww = w(t)
+        if ww <= 0:
+            continue
+        src = str(t.get("source") or "(inline)")
+        skey = src if src in top_names else other
+        if skey is None:
+            continue
+        b = str(t.get("block") or "UNASSIGNED")
+        edges[(skey, b)] = edges.get((skey, b), 0.0) + ww
+        block_tot[b] = block_tot.get(b, 0.0) + ww
+    return edges, block_tot
 
 
 def render_svg(flow: Mapping[str, Any], width: int = 1180, height: int | None = None) -> str:
-    """Three-stage Sankey: item sources -> chat blocks -> anneal groups (CH and the base groups).
+    """Three-stage Sankey: item source pools -> chat blocks -> anneal groups (CH and the base groups).
 
-    Column heights are normalized to the same total, so every ribbon satisfies the Sankey flow conservation
-    (row sums = source height, column sums = block height).
+    Ribbon widths follow the actual source -> block edge volumes (kept tokens, or targets without profiles);
+    flow conservation holds along every column. The top 10 source pools are named, the rest are grouped.
     """
-    blocks = flow.get("blocks") or []
-    sources = flow.get("sources") or []
-    anneal = flow.get("anneal") or {}
-    if not blocks or not sources:
+    tasks, w, use_target = _flow_weights(flow)
+    groups = _source_groups(flow, top_n=10)
+    edges, block_tot = _graph_edges(flow, groups)
+    if not edges or not block_tot:
         return "<p>no tasks in plan</p>"
+    source_tot = {g["name"]: sum(edges.get((g["name"], b), 0.0) for b in block_tot) for g in groups}
+    groups = [g for g in groups if source_tot.get(g["name"], 0.0) > 0]
+    # order blocks by their kept volume (largest at the top)
+    block_order = sorted(block_tot, key=lambda b: (-block_tot[b], b))
+    anneal = dict(flow.get("anneal") or {})
+    a_names = (["CH"] if "CH" in anneal else []) + sorted(k for k in anneal if k != "CH")
+    if not a_names:
+        a_names, a_raw = ["CH"], [1.0]
+    else:
+        a_raw = [float(anneal.get(k) or 0) for k in a_names]
+    a_sum = sum(a_raw) or 1.0
+    a_vals = [v / a_sum for v in a_raw]
 
-    def weights(rows: list, key: str) -> list[float]:
-        vals = [float(r.get(key) or 0) for r in rows]
-        if sum(vals) <= 0:
-            vals = [float(r.get("tasks") or r.get("kept_tokens") or 0) for r in rows]
-        tot = sum(vals) or 1.0
-        return [v / tot for v in vals]
+    total = sum(block_tot.values()) or 1.0
+    usable = 560.0
+    top = 56.0
+    gap = 9.0
+    left, mid, right = 24.0, 392.0, 752.0
+    wl, wm, wr = 214.0, 200.0, 190.0
 
-    bvals = weights(blocks, "kept_tokens")
-    svals = weights(sources, "kept_tokens")
-    a_names = list(anneal.keys())
-    avals = [float(anneal[n]) for n in a_names]
-    atot = sum(avals) or 1.0
-    avals = [v / atot for v in avals]
-
-    left, mid, right = 24.0, 410.0, 800.0
-    box_w = 180.0
-    top = 44.0
-    usable = 460.0
-    gap = 12.0
-    n = max(len(sources), len(blocks), len(a_names))
-    height = int(height or (top + usable + 40 + n * 8))
-    hscale = usable
-
-    def boxes(vals, x):
-        y = top
-        out = []
-        for i, v in enumerate(vals):
-            h = max(3.0, v * hscale)
-            out.append({"x": x, "y": y, "h": h, "i": i})
-            y += h + gap
-        return out
-
-    s_boxes, b_boxes, a_boxes = boxes(svals, left), boxes(bvals, mid), boxes(avals, right)
-
-    def ribbons(src_boxes, src_vals, dst_boxes, dst_vals, x0, x1, colours, op):
-        # m[i][j] = src_vals[i] * dst_vals[j] (sums to 1 on each side)
-        out = []
-        # start offsets at each box's top (they are laid out top-down)
-        dst_cursor = [b["y"] for b in dst_boxes]
-        for i, sb in enumerate(src_boxes):
-            y_s = sb["y"]
-            for j, db in enumerate(dst_boxes):
-                m = src_vals[i] * dst_vals[j] * hscale
-                if m < 0.4:
-                    continue
-                out.append(_ribbon(x0 + box_w, y_s, y_s + m, x1, dst_cursor[j], dst_cursor[j] + m,
-                                   colours[i % len(colours)], op))
-                y_s += m
-                dst_cursor[j] += m
-        return out
+    s_boxes: dict[str, dict] = {}
+    y = top
+    for i, g in enumerate(groups):
+        h = source_tot[g["name"]] / total * usable
+        s_boxes[g["name"]] = {"x": left, "y": y, "w": wl, "h": h, "colour": _COLOURS[i % len(_COLOURS)],
+                              "value": source_tot[g["name"]], "tasks": g["tasks"], "label": g["name"]}
+        y += h + gap
+    max_y = y
+    b_boxes: dict[str, dict] = {}
+    y = top
+    for i, b in enumerate(block_order):
+        h = block_tot[b] / total * usable
+        b_boxes[b] = {"x": mid, "y": y, "w": wm, "h": h, "colour": _COLOURS[(i + len(groups)) % len(_COLOURS)],
+                      "value": block_tot[b], "label": b}
+        y += h + gap
+    max_y = max(max_y, y)
+    a_boxes: dict[str, dict] = {}
+    y = top
+    for i, (name, share) in enumerate(zip(a_names, a_vals)):
+        h = share * usable
+        a_boxes[name] = {"x": right, "y": y, "w": wr, "h": h, "colour": _COLOURS[(i + 2) % len(_COLOURS)],
+                         "value": share, "label": name}
+        y += h + gap
+    max_y = max(max_y, y)
+    height = int(height or max_y + 20)
 
     parts = [f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {width} {height}' width='100%' "
              f"style='max-width:{width}px' role='img' aria-label='data generation flow'>",
-             "<style>.lbl{font:11px sans-serif;fill:#333}.hdr{font:bold 13px sans-serif;fill:#333}"
-             ".val{font:10px sans-serif;fill:#666}</style>"]
-    for x, title in ((left, "item sources"), (mid, "tasks / generators (chat blocks)"),
+             "<style>svg .lbl{font:11px system-ui,sans-serif;fill:var(--fg)}"
+             "svg .val{font:10px system-ui,sans-serif;fill:var(--mut)}"
+             "svg .hdr{font:600 12px system-ui,sans-serif;fill:var(--mut)}</style>"]
+    for x, title in ((left, "item sources (top pools)"), (mid, "chat blocks (kept tokens)"),
                      (right, "anneal groups (share)")):
         parts.append(f"<text class='hdr' x='{x:.0f}' y='24'>{_esc(title)}</text>")
 
-    parts += ribbons(s_boxes, svals, b_boxes, bvals, left, mid, _COLOURS, 0.25)
-    # blocks -> anneal: send each block to CH proportionally to CH's share; the rest to the other groups
-    ch_idx = a_names.index("CH") if "CH" in a_names else 0
-    # each block's height is distributed: CH gets ch_share of every block's flow, the other groups split the rest
-    ch_share = avals[ch_idx] if a_names else 1.0
-    other_idx = [k for k in range(len(a_names)) if k != ch_idx]
-    other_total = sum(avals[k] for k in other_idx) or 1.0
-    ch_cursor = a_boxes[ch_idx]["y"] if a_boxes else top
-    other_cursor = [a_boxes[k]["y"] for k in other_idx]
-    for j, bb in enumerate(b_boxes):
-        colour = _COLOURS[(j + len(s_boxes)) % len(_COLOURS)]
-        h_ch = bb["h"] * ch_share
-        if h_ch >= 0.4:
-            parts.append(_ribbon(mid + box_w, bb["y"], bb["y"] + h_ch, right, ch_cursor, ch_cursor + h_ch,
-                                 colour, 0.22))
-            ch_cursor += h_ch
-        y_rest = bb["y"] + h_ch
-        for k_i, k in enumerate(other_idx):
-            h_o = bb["h"] * avals[k] / other_total if other_total else 0.0
-            if h_o >= 0.4:
-                parts.append(_ribbon(mid + box_w, y_rest, y_rest + h_o, right, other_cursor[k_i],
-                                     other_cursor[k_i] + h_o, colour, 0.10))
-                other_cursor[k_i] += h_o
-                y_rest += h_o
+    # source -> block ribbons (true edge volumes)
+    src_cursor = {name: box["y"] for name, box in s_boxes.items()}
+    dst_cursor = {b: b_boxes[b]["y"] for b in block_order}
+    for name, box in s_boxes.items():
+        ys = src_cursor[name]
+        for b in block_order:
+            ew = edges.get((name, b), 0.0)
+            if ew <= 0:
+                continue
+            h = ew / total * usable
+            parts.append(_ribbon(left + wl, ys, ys + h, mid, dst_cursor[b], dst_cursor[b] + h,
+                                 box["colour"], 0.30, f"{name} -> {b}: {_fmt_b(ew)}"))
+            ys += h
+            dst_cursor[b] += h
 
-    # boxes drawn last (on top of ribbons)
-    for i, b in enumerate(s_boxes):
-        src = sources[b["i"]]
-        parts.append(f"<rect x='{b['x']:.1f}' y='{b['y']:.1f}' width='{box_w:.0f}' height='{max(3.0, b['h']):.1f}' "
-                     f"rx='3' fill='{_COLOURS[i % len(_COLOURS)]}' fill-opacity='0.9'/>")
-        parts.append(f"<text class='lbl' x='{b['x'] + 4:.0f}' y='{b['y'] + 12:.0f}'>{_esc(src['label'])}</text>")
-        parts.append(f"<text class='val' x='{b['x'] + 4:.0f}' y='{b['y'] + b['h'] + 9:.0f}'>"
-                     f"{src['tasks']} tasks</text>")
-    for i, b in enumerate(b_boxes):
-        blk = blocks[b["i"]]
-        parts.append(f"<rect x='{b['x']:.1f}' y='{b['y']:.1f}' width='{box_w:.0f}' height='{max(3.0, b['h']):.1f}' "
-                     f"rx='3' fill='{_COLOURS[(i + len(s_boxes)) % len(_COLOURS)]}' fill-opacity='0.9'/>")
-        parts.append(f"<text class='lbl' x='{b['x'] + 4:.0f}' y='{b['y'] + 12:.0f}'>"
-                     f"{_esc(blk['block'])} ({blk['tasks']})</text>")
-        parts.append(f"<text class='val' x='{b['x'] + 4:.0f}' y='{b['y'] + b['h'] + 9:.0f}'>"
-                     f"{_fmt_b(blk.get('kept_tokens'))} kept · {blk.get('share', 0) * 100:.1f}%</text>")
-    for i, b in enumerate(a_boxes):
-        name = a_names[b["i"]]
-        parts.append(f"<rect x='{b['x']:.1f}' y='{b['y']:.1f}' width='{box_w:.0f}' height='{max(3.0, b['h']):.1f}' "
-                     f"rx='3' fill='{_COLOURS[(i + 2) % len(_COLOURS)]}' fill-opacity='0.9'/>")
-        parts.append(f"<text class='lbl' x='{b['x'] + 4:.0f}' y='{b['y'] + 12:.0f}'>"
-                     f"{_esc(name)} {anneal[name] * 100:.0f}%</text>")
+    # block -> anneal ribbons: CH gets its share of every block, the remaining groups share the rest
+    ch_idx = a_names.index("CH")
+    ch_share = a_vals[ch_idx]
+    other_idx = [i for i in range(len(a_names)) if i != ch_idx]
+    other_total = sum(a_vals[i] for i in other_idx) or 1.0
+    a_cursor = {name: box["y"] for name, box in a_boxes.items()}
+    for b in block_order:
+        bb = b_boxes[b]
+        h = bb["h"]
+        h_ch = h * ch_share
+        if h_ch > 0.05:
+            parts.append(_ribbon(mid + wm, bb["y"], bb["y"] + h_ch, right, a_cursor["CH"],
+                                 a_cursor["CH"] + h_ch, bb["colour"], 0.20,
+                                 f"{b} -> CH: {_fmt_b(bb['value'] * ch_share)}"))
+            a_cursor["CH"] += h_ch
+        y_rest = bb["y"] + h_ch
+        for i in other_idx:
+            h_o = h * a_vals[i] / other_total
+            if h_o <= 0.05:
+                continue
+            name = a_names[i]
+            parts.append(_ribbon(mid + wm, y_rest, y_rest + h_o, right, a_cursor[name], a_cursor[name] + h_o,
+                                 bb["colour"], 0.11, f"{b} -> {name}: {_fmt_b(bb['value'] * a_vals[i])}"))
+            a_cursor[name] += h_o
+            y_rest += h_o
+
+    # boxes on top
+    for name, b in s_boxes.items():
+        parts.append(_rect_box(b, f"{name} ({b['tasks']} tasks, {_fmt_b(b['value'])})"))
+        parts.append(_box_label(b, _short(name, 26), f"{_fmt_b(b['value'])} · {b['tasks']} tasks"))
+    for bname, b in b_boxes.items():
+        parts.append(_rect_box(b, f"{bname} ({_fmt_b(b['value'])})"))
+        parts.append(_box_label(b, _short(bname, 22), f"{_fmt_b(b['value'])}"))
+    for name, b in a_boxes.items():
+        parts.append(_rect_box(b, f"{name}: {b['value'] * 100:.1f}% of anneal"))
+        parts.append(_box_label(b, f"{name} {b['value'] * 100:.0f}%", ""))
     parts.append("</svg>")
     return "".join(parts)
 
 
-# --------------------------------------------------------------------------- HTML / Markdown
+def _rect_box(box: Mapping[str, Any], title: str) -> str:
+    return (f"<rect x='{box['x']:.1f}' y='{box['y']:.1f}' width='{box['w']:.0f}' "
+            f"height='{max(1.0, box['h']):.1f}' rx='4' fill='{box['colour']}' fill-opacity='0.92'>"
+            f"<title>{_esc(title)}</title></rect>")
+
+
+def _box_label(box: Mapping[str, Any], label: str, value: str) -> str:
+    if box["h"] < 10:
+        return ""
+    y_lbl = box["y"] + min(13.0, max(8.0, box["h"] / 2 + 2))
+    out = [f"<text class='lbl' x='{box['x'] + 7:.1f}' y='{y_lbl:.1f}'>{_esc(label)}</text>"]
+    if value and box["h"] >= 26:
+        out.append(f"<text class='val' x='{box['x'] + 7:.1f}' y='{box['y'] + box['h'] - 5:.1f}'>"
+                   f"{_esc(value)}</text>")
+    return "".join(out)
+
+
+# --------------------------------------------------------------------------- HTML dashboard
 
 
 _CSS = """
-:root { --bg:#fff; --fg:#222; --mut:#666; --card:#f7f7f9; --line:#e3e3e8; }
-@media (prefers-color-scheme: dark) { :root { --bg:#16161a; --fg:#e6e6e6; --mut:#a6a6b0; --card:#1f1f25;
-  --line:#2e2e36; } svg .lbl, svg .hdr { fill:#e6e6e6; } svg .val { fill:#a6a6b0; } }
-* { box-sizing:border-box } body { margin:0; font:14px/1.45 system-ui,sans-serif; background:var(--bg); color:var(--fg) }
-main { max-width:1240px; margin:0 auto; padding:20px }
-h1 { font-size:22px } h2 { font-size:17px; margin:26px 0 8px } h3 { font-size:14px; margin:16px 0 6px; color:var(--mut) }
-.card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px; overflow:auto }
-table { border-collapse:collapse; width:100%; font-size:12.5px } th,td { padding:4px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top }
-th { font-weight:600; color:var(--mut) } td.num, th.num { text-align:right; font-variant-numeric:tabular-nums }
-code { font-size:12px; background:var(--card); padding:1px 4px; border-radius:3px }
-footer { margin-top:24px; color:var(--mut); font-size:12px } .pill { display:inline-block; padding:1px 6px; border-radius:10px; border:1px solid var(--line); margin:0 3px 3px 0; font-size:11px }
+:root {
+  --bg:#f5f6f8; --fg:#16181d; --mut:#5f6470; --card:#ffffff; --card2:#f7f8fa; --line:#e3e5ea;
+  --track:#eef0f3; --accent:#2457c5; --green:#18794e; --green-bg:#e8f6ee; --amber:#9a6700; --amber-bg:#fff4d6;
+  --red:#b42318; --red-bg:#fdecea; --blue-bg:#eaf1ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#12141a; --fg:#eceef2; --mut:#a3a8b4; --card:#1c1f27; --card2:#222631; --line:#30343f;
+          --track:#2a2e38; --accent:#7aa7ff; --green:#68d391; --green-bg:#153326; --amber:#f5c451; --amber-bg:#3a2f12;
+          --red:#ff8a80; --red-bg:#3a1a18; --blue-bg:#1a2742; }
+}
+* { box-sizing:border-box }
+html { scroll-behavior:smooth }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width:1320px; margin:0 auto; padding:24px 20px 40px; }
+h1 { font-size:26px; line-height:1.2; margin:0 0 6px; letter-spacing:-.02em; }
+h2 { font-size:18px; margin:0; letter-spacing:-.01em; }
+h3 { font-size:13px; color:var(--mut); font-weight:600; text-transform:uppercase; letter-spacing:.05em; margin:0 0 8px; }
+p { margin:6px 0; }
+small { color:var(--mut); font-size:11.5px; }
+code { font-size:12px; background:var(--card2); padding:1px 5px; border-radius:4px; }
+.hero { padding:20px 24px; background:var(--card); border:1px solid var(--line); border-radius:14px; }
+.meta { display:flex; flex-wrap:wrap; gap:6px 14px; color:var(--mut); font-size:12px; margin-top:8px; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:12px; margin:16px 0; }
+.kpi { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px 16px; }
+.kpi .v { font-size:26px; font-weight:700; letter-spacing:-.03em; line-height:1.15; }
+.kpi .l { font-size:12px; color:var(--mut); margin-top:2px; }
+.section { margin-top:20px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px 18px; }
+.grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+@media (max-width:900px) { .grid2 { grid-template-columns:1fr; } main { padding:14px 12px 30px; } }
+.stack { display:flex; height:16px; border-radius:8px; overflow:hidden; background:var(--track); }
+.stack .seg { height:100%; min-width:2px; }
+.legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:12px; color:var(--mut); margin-top:8px; }
+.legend i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; }
+.block-row { display:grid; grid-template-columns:170px 1fr 92px; gap:8px 14px; align-items:center; padding:9px 0; border-bottom:1px solid var(--line); }
+.block-row:last-child { border-bottom:none; }
+.nm { font-weight:650; font-size:13px; }
+.sub { color:var(--mut); font-size:11px; margin-top:1px; }
+.viz { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.viz .line { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--mut); }
+.viz .track { flex:1; height:10px; background:var(--track); border-radius:5px; position:relative; overflow:hidden; }
+.viz .fill { height:100%; border-radius:5px; }
+.viz .tick { position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background:var(--mut); opacity:.55; }
+.badge { display:inline-block; padding:1px 7px; border-radius:99px; font-size:11px; font-weight:600; border:1px solid transparent; }
+.s-good { background:var(--green-bg); color:var(--green); }
+.s-warn { background:var(--amber-bg); color:var(--amber); }
+.s-bad { background:var(--red-bg); color:var(--red); }
+.s-mut { background:var(--card2); color:var(--mut); border-color:var(--line); }
+.num { text-align:right; font-variant-numeric:tabular-nums; }
+.trace-row { display:grid; grid-template-columns:145px 1fr 58px; gap:8px; align-items:center; font-size:12px; margin:5px 0; }
+.trace-row .track { height:8px; background:var(--track); border-radius:4px; overflow:hidden; }
+.trace-row .fill { height:100%; border-radius:4px; }
+.donut-wrap { display:flex; align-items:center; gap:18px; flex-wrap:wrap; }
+.donut-wrap svg { width:150px; height:150px; flex:0 0 auto; }
+.stat-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:8px; margin:8px 0; }
+.stat { background:var(--card2); border:1px solid var(--line); border-radius:9px; padding:8px 10px; }
+.stat b { display:block; font-size:20px; line-height:1.15; }
+.stat span { font-size:11px; color:var(--mut); }
+.chip { display:inline-block; margin:2px 3px 2px 0; padding:1px 6px; border-radius:5px; font-size:10.5px; background:var(--card2); border:1px solid var(--line); }
+details.card > summary { cursor:pointer; list-style:none; display:flex; align-items:center; gap:8px; }
+details.card > summary::-webkit-details-marker { display:none; }
+details.card > summary::before { content:"▸"; color:var(--mut); font-size:12px; }
+details.card[open] > summary::before { content:"▾"; }
+details.sub { margin:8px 0 0; }
+details.sub > summary { cursor:pointer; color:var(--mut); font-size:12px; }
+.pipeline { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; }
+.step { background:var(--blue-bg); color:var(--accent); border:1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+        padding:4px 9px; border-radius:7px; font-weight:600; font-size:11.5px; }
+.arrow { color:var(--mut); }
+.alert { padding:10px 14px; border-radius:10px; border:1px solid var(--line); font-size:12.5px; margin-top:10px; }
+.alert.ok { background:var(--green-bg); color:var(--green); border-color:transparent; }
+.alert.warn { background:var(--amber-bg); color:var(--amber); border-color:transparent; }
+.alert ul { margin:6px 0 0 18px; padding:0; }
+.controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:8px 0 10px; }
+input[type=search], select { font:inherit; padding:5px 8px; border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--fg); }
+input[type=search] { min-width:240px; flex:1 1 240px; }
+table { border-collapse:collapse; width:100%; font-size:12px; }
+th, td { padding:5px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+th { color:var(--mut); font-weight:600; font-size:11px; text-transform:uppercase; letter-spacing:.04em; position:sticky; top:0; background:var(--card); }
+tr:hover td { background:var(--card2); }
+.dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:baseline; }
+footer { color:var(--mut); font-size:11px; margin-top:24px; }
+@media print { .controls { display:none; } details.card { break-inside:avoid; } }
 """
 
 
-def _table(rows: Iterable[Iterable[Any]], headers: Iterable[str], numeric: set[int] = frozenset()) -> str:
-    head = "".join(f"<th class='{'num' if i in numeric else ''}'>{_esc(h)}</th>" for i, h in enumerate(headers))
-    body = "".join("<tr>" + "".join(f"<td class='{'num' if i in numeric else ''}'>{c}</td>" for i, c in enumerate(r))
-                   + "</tr>" for r in rows)
-    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
+def _donut_svg(items: list[tuple[str, float, str]], size: int = 150) -> str:
+    total = sum(v for _, v, _ in items) or 1.0
+    r = size / 2 - 16
+    cx = cy = size / 2
+    circ = 2 * math.pi * r
+    parts = [f"<svg viewBox='0 0 {size} {size}' role='img' aria-label='donut chart'>",
+             f"<circle cx='{cx}' cy='{cy}' r='{r}' fill='none' stroke='var(--track)' stroke-width='18'/>"]
+    off = 0.0
+    for label, val, colour in items:
+        length = val / total * circ
+        parts.append(f"<circle cx='{cx}' cy='{cy}' r='{r}' fill='none' stroke='{colour}' stroke-width='18' "
+                     f"stroke-dasharray='{length:.2f} {circ - length:.2f}' stroke-dashoffset='{-off:.2f}' "
+                     f"transform='rotate(-90 {cx} {cy})'><title>{_esc(label)}: {val / total * 100:.1f}%</title></circle>")
+        off += length
+    parts.append(f"<text x='{cx}' y='{cy - 2}' text-anchor='middle' style='font:700 17px system-ui;fill:var(--fg)'>"
+                 f"{items[0][1] / total * 100:.0f}%</text>")
+    parts.append(f"<text x='{cx}' y='{cy + 14}' text-anchor='middle' style='font:10px system-ui;fill:var(--mut)'>"
+                 f"{_esc(items[0][0])}</text>")
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _pill_list(items: Iterable[str]) -> str:
+    items = list(items)
+    return "".join(f"<span class='chip'>{_esc(x)}</span>" for x in items) if items else "<small>none</small>"
 
 
 def render_html(flow: Mapping[str, Any]) -> str:
     meta = flow["meta"]
     post = flow["post_mods"]
-    blocks = flow["blocks"]
+    blocks = sorted(flow["blocks"], key=lambda x: -(x.get("kept_tokens") or 0))
     svg = render_svg(flow)
     total_kept = meta.get("total_kept_tokens") or 0
-    block_rows = []
-    for b in sorted(blocks, key=lambda x: -(x.get("kept_tokens") or 0)):
-        block_rows.append([
-            _esc(b["block"]), b["tasks"], _esc(_fmt_b(b.get("kept_tokens"))),
-            f"{b.get('share', 0) * 100:.1f}%" if total_kept else "-",
-            _esc(_fmt_b(b.get("generated_tokens"))),
-            _esc(f"{b['coverage']:.2f}x" if b.get("coverage") else "-"),
-        ])
-    tr_rows = [[_esc(k), _esc(_fmt_b(v))] for k, v in sorted((flow.get("ratios", {}) or {}).get("trace_type", {}).items(),
-                                                             key=lambda kv: -kv[1])]
-    mode_rows = [[_esc(k), _esc(_fmt_b(v))] for k, v in sorted((flow.get("ratios", {}) or {}).get("mode", {}).items(),
-                                                              key=lambda kv: -kv[1])]
+    total_gen = meta.get("total_generated_tokens") or 0
+    anneal = dict(flow.get("anneal") or {})
+    ratios = flow.get("ratios", {}) or {}
+    noise = meta.get("noise", {}) or {}
+    env = post.get("env", {}) or {}
+    warnings = flow.get("warnings", []) or []
 
-    def pill_list(items: Iterable[str]) -> str:
-        items = list(items)
-        return "".join(f"<span class='pill'>{_esc(x)}</span>" for x in items) if items else "<i>none</i>"
+    # --- KPI cards
+    kpis = [
+        (_fmt_b(total_kept), "kept tokens", "targets × measured profiles"),
+        (_fmt_b(total_gen), "generated tokens", "teacher calls incl. rejects"),
+        (f"{int(meta.get('total_attempted') or 0):,}", "attempted items", "pool-capped plan targets"),
+        (str(meta.get("total_tasks", 0)), "tasks", f"{len(flow['blocks'])} chat blocks"),
+        (str(meta.get("shards", 0)), "shards", "parallel generation parts"),
+        (f"{float(anneal.get('CH', 0)) * 100:.0f}%", "CH share", "chat group in anneal"),
+    ]
+    kpi_html = "".join(f"<div class='kpi'><div class='v'>{_esc(v)}</div><div class='l'>{_esc(label)}</div>"
+                       f"<div class='l' style='opacity:.7'>{_esc(sub)}</div></div>" for v, label, sub in kpis)
 
+    # --- anneal mix stacked bar
+    a_items = [("CH", float(anneal.get("CH", 0)))]
+    a_items += [(k, float(anneal[k])) for k in sorted(anneal) if k != "CH"]
+    a_sum = sum(v for _, v in a_items) or 1.0
+    anneal_bar = "".join(
+        f"<div class='seg' style='width:{v / a_sum * 100:.2f}%;background:{_COLOURS[i % len(_COLOURS)]}' "
+        f"title='{_esc(k)}: {v / a_sum * 100:.1f}%'></div>" for i, (k, v) in enumerate(a_items))
+    anneal_legend = "".join(
+        f"<span><i style='background:{_COLOURS[i % len(_COLOURS)]}'></i>{_esc(k)} "
+        f"<b>{v / a_sum * 100:.1f}%</b></span>" for i, (k, v) in enumerate(a_items))
+
+    # --- block share + ledger coverage bars
+    max_share = max([float(b.get("share") or 0) for b in blocks] + [1e-9])
+    block_html = []
+    for i, b in enumerate(blocks):
+        colour = _COLOURS[i % len(_COLOURS)]
+        share = float(b.get("share") or 0)
+        kept = float(b.get("kept_tokens") or 0)
+        cov = b.get("coverage")
+        share_w = share / max_share * 100
+        if cov is not None:
+            c = float(cov)
+            cov_w = min(c, 2.0) / 2.0 * 100
+            cls = "s-good" if c >= 1.0 else ("s-warn" if c >= 0.7 else "s-bad")
+            badge = f"<span class='badge {cls}'>{c:.2f}× needed</span>"
+            cov_fill = f"<div class='fill' style='width:{cov_w:.1f}%;background:{colour}'></div>" \
+                       "<div class='tick' title='ledger need = 1.0×'></div>"
+            cov_text = f"ledger {b.get('needed_unique_B'):.1f}B" if b.get("needed_unique_B") else "ledger target"
+        else:
+            badge = "<span class='badge s-mut'>no ledger target</span>"
+            cov_fill, cov_text = "", ""
+        block_html.append(
+            "<div class='block-row'>"
+            f"<div><div class='nm'><span class='dot' style='background:{colour}'></span>{_esc(b['block'])}</div>"
+            f"<div class='sub'>{b['tasks']} tasks · {_fmt_b(kept)}</div></div>"
+            "<div class='viz'>"
+            f"<div class='line'><span>share {share * 100:.1f}%</span>"
+            f"<div class='track'><div class='fill' style='width:{share_w:.1f}%;background:{colour}'></div></div></div>"
+            f"<div class='line'><span>{_esc(cov_text)}</span><div class='track'>{cov_fill}</div></div>"
+            "</div>"
+            f"<div style='text-align:right'>{badge}</div></div>")
+
+    # --- trace type bars
+    tr_items = sorted((ratios.get("trace_type") or {}).items(), key=lambda kv: -kv[1])
+    tr_total = sum(v for _, v in tr_items) or 1.0
+    tr_html = []
+    for i, (name, val) in enumerate(tr_items):
+        colour = _COLOURS[i % len(_COLOURS)]
+        tr_html.append(
+            "<div class='trace-row'>"
+            f"<span>{_esc(name)}</span>"
+            f"<div class='track'><div class='fill' style='width:{val / tr_total * 100:.1f}%;background:{colour}'></div></div>"
+            f"<span class='num'>{val / tr_total * 100:.1f}%</span></div>")
+    mode_items = sorted((ratios.get("mode") or {}).items(), key=lambda kv: -kv[1])
+    mode_total = sum(v for _, v in mode_items) or 1.0
+    mode_colours = {"think": _COLOURS[2], "no_think": _COLOURS[1]}
+    mode_parts = [(k, float(v), mode_colours.get(k, _COLOURS[i % len(_COLOURS)]))
+                  for i, (k, v) in enumerate(mode_items)] or [("n/a", 1.0, _COLOURS[0])]
+    donor = _donut_svg(mode_parts)
+    mode_legend = "".join(f"<span><i style='background:{c}'></i>{_esc(k)} <b>{v / mode_total * 100:.1f}%</b> "
+                          f"({_fmt_b(v)})</span>" for k, v, c in mode_parts)
+
+    # --- post-modification dashboard
+    noise_cfg = f"share <code>{_esc(noise.get('share'))}</code> · severity <code>{_esc(noise.get('severity'))}</code>"
+    noise_stats = ([("generation", noise.get("tasks_generation", 0)), ("export", noise.get("tasks_export", 0)),
+                    ("clean", len(noise.get("tasks_none", []))), ("noise-verify", noise.get("tasks_verify", 0))])
+    noise_html = "".join(f"<div class='stat'><b>{v}</b><span>{k}</span></div>" for k, v in noise_stats)
+    noise_details = (
+        f"<details class='sub'><summary>tasks with generation-time noise ({noise.get('tasks_generation', 0)})</summary>"
+        f"{_pill_list(post['noise_generation'])}</details>"
+        f"<details class='sub'><summary>tasks with export-time noise ({noise.get('tasks_export', 0)})</summary>"
+        f"{_pill_list(post['noise_export'])}</details>"
+        f"<details class='sub'><summary>clean tasks (tag no_noise: {len(noise.get('tasks_none', []))})</summary>"
+        f"{_pill_list(noise.get('tasks_none', []))}</details>")
+    check_stats = [("NoiseVerifyStep", len(post.get("noise_verify", []))),
+                   ("MisreadCheckStep", len(post.get("noise_misread", []))),
+                   ("ReviseStep", len(post.get("revise", []))),
+                   ("VerifyStep", len(post.get("verify", [])))]
+    checks_html = "".join(f"<div class='stat'><b>{v}</b><span>{k}</span></div>" for k, v in check_stats)
+    judges_html = _pill_list(f"{j['task']} ({j['judge']})" for j in post.get("judges", []))
+    env_items = [("sandbox", env.get("sandbox", [])), ("held-out eval", env.get("heldout", [])),
+                 ("docs", env.get("docs", [])), ("fc / IF turns", env.get("fc", [])),
+                 ("web store", env.get("web", [])), ("repair", env.get("repair", []))]
+    env_stats = "".join(f"<div class='stat'><b>{len(v)}</b><span>{k}</span></div>" for k, v in env_items)
+    env_details = "".join(
+        f"<details class='sub'><summary>{_esc(k)} ({len(v)})</summary>{_pill_list(v)}</details>"
+        for k, v in env_items)
+    pipeline_html = "<span class='arrow'>→</span>".join(
+        f"<span class='step'>{_esc(s)}</span>" for s in meta.get("export_steps", []))
+
+    # --- task explorer rows
     task_rows = []
     for t in sorted(flow["tasks"], key=lambda x: x["task"]):
         mods = []
@@ -497,102 +758,130 @@ def render_html(flow: Mapping[str, Any]) -> str:
             mods.append("revise")
         if "VerifyStep" in t["steps"]:
             mods.append("verify")
-        task_rows.append([
-            _esc(t["task"]), _esc(t["block"]), _esc(t["category"]), _esc(t["source_class"]),
-            _esc(t["generator"]), _esc(" + ".join(mods) or "-"), f"{t['target']:,}", _esc(t["status"]),
-        ])
+        noise_stage = t.get("noise_stage", "none")
+        stage_cls = {"generation": "s-warn", "export": "s-good", "both": "s-warn", "none": "s-mut"}.get(noise_stage, "s-mut")
+        block_idx = next((i for i, b in enumerate(blocks) if b["block"] == t["block"]), 0)
+        bcol = _COLOURS[block_idx % len(_COLOURS)]
+        search = " ".join(str(x) for x in (t["task"], t["block"], t["category"], t["source"], t["source_class"],
+                                           t["generator"], t.get("generator_family", ""), " ".join(t.get("tags", [])))).lower()
+        task_rows.append(
+            f"<tr data-block='{_esc(t['block'])}' data-noise='{_esc(noise_stage)}' data-search='{_esc(search)}'>"
+            f"<td><b>{_esc(t['task'])}</b></td>"
+            f"<td><span class='dot' style='background:{bcol}'></span>{_esc(t['block'])}</td>"
+            f"<td>{_esc(t['category'])}</td>"
+            f"<td>{_esc(t['source'])}<br><small>{_esc(t['source_class'])}</small></td>"
+            f"<td>{_esc(t['generator'])}<br><small>{_esc(t.get('generator_family') or '')}</small></td>"
+            f"<td><span class='badge {stage_cls}'>{_esc(noise_stage)}</span> "
+            f"<small>{', '.join(mods) or '–'}</small></td>"
+            f"<td class='num'>{t['target']:,}</td><td>{_esc(t['status'])}</td></tr>")
+    block_options = "".join(f"<option value='{_esc(b['block'])}'>{_esc(b['block'])}</option>" for b in blocks)
 
-    env = post.get("env", {})
-    judge_rows = [[_esc(j["task"]), f"<code>{_esc(j['judge'])}</code>"] for j in post.get("judges", [])] or [["(none)", "-"]]
-    out = ["<!doctype html><html lang='en'><head><meta charset='utf-8'>",
-           "<meta name='viewport' content='width=device-width,initial-scale=1'>",
-           "<title>Data generation provenance</title>", f"<style>{_CSS}</style></head><body><main>",
-           "<h1>Data generation: sources, tasks, post-modifications and ratios</h1>",
-           f"<p class='val'>plan <code>{_esc(meta['plan'])}</code> · sha256 <code>{_esc(meta['plan_sha256'])}</code> · "
-           f"seed {_esc(meta.get('seed'))} · {meta['total_tasks']} tasks · {meta['shards']} shards · "
-           f"{int(meta['total_attempted']):,} attempted items · generated {_esc(meta['generated'])}</p>",
-           "<h2>Flow diagram</h2><div class='card'>", svg,
-           "<p class='val'>Ribbon widths are proportional to estimated kept tokens (target item counts when no volume "
-           "profile is configured). Sources feed every block; blocks feed the chat group CH of the anneal.</p></div>",
-           "<h2>Ratios by block</h2><div class='card'>",
-           _table(block_rows, ["block", "tasks", "kept tokens", "share", "generated tokens", "vs ledger needed"],
-                  numeric={1, 2, 3, 4, 5}), "</div>",
-           "<h2>Trace type and mode</h2><div style='display:grid;grid-template-columns:1fr 1fr;gap:12px'>",
-           "<div class='card'><h3>trace type (token-weighted)</h3>",
-           _table(tr_rows, ["trace type", "weight"], numeric={1}), "</div>",
-           "<div class='card'><h3>think / no-think</h3>",
-           _table(mode_rows, ["mode", "weight"], numeric={1}), "</div></div>",
-           "<h2>Post-modifications</h2><div class='card'>",
-           "<h3>Typo noise on user turns (unified config)</h3>",
-           f"<p>share <code>{_esc(meta.get('noise', {}).get('share'))}</code> · severity "
-           f"<code>{_esc(meta.get('noise', {}).get('severity'))}</code> · generation-time "
-           f"{meta.get('noise', {}).get('tasks_generation', 0)} tasks · export-time "
-           f"{meta.get('noise', {}).get('tasks_export', 0)} tasks · none "
-           f"{len(meta.get('noise', {}).get('tasks_none', []))} tasks (tagged no_noise: "
-           f"{_esc(', '.join(meta.get('noise', {}).get('tasks_no_noise_tag', [])) or 'none')})</p>",
-           "<p><b>export-time (NoiseStep):</b> " + pill_list(post["noise_export"]) + "</p>",
-           "<p><b>generation-time (user_noise):</b> " + pill_list(post["noise_generation"]) + "</p>",
-           "<p><b>deterministic post-check (NoiseVerifyStep):</b> " + pill_list(post.get("noise_verify", [])) + "</p>",
-           "<p><b>semantic judge (MisreadCheckStep, opt-in):</b> " + pill_list(post.get("noise_misread", [])) + "</p>",
-           "<h3>Critique / revise (ReviseStep) and verifiers</h3>",
-           "<p><b>revise:</b> " + pill_list(post["revise"]) + "</p>",
-           "<p><b>verify:</b> " + pill_list(post["verify"]) + "</p>",
-           "<p><b>judges:</b></p>", _table(judge_rows, ["task", "judge"]),
-           "<h3>Environment setups</h3>",
-           "<p><b>sandbox (workspace_root):</b> " + pill_list(env.get("sandbox", [])) + "</p>",
-           "<p><b>offline web store:</b> " + pill_list(env.get("web", [])) + "</p>",
-           "<p><b>held-out eval library:</b> " + pill_list(env.get("heldout", [])) + "</p>",
-           "<p><b>document-grounded:</b> " + pill_list(env.get("docs", [])) + "</p>",
-           "<p><b>function calling / IF turns:</b> " + pill_list(env.get("fc", [])) + "</p>",
-           "<p><b>repair / mutation loops:</b> " + pill_list(env.get("repair", [])) + "</p>",
-           "<h3>Export pipeline (in order)</h3>",
-           "<p>" + " &rarr; ".join(f"<code>{_esc(s)}</code>" for s in meta["export_steps"]) + "</p>",
-           "</div>",
-           "<h2>Plan checks</h2><div class='card'>",
-           ("<ul>" + "".join(f"<li>{_esc(w)}</li>" for w in flow.get("warnings", [])) + "</ul>")
-           if flow.get("warnings") else "<p><i>no warnings</i></p>",
-           "</div>",
-           "<h2>Tasks (provenance)</h2><div class='card'>",
-           _table(task_rows, ["task", "block", "category", "source", "generator", "post-modifications", "target",
-                              "yield status"], numeric={6}), "</div>",
-           "<footer>generated by <code>scripts/posttrain/traces/datagen_flow.py</code> · plan "
-           f"<code>{_esc(meta['plan'])}</code></footer></main></body></html>"]
-    return "".join(out)
+    checks_html_block = (
+        "<div class='alert ok'>✓ No plan-check warnings.</div>" if not warnings else
+        "<div class='alert warn'><b>Plan checks</b><ul>" + "".join(f"<li>{_esc(w)}</li>" for w in warnings) +
+        "</ul></div>")
+
+    html_out = [
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>",
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>",
+        "<meta name='color-scheme' content='light dark'>",
+        "<title>Data generation dashboard</title>",
+        f"<style>{_CSS}</style></head><body><main>",
+        "<section class='hero'><h1>Data generation at a glance</h1>",
+        "<p style='color:var(--mut);margin:0'>Plan → generators → post-modifications → chat blocks → anneal.</p>",
+        f"<div class='meta'><span>plan <code>{_esc(meta['plan'])}</code></span>"
+        f"<span>sha256 <code>{_esc(meta['plan_sha256'])}</code></span>"
+        f"<span>seed {_esc(meta.get('seed'))}</span><span>{meta['total_tasks']} tasks</span>"
+        f"<span>{meta['shards']} shards</span><span>generated {_esc(meta['generated'])}</span></div></section>",
+        f"<div class='kpis'>{kpi_html}</div>",
+        "<div class='section card'><h3>Anneal mix</h3>",
+        f"<div class='stack'>{anneal_bar}</div><div class='legend'>{anneal_legend}</div></div>",
+        "<div class='section'><div class='card'><h2>Flow diagram</h2>",
+        "<p style='color:var(--mut);font-size:12px;margin:4px 0 8px'>Ribbon widths = estimated kept tokens "
+        "(or target items when no volume profile exists). Left: top item pools; middle: chat blocks; right: anneal groups.</p>",
+        svg, "</div></div>",
+        "<div class='section card'><h2>Blocks: share vs ledger need</h2>",
+        "<p style='color:var(--mut);font-size:12px;margin:4px 0 8px'>Upper bar = share of kept tokens; lower bar = "
+        "coverage of the ledger's unique-token need (marker = 1.0×).</p>",
+        "".join(block_html), "</div>",
+        "<div class='section grid2'>",
+        "<div class='card'><h2>Trace type</h2><div style='margin-top:8px'>" + "".join(tr_html) + "</div></div>",
+        "<div class='card'><h2>Think / no-think</h2><div class='donut-wrap'>" + donor +
+        f"<div class='legend' style='flex-direction:column;gap:6px'>{mode_legend}</div></div></div>",
+        "</div>",
+        "<div class='section'><div class='card'><h2>Post-modifications</h2>",
+        "<div class='grid2'>",
+        f"<div><h3>Typo noise on user turns</h3><p style='font-size:12px;color:var(--mut)'>{noise_cfg}</p>"
+        f"<div class='stat-grid'>{noise_html}</div>{noise_details}</div>",
+        f"<div><h3>Post-check, judges and revision</h3><div class='stat-grid'>{checks_html}</div>"
+        f"<details class='sub'><summary>judges ({len(post.get('judges', []))})</summary>{judges_html}</details>"
+        f"<details class='sub'><summary>revise ({len(post.get('revise', []))})</summary>{_pill_list(post['revise'])}</details>"
+        f"<details class='sub'><summary>verify ({len(post.get('verify', []))})</summary>{_pill_list(post['verify'])}</details></div>",
+        "</div><h3 style='margin-top:14px'>Environment setups</h3>",
+        f"<div class='stat-grid'>{env_stats}</div>{env_details}",
+        "<h3 style='margin-top:14px'>Export pipeline</h3>",
+        f"<div class='pipeline'>{pipeline_html}</div>",
+        "</div></div>",
+        "<div class='section'>" + checks_html_block + "</div>",
+        "<details class='section card' id='task-explorer'><summary><h2>Task explorer</h2>"
+        "<small id='task-count'></small></summary>",
+        "<div class='controls'><input id='task-search' type='search' placeholder='Filter tasks, sources, generators…'>"
+        f"<select id='task-block'><option value=''>all blocks</option>{block_options}</select>"
+        "<select id='task-noise'><option value=''>any noise stage</option><option>generation</option>"
+        "<option>export</option><option>both</option><option>none</option></select></div>",
+        "<div style='overflow:auto'><table id='task-table'><thead><tr><th>task</th><th>block</th><th>category</th>"
+        "<th>source</th><th>generator</th><th>post-modifications</th><th class='num'>target</th>"
+        "<th>status</th></tr></thead><tbody>" + "".join(task_rows) + "</tbody></table></div>",
+        "</details>",
+        f"<footer>Generated by <code>scripts/posttrain/traces/datagen_flow.py</code> · plan "
+        f"<code>{_esc(meta['plan'])}</code></footer>",
+        "<script>(function(){var q=document.getElementById('task-search'),"
+        "b=document.getElementById('task-block'),n=document.getElementById('task-noise'),"
+        "cnt=document.getElementById('task-count');if(!q)return;function apply(){"
+        "var t=q.value.toLowerCase(),bb=b.value,nn=n.value,k=0,rows=document.querySelectorAll('#task-table tbody tr');"
+        "rows.forEach(function(r){var ok=(!t||r.dataset.search.indexOf(t)>=0)&&(!bb||r.dataset.block===bb)&&(!nn||r.dataset.noise===nn);"
+        "r.style.display=ok?'':'none';if(ok)k++;});cnt.textContent=k+' of '+rows.length+' tasks shown';"
+        "}q.addEventListener('input',apply);b.addEventListener('change',apply);n.addEventListener('change',apply);apply();})();</script>",
+        "</main></body></html>",
+    ]
+    return "".join(html_out)
 
 
 def render_md(flow: Mapping[str, Any]) -> str:
     meta = flow["meta"]
     post = flow["post_mods"]
-    out = ["# Data generation provenance", "",
+    total_kept = meta.get("total_kept_tokens") or 0
+    total_gen = meta.get("total_generated_tokens") or 0
+    noise = meta.get("noise", {}) or {}
+    env = post.get("env", {}) or {}
+    out = ["# Data generation flow", "",
+           "![Data generation flow](datagen_flow.svg)", "",
            f"Plan `{meta['plan']}` (sha256 `{meta['plan_sha256']}`), seed {meta.get('seed')}, "
-           f"{meta['total_tasks']} tasks, {meta['shards']} shards, {meta['total_attempted']:,} attempted items, "
-           f"generated {meta['generated']}.", "",
+           f"{meta['total_tasks']} tasks, {meta['shards']} shards, "
+           f"{int(meta['total_attempted']):,} attempted items.", "",
+           f"**Kept ~{_fmt_b(total_kept)} · generated ~{_fmt_b(total_gen)}** "
+           f"({len(flow['blocks'])} chat blocks, {len(post.get('noise_verify', []))} tasks with deterministic noise "
+           f"post-check). Full interactive explorer: [`datagen_flow.html`](datagen_flow.html).", "",
            "## Blocks", "", "| block | tasks | kept | share | generated | vs ledger |", "|---|---:|---:|---:|---:|---:|"]
     for b in sorted(flow["blocks"], key=lambda x: -(x.get("kept_tokens") or 0)):
+        cov = f"{b['coverage']:.2f}x" if b.get("coverage") else "–"
         out.append(f"| {b['block']} | {b['tasks']} | {_fmt_b(b.get('kept_tokens'))} | "
-                   f"{(b.get('share', 0) * 100):.1f}% | {_fmt_b(b.get('generated_tokens'))} | "
-                   f"{b['coverage']:.2f}x |" if b.get("coverage") else
-                   f"| {b['block']} | {b['tasks']} | {_fmt_b(b.get('kept_tokens'))} | "
-                   f"{(b.get('share', 0) * 100):.1f}% | {_fmt_b(b.get('generated_tokens'))} | - |")
+                   f"{(b.get('share', 0) * 100):.1f}% | {_fmt_b(b.get('generated_tokens'))} | {cov} |")
+    tr = sorted((flow.get("ratios", {}) or {}).get("trace_type", {}).items(), key=lambda kv: -kv[1])
+    tr_total = sum(v for _, v in tr) or 1.0
+    out += ["", "## Trace types", "", "| trace type | share |", "|---|---:|"]
+    for k, v in tr:
+        out.append(f"| {k} | {v / tr_total * 100:.1f}% |")
     out += ["", "## Post-modifications", "",
-            f"- typo noise, export-time: {', '.join(post['noise_export']) or 'none'}",
-            f"- typo noise, generation-time: {', '.join(post['noise_generation']) or 'none'}",
-            f"- noise post-check (deterministic): {', '.join(post.get('noise_verify', [])) or 'none'}",
-            f"- noise misread judge (opt-in): {', '.join(post.get('noise_misread', [])) or 'none'}",
-            f"- revise: {', '.join(post['revise']) or 'none'}",
-            f"- verify: {', '.join(post['verify']) or 'none'}",
-            f"- sandbox: {', '.join(post['env'].get('sandbox', [])) or 'none'}",
-            f"- web store: {', '.join(post['env'].get('web', [])) or 'none'}",
-            f"- heldout: {', '.join(post['env'].get('heldout', [])) or 'none'}",
-            f"- docs: {', '.join(post['env'].get('docs', [])) or 'none'}",
-            f"- export pipeline: {' -> '.join(meta['export_steps'])}", "",
-            "## Tasks", "", "| task | block | source | generator | steps | target |", "|---|---|---|---|---|---:|"]
-    for t in sorted(flow["tasks"], key=lambda x: x["task"]):
-        mods = [m for m, on in (("noise(export)", "NoiseStep" in t["steps"]), ("noise(gen)", t["user_noise"]),
-                                ("noise-verify", t.get("noise_verify")), ("noise-misread", t.get("noise_misread")),
-                                ("revise", "ReviseStep" in t["steps"]), ("verify", "VerifyStep" in t["steps"])) if on]
-        out.append(f"| {t['task']} | {t['block']} | {t['source_class']} | {t['generator']} | "
-                   f"{', '.join(mods) or '-'} | {t['target']:,} |")
+            f"- typo noise: generation-time {noise.get('tasks_generation', 0)} tasks · export-time "
+            f"{noise.get('tasks_export', 0)} · clean {len(noise.get('tasks_none', []))} · "
+            f"deterministic verify {noise.get('tasks_verify', 0)} · misread judge {noise.get('tasks_misread', 0)}",
+            f"- revise: {len(post.get('revise', []))} tasks · verify steps: {len(post.get('verify', []))} · "
+            f"judges: {len(post.get('judges', []))}",
+            f"- environments: sandbox {len(env.get('sandbox', []))} · held-out {len(env.get('heldout', []))} · "
+            f"docs {len(env.get('docs', []))} · fc/IF {len(env.get('fc', []))} · "
+            f"web {len(env.get('web', []))} · repair {len(env.get('repair', []))}",
+            f"- export pipeline: {' → '.join(meta['export_steps'])}"]
     if flow.get("warnings"):
         out += ["", "## Plan checks", ""] + [f"- {w}" for w in flow["warnings"]]
     out.append("")
