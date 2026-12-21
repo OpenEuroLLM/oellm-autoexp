@@ -404,3 +404,53 @@ Not tested:
 - Item pools: built, except the B5 / B7 / B2 gaps and the unmeasured yields of spec prompts
   ([cool2t_items.md](cool2t_items.md) §7). The user's decisions in §6.1 / §6.3 / §6.6 / §6.7; §6.1 now also covers
   the seed-only regen tasks (`exclude_tags`).
+
+## 8. [proposal] More weight on RC, long context and tools (wave 2, 2026-12-19)
+
+User, 12-19: "Tools, long context, reading comprehension should receive more emphasis also." The generators, item
+pools, probes and volumes behind this proposal are in [rc_longctx_tools_wave2.md](rc_longctx_tools_wave2.md). This
+section only proposes new CH block weights; **nothing in the ledger config (`anneal_ledger/v1.yaml`) is changed**
+until the user decides. Labels as in §1: **[est.]** arithmetic.
+
+**Why.** Coverage of the unique tokens the ledger needs, before wave 2 ([mix_overview.md](mix_overview.md) §2): B4 RC 0
+(no generator), B7 long ×0.22, B5 tools ×0.99 (54 % of it one family, English only). The capability evals point the
+same way: over-abstention (SQuAD v2 14 %, CoQA 37 %), BFCL multi-turn 4.5 vs 27, planning, held-out agentic envs at
+half of Qwen3.5 ([blind_spots.md](blind_spots.md) §4). Meanwhile B1 / B3 / B8 are over-covered (×1.3 / ×1.6 / ×1.9),
+and B2 is source-limited (×0.19: 21 epochs at its weight; most reasoning comes from the masked views).
+
+**Proposal A (within the 400B CH budget).** Non-view CH sampled tokens: 138.0B early + 113.4B late (§2.3, clean
+scenario; the masked-view fractions 0.42 / 0.30 unchanged). Needed unique = sampled / 2 (generated data at a 2x epoch
+cap; B2 at 4x).
+
+| block | early: now → proposed | late: now → proposed | sampled B: now → proposed | needed unique B: now → proposed |
+|---|---:|---:|---:|---:|
+| B4 RC / abstention | 6 → **9** | 6 → **9** | 15.1 → 22.6 | 7.5 → **11.3** |
+| B5 tools / agentic | 30 → **33** | 28 → **31** | 73.2 → 80.7 | 36.6 → **40.3** |
+| B7 long context | 6 → **9** | 7 → **10** | 16.2 → 23.8 | 8.1 → **11.9** |
+| B1 general / no-think | 16 → 13 | 18 → 15 | 42.5 → 34.9 | 21.2 → 17.5 |
+| B3 IF | 10 → 8 | 12 → 10 | 27.4 → 22.4 | 13.7 → 11.2 |
+| B8 safety | 4 → 3 | 5 → 3 | 11.2 → 7.5 | 5.6 → 3.8 |
+| B2 reasoning (levels) | 14 → 11 | 8 → 6 | 28.4 → 22.0 | 7.1 → 5.5 (cap 4) |
+| B6 multilingual / bridge | 14 | 16 | 37.5 | 18.7 |
+| **sum** | 100 | 100 | 251.4 | |
+
+What it takes from where:
+- **B1 / B3 / B8** give 3 / 2 / 1-2 points: they are over-covered and, after the export-time semantic dedup
+  (semantic_breadth.md §4), still at or above the new needs (planned kept B1 ~27B, B3 ~22B, B8 ~11B vs 17.5 / 11.2 /
+  3.8). They are then sampled at < 1 epoch: part of their generated data is not seen (the generation policy of 12-18
+  says do not trim generation; this only lowers the sampling weight).
+- **B2** gives 3 / 2 points: its generated pool is source-limited (1.3B planned vs 7.1B needed). At the old weight
+  it would be repeated ~21x; at the new one ~17x. The reasoning signal comes from the masked views (69 of 74B).
+- **B6** stays: bridge / grounded bridge cover it at ~1x, and the wave-2 RC / long / tool tasks add ~45 % EU-language
+  tokens of their own.
+
+Epochs of the raised blocks at the wave-2 plan volumes (rc_longctx_tools_wave2.md §6) stay ≤ 2.
+
+**Proposal B (raise CH).** Keep every old block's sampled tokens and add the B4 / B5 / B7 increase on top: CH ~430B
+instead of 400B (21.5 % of the decay instead of 20 %), taken from G4 pro rata. Cleaner for the over-covered blocks,
+but it changes the CH share the user set (§1) [you].
+
+**Also possible without a ledger change:** G5 (2-3 % of the decay, "synthetic span QA" 7.5B needed) and G7 (3 %,
+"long tasks" 3.0B) are plain-text pretraining-format groups. The label-checked questions of the RC / long-document
+records (verbatim answers, verified unanswerable questions) are RC items in the G5 format (`rc_render.py`); an
+exporter is not built [open].
