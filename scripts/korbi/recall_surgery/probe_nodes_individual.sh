@@ -51,6 +51,8 @@ export JOB STEP_TIMEOUT
 
 # shellcheck disable=SC2016
 xargs -P "$PAR" -I{} bash -c 'probe_one "$@"' _ {} < "$WORK/nodes.txt" > "$WORK/results.txt" 2>&1
+KEEP=/gpfs/projects/ehpc533/users/korbip/hybrid_v019/probe_results_$(date +%Y%m%dT%H%M%S).txt
+cp -f "$WORK/results.txt" "$KEEP" 2>/dev/null && echo "[$(date +%H:%M:%S)] raw results kept: $KEEP"
 echo "[$(date +%H:%M:%S)] probes done"
 
 /usr/bin/env python3 - "$WORK/results.txt" "$WORK/nodes.txt" <<'PY'
@@ -113,6 +115,34 @@ for n, m in bad_mem[:10]:
 print("  IB below the norm : %d" % len(odd_ib))
 for n, a, d in odd_ib[:20]:
     print("     %s  %d ACTIVE  %s" % (n, a, d))
+# Extended fields: non-zero IB error counters, non-zero ECC, any throttle reason.
+ibx_hits, ecc_hits, thr_hits = [], [], []
+for line in open(res, errors="ignore"):
+    m = re.match(r"NODE (\S+) rc=(\d+) ?(.*)", line.strip())
+    if not m:
+        continue
+    node, rest = m.group(1), m.group(3)
+    ibx = re.search(r"ibx=([^ ]*)", rest)
+    if ibx and ibx.group(1).strip(","):
+        ibx_hits.append((node, ibx.group(1)[:120]))
+    ecc = re.search(r"ecc=([^ ]*)", rest)
+    if ecc and ecc.group(1).strip(",") not in ("", "0", "0,0,0,0"):
+        if any(part.strip() not in ("0", "") for part in ecc.group(1).split(",")):
+            ecc_hits.append((node, ecc.group(1)[:60]))
+    thr = re.search(r"thr=([^ ]*)", rest)
+    if thr and thr.group(1).strip(";,"):
+        vals = [v for v in thr.group(1).split(";") if v and "Not Active" not in v]
+        if vals:
+            thr_hits.append((node, thr.group(1)[:90]))
+print("  IB error counters : %d" % len(ibx_hits))
+for n, v in ibx_hits[:20]:
+    print("     %s  %s" % (n, v))
+print("  GPU ECC non-zero  : %d" % len(ecc_hits))
+for n, v in ecc_hits[:20]:
+    print("     %s  %s" % (n, v))
+print("  GPU throttled     : %d" % len(thr_hits))
+for n, v in thr_hits[:20]:
+    print("     %s  %s" % (n, v))
 print("  other failures    : %d" % len(other))
 for n, rc, r in other[:10]:
     print("     %s  rc=%d %s" % (n, rc, r))
