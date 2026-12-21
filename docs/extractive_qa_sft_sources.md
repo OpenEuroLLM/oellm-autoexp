@@ -49,30 +49,30 @@ So the reference list must be extended before any of this data is trained on. Pr
 
 ### Tier A — non-Wikipedia, clean against SQuAD v2 / CoQA / Belebele
 
-| dataset | HF id | domain | verbatim spans | size | license |
-|---|---|---|---|---|---|
-| NewsQA | `Maluuba/newsqa` | CNN news | yes, plus genuine no-answer items | ~120 k QA | MIT |
-| TweetQA | `ucsbai/tweet_qa` | tweets | yes, short spans | small | cc-by-sa-4.0 |
-| BioASQ | `kroshan/BioASQ` | biomedical | yes, factoid | small | check card (non-commercial?) |
-| CUAD | `theatticusproject/cuad-qa` | legal contracts | yes, clause spans | ~13 k | cc-by-4.0 |
-| QASPER | `allenai/qasper` | NLP papers | yes, answer + evidence spans | 1 585 papers | cc-by-4.0 |
-| FinQA | `mihirinamdar/finqa` | financial tables | yes, cell spans | small | check card |
-| TAT-QA | `FangyuLei/tatqa` | financial tables | yes, cell spans | small | check card |
-| TyDiQA | `google-research-datasets/tydiqa` | multilingual Wikipedia | yes (primary task) | 2.94 GB, 240 k | apache-2.0 |
+| dataset | HF id | domain | verbatim spans | size | split to use | license |
+|---|---|---|---|---|---|---|
+| NewsQA | `Maluuba/newsqa` | CNN news | yes, plus genuine no-answer items | ~120 k QA | `train` (script dataset; confirm after download) | MIT |
+| TweetQA | `ucsbai/tweet_qa` | tweets | yes, short spans | small | `train` (train/validation/test) | cc-by-sa-4.0 |
+| BioASQ | `kroshan/BioASQ` | biomedical | yes, factoid | small | `train` (train/validation) | check card |
+| CUAD | `theatticusproject/cuad-qa` | legal contracts | yes, clause spans | ~13 k | `train` (script dataset) | cc-by-4.0 |
+| QASPER | `allenai/qasper` | NLP papers | yes, answer + evidence spans | 1 585 papers | `train` (train/validation/test) | cc-by-4.0 |
+| FinQA | `mihirinamdar/finqa` | financial tables | yes, cell spans | small | `train` (train only exists) | check card |
+| TAT-QA | `FangyuLei/tatqa` | financial tables | yes, cell spans | small | `train` (train/validation/test) | check card |
+| TyDiQA | `google-research-datasets/tydiqa` | multilingual Wikipedia | yes — **`primary_task` only** (`secondary_task` is yes/no) | 2.94 GB, 240 k | `primary_task/train` | apache-2.0 |
 
 NewsQA is the single most useful entry: non-Wikipedia text, real no-answer questions (so
 abstention can be tuned without SQuAD v2), and permissive licence.
 
 ### Tier B — Wikipedia-derived, usable only after question/context dedupe
 
-| dataset | HF id | note | size | license |
-|---|---|---|---|---|
-| HotpotQA | `hotpotqa/hotpot_qa` | multi-hop spans + yes/no | 0.75 GB, 203 k | cc-by-sa-4.0 |
-| DROP | `ucinlp/drop` | numeric/date exact spans, excellent copy signal | 87 k | cc-by-sa-4.0 |
-| Quoref | `allenai/quoref` | coreference spans | ~24 k | cc-by-4.0 |
-| ROPES | `allenai/ropes` | background + span answers | 14 k | cc-by-4.0 |
-| MultiSpanQA | `nc33/MultiSpanQA` | multi-span answers, discourages paraphrase | small | check card |
-| TriviaQA (rc) | `mandarjoshi/trivia_qa` | entities, not always spans; 34.8 GB | 914 k | licence unknown — verify |
+| dataset | HF id | note | size | split to use | license |
+|---|---|---|---|---|---|
+| HotpotQA | `hotpotqa/hotpot_qa` | multi-hop spans + yes/no; use the `distractor` config, not `fullwiki` | 0.75 GB, 203 k | `distractor/train` | cc-by-sa-4.0 |
+| DROP | `ucinlp/drop` | numeric/date exact spans, excellent copy signal | 87 k | `train` (train/validation) | cc-by-sa-4.0 |
+| Quoref | `allenai/quoref` | coreference spans | ~24 k | `train` (script dataset) | cc-by-4.0 |
+| ROPES | `allenai/ropes` | background + span answers | 14 k | `plain_text/train` | cc-by-4.0 |
+| MultiSpanQA | `nc33/MultiSpanQA` | multi-span answers, discourages paraphrase | small | `train` (train/validation) | check card |
+| TriviaQA (rc) | `mandarjoshi/trivia_qa` | entities, not always spans; 34.8 GB | 914 k | `rc/train` | licence unknown — verify |
 
 ### Excluded
 
@@ -95,31 +95,47 @@ span-QA from our own pretraining corpus (disjoint from eval contexts by construc
 explicit abstention rate — this is also the only route that gives full control of the
 span-vs-paraphrase target format at scale.
 
-## 4. Paired SFT experiment
+## 4. Paired SFT experiment: two models, one data set
 
-Same base checkpoint (e.g. the v4b@40000 HF export), same hyperparameters, same token budget,
-two arms differing only in SFT data source:
+Paired means: **same SFT data, same recipe, two different base checkpoints**. The two bases are
+the ones already under comparison:
 
-| arm | SFT data |
-|---|---|
-| **ambitious** | Tier A + Tier B + synthetic span-QA generated from our pretraining corpus, decontaminated |
-| **flag** | same task selection drawn from the FLAG collection (`flag-decon-v2` trees) |
+| arm | base checkpoint | where | reference recall numbers (36900 / 300k steps) |
+|---|---|---|---|
+| **amb_v4b** | our continuing run, exported from `v4b_learned/main` | MN5 | CoQA 67.69, SQuAD v2 F1 30.85 (HasAns 60.97), SWDE 83.71, FDA 30.40 |
+| **flag-oellm-32B** | the dense 32B reference used in all comparisons | JUPITER | CoQA 81.72, SQuAD v2 F1 42.91 (HasAns 85.95), SWDE/FDA not run |
 
-Suggested slice: 1 B tokens, ≥60 % of it verbatim-span extractive QA, abstention share
-20–25 % (deliberately below SQuAD v2's 50 % so the false-abstention prior is pulled down, not
-amplified).
+Both bases are fine-tuned on the **identical** slice: 1 B tokens, ≥60 % verbatim-span extractive
+QA, abstention share 20–25 % (below SQuAD v2's 50 %, so the false-abstention prior is pulled down
+rather than amplified), decontaminated as in section 2.
+
+Operational requirements:
+
+- **Tokenizer parity first.** Both are 262 144-vocab oellm-family models, but verify the tokenizer
+  files match before fixing a token budget; otherwise compare *examples*, not tokens.
+- **Weight transfer.** The flag 32B checkpoint lives on JUPITER; either run its SFT there or copy
+  bf16 weights (~64 GB) to MN5. Decide before writing the config, because the scheduler differs.
+- **Identical recipe.** Same data order, same sequence length, same LR schedule and step count.
+  Note in the write-up that LR was not rescaled per model size — a defensible simplification whose
+  ceiling is "relative comparison only", with the upgrade trigger "if amb_v4b gains more than
+  3 pp beyond the flag arm, re-run with per-model LR sweeps".
 
 Readouts, all already in the recall suite:
 
-- **false-abstention rate on SQuAD v2 answerable questions** (baseline 14.3 %) — primary;
-- **SQuAD v2 HasAns F1** (baseline 60.97);
-- **CoQA F1/EM** (baseline 67.69 / 52.70);
-- SWDE and FDA as no-regression checks (83.71 / 30.40);
-- a copy-fidelity metric: exact-span match rate on held-out extractive QA.
+- **false-abstention rate on SQuAD v2 answerable questions** (baseline: amb 14.3 %, flag 5.8 %);
+- **SQuAD v2 HasAns F1** (amb 60.97, flag 85.95);
+- **CoQA F1/EM** (amb 67.69 / 52.70, flag 81.72 / 69.12);
+- SWDE and FDA as no-regression checks for amb (83.71 / 30.40);
+- copy-fidelity: exact-span match rate on held-out extractive QA.
 
-Prediction: HasAns F1 +5–10 pp, false abstention 14.3 % → 6–8 %, CoQA +3–5 pp, SWDE/FDA flat.
-If SWDE/FDA also move, the effect is general copy reinforcement; if not, it is specific to
-free-form QA. Either outcome identifies the mechanism.
+Interpretation is a 2×2 on the pre/post deltas:
+
+| outcome | reading |
+|---|---|
+| amb gains a lot, flag gains little | the gap was **behaviour**, now installed |
+| both gain equally | the gap is **capability**; SFT does not close it |
+| amb closes the gap on SQuAD v2 but not CoQA | copy behaviour is fixable, knowledge/precision is not |
+| amb gains but SWDE/FDA regress | the SFT slice is too narrow or too large |
 
 ## 5. Fetching
 
@@ -140,8 +156,11 @@ huggingface-cli download google-research-datasets/tydiqa --repo-type dataset --l
 None of the Tier A entries is gated. `mandarjoshi/trivia_qa` is large (34.8 GB) and has an
 unclear licence, so fetch it only if the licence is resolved.
 
-## 6. Open question
+## 6. Split policy
 
-"ambitious vs flag" is read here as *two SFT data sources, one base checkpoint*. If it instead
-means *our model versus the FLAG-trained model*, the pairing changes (two checkpoints, one data
-set) and section 4 must be rewritten.
+Use the **`train` split only** everywhere; never `validation` or `test`. Verified splits
+(datasets-server, 2026-11-19): tweet_qa, qasper, tatqa, tydiqa, hotpotqa, drop, ropes,
+MultiSpanQA and trivia_qa expose train/validation(/test); finqa has `train` only; newsqa, cuad-qa
+and quoref are script datasets, so confirm the split names after download. TyDiQA contributes
+`primary_task/train` only (the secondary task is yes/no, not spans), and HotpotQA contributes
+`distractor/train` (the `fullwiki` config needs retrieval).
