@@ -69,6 +69,7 @@ def test_build_flow_maps_sources_tasks_blocks_and_post_mods(tmp_path):
     assert any("nothink_spec: export noise without NoiseVerifyStep" in w for w in flow["warnings"])
     assert flow["meta"]["noise"]["tasks_generation"] == 1 and flow["meta"]["noise"]["tasks_export"] == 1
     assert post["revise"] == ["chat"]
+    assert flow["anneal_desc"]["G1"].startswith("Web, high quality")
     assert post["env"]["sandbox"] == ["sess_data"]
     assert post["env"]["heldout"] == ["sess_data"]
     assert {t["task"] for t in flow["tasks"]} == {"nothink_spec", "chat", "sess_data"}
@@ -93,12 +94,17 @@ def test_render_outputs_are_self_contained_and_deterministic(tmp_path):
     assert "sess_data" in html_out and "DataTaskGenerator" in html_out
     assert "task-explorer" in html_out and "Flow diagram" in html_out
     assert "Post-check" in html_out and "Plan checks" in html_out
+    # abbreviation system explained in the dashboard
+    assert "Abbreviations &amp; legend" in html_out or "Abbreviations & legend" in html_out
+    assert "General chat, no-think" in html_out and "CH_B5_tool_use" in html_out
+    assert "noise(gen)" in html_out and "ShardedJsonlSource" in html_out
     # self-contained: inline script, no external script/style assets
     assert "<script>" in html_out and "<script src" not in html_out and "<link" not in html_out
 
     md = fv.render_md(flow)
     assert "![Data generation flow](datagen_flow.svg)" in md
     assert "| block |" in md and "Post-modifications" in md
+    assert "## Abbreviations" in md and "CH_B5_tool_use" in md and "General chat, no-think" in md
 
 
 def test_target_is_capped_by_pool_size(tmp_path):

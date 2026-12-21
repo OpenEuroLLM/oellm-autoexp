@@ -44,6 +44,63 @@ _SOURCE_LABELS = {
     "IntentSource": "generated intent items (IntentSource)",
 }
 
+_SOURCE_DESCRIPTIONS = {
+    "ShardedJsonlSource": "Pre-sharded JSONL item pools: one file per task part (e.g. S00.jsonl) under "
+                          "_items_cool2t/<pool>/; target is capped by the pool size.",
+    "FacetSource": "Items synthesized on the fly from the session-facet taxonomy (persona x topic x language x ...); "
+                   "no pool file.",
+    "IntentSource": "Items synthesized on the fly from the intent taxonomy (kind, gap, risk, language, ...).",
+}
+
+_ANNEAL_DESCRIPTIONS = {
+    "CH": "Synthetic chat / agentic group of the single-phase anneal; its subgroups CH_<block> glob "
+          "chat_sft_v1/<block>/ in anneal_groups_v1.yaml.",
+    "G1": "Web, high quality (English)",
+    "G2": "Math (+ G2e English worked solutions)",
+    "G3": "Code",
+    "G4": "Reasoning / SFT-shaped (agent and reasoning SFT sets, mixture-vitae instruct, Nemotron specialized)",
+    "G5": "Reading comprehension + calibrated abstention (all new data; 0% in the base mix, extras only)",
+    "G6": "Multilingual (flag-ml)",
+    "G7": "Long documents (>= 32k tokens) + synthetic long-context tasks (0% in the base mix, extras only)",
+}
+
+_TAG_DESCRIPTIONS = {
+    "spec": "Prompt written by the teacher from a spec item (persona x task x topic x style x language).",
+    "doc": "Document-grounded spec task (a passage is attached; meta.doc_seed keeps attribution).",
+    "sessfam": "Teacher-designed session family (sandboxed multi-turn tool session).",
+    "explore": "Context-gathering explore session in a large workspace or document library.",
+    "if_turns": "Multi-turn instructions inside tool sessions (sessfam/ifturns.py).",
+    "intent": "Questioning the user's intent (clarify / warn / calibrated not-asking).",
+    "w2rclt": "Wave-2 RC, long-context, real tables and extra sessions.",
+    "seed_only": "Prompts from licence-blocked sets used only as seeds (regenerated).",
+    "no_noise": "Explicitly clean task (no typo noise on user turns).",
+}
+
+_NOISE_GLOSSARY = [
+    ("noise(gen) / generation", "Generation-time typo noise (task user_noise): the teacher answers a noised user turn; "
+                                "meta.user_noise keeps clean/sent."),
+    ("noise(export) / export", "Export-time typo noise (NoiseStep): rows are generated clean and user turns are "
+                               "noised afterwards; protected spans stay byte-identical."),
+    ("noise-verify", "Deterministic NoiseVerifyStep: checks stage/severity/ops, clean/sent vs the messages and "
+                     "protected spans."),
+    ("noise-misread", "Optional MisreadCheckStep: cross-family judge flags semantic misreads of noised turns."),
+    ("revise", "ReviseStep: cross-family critique + teacher revision of failed no-think answers."),
+    ("verify", "VerifyStep: task-specific verifier checks (e.g. pushback hold)."),
+    ("severity: light / medium / heavy", "Noise intensity mix (default 0.6 / 0.3 / 0.1); the share is the fraction "
+                                         "of conversations that get noise."),
+]
+
+_SHORTHAND_GLOSSARY = [
+    ("mtif", "Multi-turn instruction following (SpecGenerator mode=mtif / MtifGenerator)."),
+    ("rc", "Reading comprehension (span QA, answerable / unanswerable calibration)."),
+    ("if", "Instruction following."),
+    ("sft", "Supervised fine-tuning; G4 includes SFT-shaped reasoning/agent sets and masked ChatML views."),
+    ("fc", "Function calling."),
+    ("env / pi", "Templated tool-environment sessions / Pi coding-agent sessions."),
+    ("think / no_think", "Teacher generation with reasoning on / off; levels use thinking_level medium / high."),
+    ("CH_*", "Subgroups of CH in anneal_groups_v1.yaml, one per chat block directory."),
+]
+
 
 def _class_name(obj: Any) -> str:
     return str(getattr(obj, "class_name", None) or type(obj).__name__)
@@ -97,6 +154,7 @@ def _profile_volume(profile: Mapping[str, Any] | None, tried: int) -> tuple[floa
 
 def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = None,
                ledger: Mapping[str, Any] | None = None, anneal_shares: Mapping[str, float] | None = None,
+               anneal_desc: Mapping[str, str] | None = None,
                plan_path: str = "", generated: str | None = None,
                pool_items: Mapping[str, int] | None = None) -> dict:
     """Build the provenance graph of ``plan``.
@@ -105,6 +163,7 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
     ``mix_overview`` task profiles) used for volume estimates and trace-type / mode ratios.
     ``ledger``: optional ``needed_unique_B`` / ``ch_sampled_B`` mapping (the CH ledger) for coverage ratios.
     ``anneal_shares``: optional anneal group shares (e.g. ``{"CH": 0.10, "G1": 0.25, ...}``) for the rightmost bars.
+    ``anneal_desc``: optional group descriptions (from ``anneal_groups_v1.yaml``) for the dashboard glossary.
     """
     profiles = profiles or {}
     tasks_out: list[dict] = []
@@ -276,6 +335,7 @@ def build_flow(plan: Any, *, profiles: Mapping[str, Mapping[str, Any]] | None = 
         "post_mods": post,
         "ratios": {"trace_type": trace_types, "mode": modes},
         "anneal": anneal,
+        "anneal_desc": {**_ANNEAL_DESCRIPTIONS, **(dict(anneal_desc or {}))},
         "ledger": dict(ledger or {}),
         "warnings": warnings,
     }
@@ -596,8 +656,60 @@ th { color:var(--mut); font-weight:600; font-size:11px; text-transform:uppercase
 tr:hover td { background:var(--card2); }
 .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:baseline; }
 footer { color:var(--mut); font-size:11px; margin-top:24px; }
+.gloss-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(330px,1fr)); gap:14px; margin-top:10px; }
+.gloss-group { border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:var(--card2); }
+dl.kv { margin:0; display:grid; grid-template-columns:max-content 1fr; gap:4px 10px; font-size:12px; }
+dl.kv dt { font-weight:600; }
+dl.kv dt code { background:transparent; padding:0; font-size:11.5px; }
+dl.kv dd { margin:0; color:var(--mut); }
 @media print { .controls { display:none; } details.card { break-inside:avoid; } }
 """
+
+
+def _glossary_sections(flow: Mapping[str, Any]) -> dict:
+    """Structured glossary of every abbreviation used in the dashboard (blocks, groups, tags, sources, steps)."""
+    ad = dict(_ANNEAL_DESCRIPTIONS)
+    ad.update(flow.get("anneal_desc") or {})
+    anneal_rows = [(k, ad.get(k, "")) for k in (["CH"] + sorted(k for k in ad if k != "CH"))]
+    def _block_key(name: str) -> tuple[int, str]:
+        digits = name[1:].split("_", 1)[0]
+        return (int(digits) if digits.isdigit() else 999, name)
+
+    block_rows = []
+    for name in sorted(_blocks.BLOCKS, key=_block_key):
+        b = _blocks.BLOCKS[name]
+        meta = []
+        if b.group:
+            meta.append(f"group {b.group}")
+        if b.evals:
+            meta.append("evals: " + ", ".join(b.evals))
+        if b.proposed:
+            meta.append("proposed")
+        detail = (b.description or "") + (f" ({'; '.join(meta)})" if meta else "")
+        block_rows.append((name, detail))
+    tags = sorted({tag for t in flow.get("tasks") or [] for tag in (t.get("tags") or [])})
+    tag_rows = [(tag, _TAG_DESCRIPTIONS.get(tag, "custom task filter tag")) for tag in tags]
+    sources = sorted({t.get("source_class") for t in flow.get("tasks") or [] if t.get("source_class")})
+    source_rows = [(src, _SOURCE_DESCRIPTIONS.get(src, "")) for src in sources]
+    return {"anneal": anneal_rows, "blocks": block_rows, "tags": tag_rows, "sources": source_rows,
+            "noise": _NOISE_GLOSSARY, "shorthands": _SHORTHAND_GLOSSARY}
+
+
+def _glossary_html(flow: Mapping[str, Any]) -> str:
+    g = _glossary_sections(flow)
+
+    def dl(rows: list[tuple[str, str]]) -> str:
+        return "<dl class='kv'>" + "".join(
+            f"<dt><code>{_esc(k)}</code></dt><dd>{_esc(v)}</dd>" for k, v in rows) + "</dl>"
+
+    groups = [("Anneal groups", g["anneal"]), ("Chat blocks", g["blocks"]), ("Task tags", g["tags"]),
+              ("Item sources", g["sources"]), ("Noise & post-checks", g["noise"]),
+              ("Other shorthands", g["shorthands"])]
+    return ("<details class='section card' id='glossary' open><summary><h2>Abbreviations & legend</h2>"
+            "<small>how to read every code in the diagram and tables</small></summary>"
+            "<div class='gloss-grid'>" +
+            "".join(f"<div class='gloss-group'><h3>{_esc(title)}</h3>{dl(rows)}</div>" for title, rows in groups) +
+            "</div></details>")
 
 
 def _donut_svg(items: list[tuple[str, float, str]], size: int = 150) -> str:
@@ -800,6 +912,7 @@ def render_html(flow: Mapping[str, Any]) -> str:
         "<p style='color:var(--mut);font-size:12px;margin:4px 0 8px'>Ribbon widths = estimated kept tokens "
         "(or target items when no volume profile exists). Left: top item pools; middle: chat blocks; right: anneal groups.</p>",
         svg, "</div></div>",
+        _glossary_html(flow),
         "<div class='section card'><h2>Blocks: share vs ledger need</h2>",
         "<p style='color:var(--mut);font-size:12px;margin:4px 0 8px'>Upper bar = share of kept tokens; lower bar = "
         "coverage of the ledger's unique-token need (marker = 1.0×).</p>",
@@ -882,6 +995,12 @@ def render_md(flow: Mapping[str, Any]) -> str:
             f"docs {len(env.get('docs', []))} · fc/IF {len(env.get('fc', []))} · "
             f"web {len(env.get('web', []))} · repair {len(env.get('repair', []))}",
             f"- export pipeline: {' → '.join(meta['export_steps'])}"]
+    g = _glossary_sections(flow)
+    out += ["", "## Abbreviations", ""]
+    for title, key in (("Anneal groups", "anneal"), ("Chat blocks", "blocks"), ("Task tags", "tags"),
+                       ("Item sources", "sources"), ("Noise & post-checks", "noise"),
+                       ("Other shorthands", "shorthands")):
+        out += [f"**{title}**"] + [f"- `{k}`: {v}" for k, v in g[key]] + [""]
     if flow.get("warnings"):
         out += ["", "## Plan checks", ""] + [f"- {w}" for w in flow["warnings"]]
     out.append("")

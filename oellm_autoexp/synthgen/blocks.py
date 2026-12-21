@@ -28,20 +28,31 @@ class Block:
     group: str                    # CH_<...> group of anneal_groups_v1.yaml
     evals: tuple[str, ...] = ()   # the eval rows that gate it
     proposed: bool = False        # no mix group yet (a decision is pending)
+    description: str = ""         # one-line meaning (dashboard glossary / docs)
 
 
 BLOCKS: dict[str, Block] = {
-    "B1_general": Block("B1_general", "CH_B1_general_chat", ("IFEval", "MT-Bench-style judge")),
-    "B2_reasoning": Block("B2_reasoning", "CH_B2_reasoning_traces", ("AIME24", "MATH500", "GPQA")),
-    "B3_if": Block("B3_if", "CH_B3_instruction_following", ("IFEval", "IFBench", "Multi-IF T3")),
-    "B4_rc": Block("B4_rc", "CH_B4_rc_abstention", ("SQuAD v2", "CoQA", "SimpleQA-style pair")),
-    "B5_tools": Block("B5_tools", "CH_B5_tool_use", ("BFCL", "tau2-bench")),
-    "B6_multilingual": Block("B6_multilingual", "CH_B6_multilingual", ("MGSM", "Belebele", "Global-MMLU")),
-    "B7_long": Block("B7_long", "CH_B7_long_context", ("RULER 32k/64k", "LongBench v2")),
-    "B8_safety": Block("B8_safety", "CH_B8_safety", ("XSTest", "HarmBench subset")),
+    "B1_general": Block("B1_general", "CH_B1_general_chat", ("IFEval", "MT-Bench-style judge"),
+                        description="General chat, no-think chat, identity and intent clarification"),
+    "B2_reasoning": Block("B2_reasoning", "CH_B2_reasoning_traces", ("AIME24", "MATH500", "GPQA"),
+                          description="Reasoning levels, math/code problem seeds and think regeneration"),
+    "B3_if": Block("B3_if", "CH_B3_instruction_following", ("IFEval", "IFBench", "Multi-IF T3"),
+                   description="Instruction following: single-turn and multi-turn, human/spec/doc-grounded"),
+    "B4_rc": Block("B4_rc", "CH_B4_rc_abstention", ("SQuAD v2", "CoQA", "SimpleQA-style pair"),
+                   description="Reading comprehension with calibrated unanswerable questions"),
+    "B5_tools": Block("B5_tools", "CH_B5_tool_use", ("BFCL", "tau2-bench"),
+                      description="Agentic tool sessions, function calling, intent sessions and exploration"),
+    "B6_multilingual": Block("B6_multilingual", "CH_B6_multilingual", ("MGSM", "Belebele", "Global-MMLU"),
+                             description="Multilingual / bridge prompts in 24 EU languages"),
+    "B7_long": Block("B7_long", "CH_B7_long_context", ("RULER 32k/64k", "LongBench v2"),
+                     description="Long-context QA, long documents and related-document bundles"),
+    "B8_safety": Block("B8_safety", "CH_B8_safety", ("XSTest", "HarmBench subset"),
+                       description="Edgy-but-benign compliance, harmful refusal and safety regeneration"),
     # new categories (synthgen_unification.md §5); separate blocks keep the micro-anneal arms interpretable (§9.1)
-    "B9_behaviour": Block("B9_behaviour", "CH_B9_behaviour", ("sycophancy bench", "XSTest"), proposed=True),
-    "B10_world": Block("B10_world", "CH_B10_world", ("held-out fs / net / doc-state splits",), proposed=True),
+    "B9_behaviour": Block("B9_behaviour", "CH_B9_behaviour", ("sycophancy bench", "XSTest"), proposed=True,
+                          description="Sycophancy pushback and premise challenge (proposed block)"),
+    "B10_world": Block("B10_world", "CH_B10_world", ("held-out fs / net / doc-state splits",), proposed=True,
+                       description="Held-out filesystem / network / document-state worlds (proposed block)"),
 }
 
 

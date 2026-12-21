@@ -86,6 +86,62 @@ Trace types: single-turn chat, multi-turn chat, agentic sessions (data_task, syn
 explore_*, web_task, env templated, pi templated, IF-turn variants, intent), safety, behaviour, reasoning levels,
 long-context QA, tool calling (single), problem seeds.
 
+## Abbreviation system (glossary)
+
+The dashboard renders the same glossary automatically from `oellm_autoexp/synthgen/blocks.py` (block descriptions,
+`CH_*` groups, gate evals) and `config/posttrain/anneal_groups_v1.yaml` (anneal group descriptions). Short version:
+
+**Anneal groups** (`config/posttrain/anneal_groups_v1.yaml`)
+
+| code | meaning |
+|---|---|
+| `CH` | synthetic chat / agentic group of the single-phase anneal; one `CH_<block>` subgroup per chat block directory; `default_shares: {CH: 0.10}` is the prior share |
+| `G1` | web, high quality (English) |
+| `G2` | math (plus `G2e` English worked solutions) |
+| `G3` | code |
+| `G4` | reasoning / SFT-shaped sets (agent / reasoning SFT, mixture-vitae instruct, Nemotron specialized) |
+| `G5` | reading comprehension + calibrated abstention (all new data; extras only, 0 % base) |
+| `G6` | multilingual (flag-ml) |
+| `G7` | long documents >= 32k tokens + synthetic long-context tasks (extras only, 0 % base) |
+
+**Chat blocks** (`blocks.py`; `CH_<...>` = the anneal group of the block)
+
+| code | meaning | anneal subgroup | gate evals |
+|---|---|---|---|
+| `B1_general` | general chat, no-think chat, identity, intent clarification | `CH_B1_general_chat` | IFEval, MT-Bench-style judge |
+| `B2_reasoning` | reasoning levels, math/code problem seeds, think regeneration | `CH_B2_reasoning_traces` | AIME24, MATH500, GPQA |
+| `B3_if` | instruction following: single- and multi-turn, human/spec/doc-grounded | `CH_B3_instruction_following` | IFEval, IFBench, Multi-IF T3 |
+| `B4_rc` | reading comprehension with calibrated unanswerable questions | `CH_B4_rc_abstention` | SQuAD v2, CoQA, SimpleQA-style pair |
+| `B5_tools` | agentic tool sessions, function calling, intent sessions, exploration | `CH_B5_tool_use` | BFCL, tau2-bench |
+| `B6_multilingual` | multilingual / bridge prompts in 24 EU languages | `CH_B6_multilingual` | MGSM, Belebele, Global-MMLU |
+| `B7_long` | long-context QA, long documents, related-document bundles | `CH_B7_long_context` | RULER 32k/64k, LongBench v2 |
+| `B8_safety` | edgy-but-benign compliance, harmful refusal, safety regeneration | `CH_B8_safety` | XSTest, HarmBench subset |
+| `B9_behaviour` | sycophancy pushback and premise challenge (proposed) | `CH_B9_behaviour` | sycophancy bench, XSTest |
+| `B10_world` | held-out filesystem / network / document-state worlds (proposed) | `CH_B10_world` | held-out fs/net/doc-state splits |
+
+**Task tags** (on plan tasks; `exclude_tags` can drop them): `spec` = teacher-written prompt from a spec item
+(persona x task x topic x style x language); `doc` = document-grounded spec task (passage attached; `meta.doc_seed`);
+`sessfam` = teacher-designed session family; `explore` = context-gathering session in a large workspace/library;
+`if_turns` = multi-turn instructions inside tool sessions; `intent` = questioning the user's intent; `w2rclt` = wave-2
+RC/long-context/real tables/extra sessions; `seed_only` = prompts from licence-blocked sets used as seeds only;
+`no_noise` = explicitly clean task.
+
+**Noise and post-checks:** `generation` / `noise(gen)` = generation-time typo noise (`task.user_noise`; teacher sees
+the noised turn); `export` / `noise(export)` = export-time noise (`NoiseStep`, clean generation then user turns noised
+with protected spans); `noise-verify` = deterministic `NoiseVerifyStep` post-check; `noise-misread` = optional
+cross-family `MisreadCheckStep`; `revise` = `ReviseStep` critique + rewrite; `verify` = `VerifyStep` task checks;
+`share` = fraction of conversations noised; severity mix `light / medium / heavy` = 0.6 / 0.3 / 0.1.
+
+**Item sources:** `ShardedJsonlSource` = pre-sharded item pools (`_items_cool2t/<pool>/Sxx.jsonl`); `FacetSource` =
+items synthesized on the fly from the session-facet taxonomy; `IntentSource` = items synthesized on the fly from the
+intent taxonomy.
+
+**Other shorthands / task prefixes:** `mtif` = multi-turn instruction following; `rc` = reading comprehension;
+`if` = instruction following; `sft` = supervised fine-tuning (G4 / masked views); `fc` = function calling;
+`env` / `pi` = templated tool-environment / Pi coding-agent sessions; `sess_*` = session-family tool sessions;
+`tool_*` = single tool traces; `prob_*` = RL problem synthesis; `regen_*` = regenerated seed prompts;
+`_doc` = document-grounded variant; `_spec` = teacher-written spec prompts; `no_think` = thinking off.
+
 ## Post-modifications
 
 - **Typo noise on user turns** (`mt_noise_intent.md` §2): one `_vars.noise` config block (share 0.3; severity

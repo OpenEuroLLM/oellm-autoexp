@@ -68,6 +68,20 @@ def _load_mix(path: str | Path | None) -> tuple[dict, dict, dict]:
     return profiles, ledger, pool_items
 
 
+def _anneal_descriptions(path: str | Path | None) -> dict[str, str]:
+    """Group descriptions from the anneal-groups config (groups.<G>.desc), for the dashboard glossary."""
+    if not path or not Path(path).exists():
+        return {}
+    data = yaml.safe_load(Path(path).read_text()) or {}
+    out = {}
+    for g, cfg in (data.get("groups") or {}).items():
+        if str(g) == "CH":       # config desc is long; the dashboard keeps its short CH summary
+            continue
+        if isinstance(cfg, dict) and cfg.get("desc"):
+            out[str(g)] = str(cfg["desc"])
+    return out
+
+
 def _anneal_shares(path: str | Path | None) -> dict:
     """CH share (and the base group shares) from the anneal-groups config."""
     if not path or not Path(path).exists():
@@ -95,6 +109,7 @@ def main(argv=None) -> int:
     plan = sp.load_plan(a.plan)
     profiles, ledger, pool_items = ({}, {}, {}) if a.no_volumes else _load_mix(a.mix)
     flow = flowviz.build_flow(plan, profiles=profiles, ledger=ledger, anneal_shares=_anneal_shares(a.anneal),
+                              anneal_desc=_anneal_descriptions(a.anneal),
                               plan_path=str(a.plan), pool_items=pool_items)
     out = Path(a.out)
     out.parent.mkdir(parents=True, exist_ok=True)
