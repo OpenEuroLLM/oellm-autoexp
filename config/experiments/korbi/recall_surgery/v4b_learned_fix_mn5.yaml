@@ -45,6 +45,9 @@ backend:
     # cudaErrorIllegalAddress leaves no core dump (p264.2152 had all three).
     CUDA_ENABLE_COREDUMP_ON_EXCEPTION: "1"
     CUDA_ENABLE_LIGHTWEIGHT_COREDUMP: "1"
+    # Show progress while a core dump is written: a 56 GB dump takes minutes, and without this
+    # the log stays silent and looks like a hang (2026-11-26, user).
+    CUDA_COREDUMP_SHOW_PROGRESS: "1"
     CUDA_COREDUMP_FILE: /gpfs/scratch/ehpc533/hybrid_nucleus/production/kvshare_k_fresh35900_20261116/runs/v4b_learned/main/coredumps/core_%h_%p.nvcu
   megatron:
     # no gloo process groups: 33 s of the 78 s Megatron init at 1024 ranks

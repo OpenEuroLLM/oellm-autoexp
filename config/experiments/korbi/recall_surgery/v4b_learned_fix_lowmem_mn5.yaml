@@ -20,6 +20,14 @@ defaults:
 
 backend:
   megatron:
+    # Gradient precision: fp32 for EVERYTHING, explicitly (2026-11-25).
+    # Why: the bf16 expert-gradient reduce-scatter (v4b_learned_fix_bf16rs_mn5) aborts at
+    # "AssertionError: MoonEP experts need fp32 main grads" (moonep.py:614 asserts
+    # g.dtype == torch.float32 on the expert main grad), so bf16 comm grads and MoonEP cannot be
+    # combined without changing MoonEP's backward. Set explicitly rather than relying on 'auto'.
+    megatron_fsdp_grad_comm_dtype: fp32
+    megatron_fsdp_grad_comm_dtype_experts_only: false
+    megatron_fsdp_main_grads_dtype: fp32
     # Release host RAM before every checkpoint save and before validation (gc.collect + malloc_trim,
     # megatron/training/host_gc.py). CLI flags, not env vars: --cleanenv plus --env worked for the
     # env var, but a flag cannot be lost in the container's environment at all.
