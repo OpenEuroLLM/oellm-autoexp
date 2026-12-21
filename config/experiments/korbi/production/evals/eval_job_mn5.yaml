@@ -33,7 +33,21 @@ job:
     pool_use_excluded_nodes: false
 
 slurm:
+  # --overlap is REQUIRED for an eval step: the pool's supervisor already holds the host's
+  # allocation, so a plain `srun --nodelist=<node>` is refused with "step creation temporarily
+  # disabled, retrying (Requested nodes are busy)" and retries until the run times out -- the
+  # 2026-12-01 host014 failures (36/36 runs, no worker output, 0 rows). Training steps carry
+  # --overlap --gres=gpu:4 and never hit this; the eval job carried neither. Trailing space is
+  # part of the value: templates/base.sbatch concatenates {srun_opts} directly with 'bash'.
+  srun_opts: "--overlap --gres=gpu:4 --mem=0 "
   sbatch:
     time: "12:00:00"
     qos: acc_xehpc
     account: cns144
+    # 16, not the cluster default 160 (config/slurm/marenostrum.yaml). An eval step is a nested
+    # srun inside the pool supervisor's batch step; with a 160-CPU parent, a single-node
+    # --overlap eval step dies with "Engine core initialization failed. Failed core proc(s): {}"
+    # (empty list = killed, not an exception), while the identical step under a 1-CPU parent
+    # starts vLLM normally. 16 CPUs serve 4 DP workers (OMP_NUM_THREADS=16). Training keeps 160:
+    # only this job config changes.
+    cpus_per_task: 16
