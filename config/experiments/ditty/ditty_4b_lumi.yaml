@@ -62,7 +62,7 @@ container:
       "/scratch/",
       "/flash/",
       # Read-only image of the pinned Megatron-LM, built by build_megatron_sqsh.sh; rebuild after every bump.
-      "/flash/project_462001516/ditty/megatron-8f23f3ae.sqsh:/opt/megatron:image-src=/",
+      "/flash/project_462001516/ditty/megatron-2944dc54.sqsh:/opt/megatron:image-src=/",
     ]
 
 backend:
