@@ -53,31 +53,35 @@ job:
         reason: Continue Ditty training after time limit
 
 container:
+  # A list here replaces the whole bind list from config/container/lumi.yaml, so repeat its entries.
   bind:
     [
+      "/boot/",
+      "/pfs/",
+      "${oc.env:PWD}",
+      "/scratch/",
+      "/flash/",
       "${oc.env:PWD}/sqfs/megatron.sqsh:/opt/megatron:image-src=/",
     ]
 
 backend:
   launcher_script: /opt/megatron/pretrain_gpt.py
-    env:
-      PYTHONPATH: "/opt/megatron:."
-      TOKENIZERS_PARALLELISM: "false"
-      HF_HUB_OFFLINE: "1"
-      TRITON_HOME: /tmp/triton_cache
+  env:
+    PYTHONPATH: "/opt/megatron:."
+    TOKENIZERS_PARALLELISM: "false"
+    HF_HUB_OFFLINE: "1"
+    TRITON_HOME: /tmp/triton_cache
   megatron:
     # Supply the chosen peak LR before the production run.
     lr: null # TODO
-    save: ${job.base_output_dir}/checkpoints
-    load: ${.save}
     exit_signal_handler: true
     exit_duration_in_mins: 2760
     wandb_exp_name: ${job.name}
-	add_bias_linear: false,
+    add_bias_linear: false
     gradient_accumulation_fusion: false
-	masked_softmax_fusion: false
+    masked_softmax_fusion: false
 
-	use_distributed_optimizer: true
+    use_distributed_optimizer: true
     overlap_grad_reduce: true
     overlap_param_gather: true
     cross_entropy_loss_fusion: true
@@ -89,23 +93,23 @@ backend:
     # 1999.51171875 iter
     non_persistent_save_interval: 2000
     non_persistent_ckpt_type: global
-    non_persistent_global_cpkt_dir: /flash/project_462001516/ditty/ckpt
+    non_persistent_global_ckpt_dir: /flash/project_462001516/ditty/ckpt
     #
     save_interval: 8000
     save: /scratch/project_462001516/ditty/ckpt
-    load: :{.non_persistent_global_checkpoint_dir}
-    
+    # Load from the permanent folder: Megatron itself resumes from the rolling checkpoint when it is newer.
+    load: ${.save}
 
 slurm:
   env:
-	NCCL_TUNER_PLUGIN: "/scratch/project_465002530/users/amoisala/rccl-tuner/librccl-tuner.so"
-	MASTER_PORT: "9999"
-	TOKENIZERS_PARALLELISM: "false"
-	HF_HUB_OFFLINE: "1"
-	TRITON_HOME: /tmp/triton_cache
-	PYTORCH_HIP_ALLOC_CONF: "expandable_segments:True"NCCL_TUNER_PLUGIN: "/scratch/project_465002530/users/amoisala/rccl-tuner/librccl-tuner.so"
-	# no tuned TE HIP RMSNorm kernel for hidden 2560; Triton: 69.6 -> 70.2 TFLOP/s/GCD
-	NVTE_USE_RMSNORM_TRITON: "1"
+    NCCL_TUNER_PLUGIN: "/scratch/project_465002530/users/amoisala/rccl-tuner/librccl-tuner.so"
+    MASTER_PORT: "9999"
+    TOKENIZERS_PARALLELISM: "false"
+    HF_HUB_OFFLINE: "1"
+    TRITON_HOME: /tmp/triton_cache
+    PYTORCH_HIP_ALLOC_CONF: "expandable_segments:True"
+    # no tuned TE HIP RMSNorm kernel for hidden 2560; Triton: 69.6 -> 70.2 TFLOP/s/GCD
+    NVTE_USE_RMSNORM_TRITON: "1"
   srun_opts: "--label --cpu-bind=mask_cpu:0xfe000000000000,0xfe00000000000000,0xfe0000,0xfe000000,0xfe,0xfe00,0xfe00000000,0xfe0000000000"
   sbatch:
     nodes: 256

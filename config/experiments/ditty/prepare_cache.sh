@@ -22,7 +22,7 @@ SEQ_LENGTH=4096
 GLOBAL_BATCH_SIZE=4096
 MICRO_BATCH_SIZE=1
 MODEL_PARAMS="4k"
-DATA_CACHE_PATH="/flash/project_462001516/ditty/cache/ditty_${MODEL_PARAMS}_GBS${GLOBAL_BATCH_SIZE}_test"
+DATA_CACHE_PATH="/flash/project_462001516/ditty/cache"  # same folder as data_cache_path in config/backend/megatron/ditty/data/
 
 TRAIN_TOKENS=$((SEQ_LENGTH * GLOBAL_BATCH_SIZE * 15))
 # TRAIN_TOKENS=15000000000000 # 15 TT

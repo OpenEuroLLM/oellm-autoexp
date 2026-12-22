@@ -29,6 +29,9 @@ backend:
     train_iters: 15
     lr_warmup_iters: 1
     save_interval: 15
+    # Own folders: never write into the production checkpoint folders set in ditty_4b_lumi.yaml.
+    save: ${job.base_output_dir}/checkpoints
+    non_persistent_global_ckpt_dir: ${job.base_output_dir}/checkpoints_rolling
     load: null
     eval_interval: 1001
     eval_iters: 1
@@ -36,7 +39,6 @@ backend:
     exit_duration_in_mins: null
     # tensor_model_parallel_size: 2
     sequence_parallel: true
-    data_cache_path: /flash/project_462001516/ditty/cache/ditty_${MODEL_PARAMS}_GBS${GLOBAL_BATCH_SIZE}_test
 
 slurm:
   sbatch:

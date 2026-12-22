@@ -5,7 +5,9 @@ split: '998,2,0'
 
 # Data paths
 data_args_path: /scratch/project_465002530/users/vitiugin/datamix/flag-mix-decont-lumi.txt
-data_cache_path: /flash/project_462001516/users/${oc.env:USER}/cache/MEGATRON_262k_sonata/
+# Shared by the whole team: Megatron names cache files by a hash of the dataset settings,
+# so caches for different sequence lengths or batch sizes do not clash.
+data_cache_path: /flash/project_462001516/ditty/cache
 
 # Tokenizer
 tokenizer_type: HuggingFaceTokenizer
