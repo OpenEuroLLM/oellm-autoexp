@@ -89,6 +89,15 @@ save_extra_steps:
   - 1024
   - "${oc.eval:'${backend.megatron.train_iters} - ${backend.megatron.lr_wsd_decay_iters}'}"
 
+# Rolling checkpoint for crash recovery, as on 32B: only the newest is kept, in its own folder.
+# On restart Megatron resumes from whichever is newer, this or the last permanent checkpoint.
+non_persistent_ckpt_type: global
+non_persistent_global_ckpt_dir: ${job.base_output_dir}/checkpoints_rolling
+non_persistent_save_interval: 250
+async_save: true  # write checkpoints in the background (torch_dist only)
+use_persistent_ckpt_worker: true  # required: without it Megatron silently turns async_save off
+async_strategy: mcore  # default nvrx needs nvidia-resiliency-ext, which the LUMI container lacks
+
 eval_interval: 2000
 eval_iters: 100
 
@@ -96,7 +105,7 @@ tensorboard_dir: ${job.base_output_dir}/tensorboard
 log_interval: 1
 log_throughput: true
 log_progress: true
-tensorboard_queue_size: 1000    # What does this even do?
+tensorboard_queue_size: 1000    # Megatron default; TensorBoard events are buffered and written to disk periodically
 
 # Commented these out untill we decide on a shared wandb project - Ville
 #wandb_project: multilingual-prediction
