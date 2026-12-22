@@ -9,10 +9,15 @@ data_args_path: /flash/project_462001516/ditty/flag-mix-decont-lumi.txt
 # Shared by the whole team: Megatron names cache files by a hash of the dataset settings,
 # so caches for different sequence lengths or batch sizes do not clash.
 data_cache_path: /flash/project_462001516/ditty/cache
+# use prebuilt cache
+dataloader_fast_cache_load: true
+dataloader_defer_npy_index_mmap: true
+per_dataset_sequences_path: /flash/project_462001516/ditty/ditty-sequences.json
 
 # Tokenizer
 tokenizer_type: HuggingFaceTokenizer
 tokenizer_model: /scratch/project_465002530/cache/huggingface/hub/models--openeurollm--tokenizer-256k/snapshots/c4e908629f1355e327acfb54ac262e28211060a6  # Hash is the same as main revision (branch) from openeurollm/tokenizer-256k as of 17.12.2026
+
 
 seq_length: 4096
 dataloader_type: single

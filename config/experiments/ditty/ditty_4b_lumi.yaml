@@ -73,8 +73,7 @@ backend:
     HF_HUB_OFFLINE: "1"
     TRITON_HOME: /tmp/triton_cache
   megatron:
-    # Supply the chosen peak LR before the production run.
-    lr: null # TODO
+    lr: 0.000142 #1.42e-4 from https://github.com/OpenEuroLLM/Taskboard/issues/473#issuecomment-7840039275
     exit_signal_handler: true
     exit_duration_in_mins: 2760
     wandb_project: ditty_4b_dense
@@ -90,6 +89,7 @@ backend:
     manual_gc: true
     manual_gc_interval: 50
     distributed_timeout_minutes: 30
+
     # @256 nodes, 4k gbs: 2275 tok/s/GCD -> 2275 tok/s/GCD * 256 * 8 =  4659200 tok/s; tok/iter = 4096 * 4096 = 16777216 tok/iter; ckpt every 2 * 3600s
     # 1999.51171875 iter
     non_persistent_save_interval: 2000
