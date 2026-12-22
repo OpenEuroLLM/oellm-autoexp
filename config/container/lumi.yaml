@@ -1,5 +1,7 @@
 class_name: Container
-image: /flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64.sif
+# Patched copy of MegatronTrainingLumi_x86_64.sif with the FlashAttention CK bf16 rounding fix
+# (ROCm/rocm-libraries#9516). Go back to the official image once it ships the fix.
+image: /flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64_fa9516.sif
 runtime: singularity
 bind:
   [

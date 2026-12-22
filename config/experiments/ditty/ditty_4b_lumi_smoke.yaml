@@ -46,4 +46,4 @@ slurm:
     signal: null
 
 container:
-  image: /flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64.sif
+  image: /flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64_fa9516.sif
