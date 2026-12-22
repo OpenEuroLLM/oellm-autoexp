@@ -53,7 +53,7 @@ job:
         reason: Continue Ditty training after time limit
 
 container:
-  bing:
+  bind:
     [
       "${oc.env:PWD}/sqfs/megatron.sqsh:/opt/megatron:image-src=/",
     ]
@@ -67,14 +67,36 @@ backend:
       TRITON_HOME: /tmp/triton_cache
   megatron:
     # Supply the chosen peak LR before the production run.
-    lr: null
+    lr: null # TODO
     save: ${job.base_output_dir}/checkpoints
     load: ${.save}
     exit_signal_handler: true
     exit_duration_in_mins: 2760
     wandb_exp_name: ${job.name}
+	add_bias_linear: false,
+    gradient_accumulation_fusion: false
+	masked_softmax_fusion: false
+
+	use_distributed_optimizer: true
+    overlap_grad_reduce: true
+    overlap_param_gather: true
+    cross_entropy_loss_fusion: true
+    cross_entropy_fusion_impl: native
+    manual_gc: true
+    manual_gc_interval: 50
+    distributed_timeout_minutes: 30
 
 slurm:
+  env:
+	NCCL_TUNER_PLUGIN: "/scratch/project_465002530/users/amoisala/rccl-tuner/librccl-tuner.so"
+	MASTER_PORT: "9999"
+	TOKENIZERS_PARALLELISM: "false"
+	HF_HUB_OFFLINE: "1"
+	TRITON_HOME: /tmp/triton_cache
+	PYTORCH_HIP_ALLOC_CONF: "expandable_segments:True"NCCL_TUNER_PLUGIN: "/scratch/project_465002530/users/amoisala/rccl-tuner/librccl-tuner.so"
+	# no tuned TE HIP RMSNorm kernel for hidden 2560; Triton: 69.6 -> 70.2 TFLOP/s/GCD
+	NVTE_USE_RMSNORM_TRITON: "1"
+  srun_opts: "--label --cpu-bind=mask_cpu:0xfe000000000000,0xfe00000000000000,0xfe0000,0xfe000000,0xfe,0xfe00,0xfe00000000,0xfe0000000000"
   sbatch:
     nodes: 256
     partition: standard-g
