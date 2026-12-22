@@ -83,8 +83,6 @@ backend:
     masked_softmax_fusion: false
 
     use_distributed_optimizer: true
-    overlap_grad_reduce: true
-    overlap_param_gather: true
     cross_entropy_loss_fusion: true
     cross_entropy_fusion_impl: native
     manual_gc: true
