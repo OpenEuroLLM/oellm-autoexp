@@ -17,6 +17,7 @@ swiglu: true
 attention_softmax_in_fp32: false
 add_bias_linear: false
 use_flash_attn: true
+attention_backend: flash  # explicit: with auto, TE silently falls back to unfused if flash-attn is missing (32B lesson, commit cfe21f82)
 
 # FUSED KERNELS
 masked_softmax_fusion: false
@@ -45,6 +46,9 @@ distributed_timeout_minutes: 30     # TODO: Tune this
 
 micro_batch_size: 1
 global_batch_size: 4096
+
+# Data loading
+dataloader_inter_document_masking: true  # attention and RoPE restart per document, like 32B
 
 # Optimizer and token-budget WSD schedule
 optimizer: adam
