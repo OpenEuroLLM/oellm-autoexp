@@ -24,7 +24,7 @@ env:
   NCCL_NET_GDR_LEVEL: "PHB"
   NVTE_DEBUG: "0"
   NVTE_DEBUG_LEVEL: "0"
-  AMD_COMGR_CACHE_DIR: "/flash/project_462001516/${oc.env:USER}/comgr-cache"
+  AMD_COMGR_CACHE_DIR: "/flash/project_462001516/users/${oc.env:USER}/comgr-cache"
   NVTE_USE_RMSNORM_TRITON: "1"
 sbatch:
   nodes: 1
