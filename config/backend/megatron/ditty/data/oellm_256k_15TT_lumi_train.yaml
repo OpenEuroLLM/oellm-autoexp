@@ -4,7 +4,8 @@ max_position_embeddings: ${.seq_length}
 split: '998,2,0'
 
 # Data paths
-data_args_path: /scratch/project_465002530/users/vitiugin/datamix/flag-mix-decont-lumi.txt
+# Team copy of /scratch/project_465002530/users/vitiugin/datamix/flag-mix-decont-lumi.txt (identical on 2026-12-22)
+data_args_path: /flash/project_462001516/ditty/flag-mix-decont-lumi.txt
 # Shared by the whole team: Megatron names cache files by a hash of the dataset settings,
 # so caches for different sequence lengths or batch sizes do not clash.
 data_cache_path: /flash/project_462001516/ditty/cache

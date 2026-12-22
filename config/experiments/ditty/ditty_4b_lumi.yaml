@@ -61,7 +61,8 @@ container:
       "${oc.env:PWD}",
       "/scratch/",
       "/flash/",
-      "${oc.env:PWD}/sqfs/megatron.sqsh:/opt/megatron:image-src=/",
+      # Read-only image of the pinned Megatron-LM, built by build_megatron_sqsh.sh; rebuild after every bump.
+      "/flash/project_462001516/ditty/megatron-8f23f3ae.sqsh:/opt/megatron:image-src=/",
     ]
 
 backend:
@@ -102,7 +103,7 @@ backend:
 
 slurm:
   env:
-    NCCL_TUNER_PLUGIN: "/scratch/project_465002530/users/amoisala/rccl-tuner/librccl-tuner.so"
+    NCCL_TUNER_PLUGIN: "/flash/project_462001516/ditty/librccl-tuner.so"  # Oct 13 RCCL tuner build (identical to amoisala's)
     MASTER_PORT: "9999"
     TOKENIZERS_PARALLELISM: "false"
     HF_HUB_OFFLINE: "1"
