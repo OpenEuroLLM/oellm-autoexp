@@ -16,7 +16,7 @@ SIF="/flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64.sif
 VENV_DIR="/scratch/project_462001516/users/tauberto/oellm-autoexp/cacheprepvenv"
 
 MEGATRON_DIR="/scratch/project_462001516/users/tauberto/oellm-autoexp/submodules/Megatron-LM"
-DATA_PATH="/scratch/project_462001516/ditty/flag-mix-decont-lumi.txt"
+DATA_PATH="/flash/project_462001516/ditty/flag-mix-decont-lumi.txt"
 PER_DATASET_SEQUENCES_PATH="/flash/project_462001516/ditty/ditty-sequences.json"
 
 SEQ_LENGTH=4096
@@ -24,6 +24,7 @@ GLOBAL_BATCH_SIZE=4096
 MICRO_BATCH_SIZE=1
 MODEL_PARAMS="4k"
 DATA_CACHE_PATH="/flash/project_462001516/ditty/cache"  # same folder as data_cache_path in config/backend/megatron/ditty/data/
+WORLD_SIZE=2048  # 256 * 8
 
 TRAIN_TOKENS=$((SEQ_LENGTH * GLOBAL_BATCH_SIZE * 15))
 # TRAIN_TOKENS=15000000000000 # 15 TT
@@ -37,20 +38,17 @@ export PYTHONPATH="$MEGATRON_DIR${PYTHONPATH:+:$PYTHONPATH}"
 # echo "checking megatron path" 
 # srun singularity exec $SIF python3 -c 'import megatron.core.datasets.utils as u; print(u.__file__)'
 # srun singularity exec $SIF python3 -c 'import megatron.core.datasets.indexed_dataset as d; print(d.__file__)'
-# srun singularity exec $SIF python3 -c 'from megatron.core.datasets.indexed_dataset import _IndexReader; print(_IndexReader)'
+srun singularity exec $SIF python3 -c 'from megatron.core.datasets.indexed_dataset import _IndexReader; print(_IndexReader)'
 
 # srun singularity exec $SIF pwd
 # srun singularity exec $SIF ls
 # srun singularity exec $SIF ls megatron/core/datasets
 
-srun singularity exec $SIF bash -c '
-source $VENV_DIR/bin/activate
-python3 tools/build_sequences_per_dataset.py --data-args-path "$DATA_PATH" --per-dataset-sequences-path "$PER_DATASET_SEQUENCES_PATH"
-'
-srun singularity exec $SIF bash -c '
-source $VENV_DIR/bin/activate
-python3 tools/prepare_cache.py \
+srun singularity exec --env PYTHONPATH=$MEGATRON_DIR $SIF python3 tools/build_sequences_per_dataset.py --data-args-path "$DATA_PATH" --per-dataset-sequences-path "$PER_DATASET_SEQUENCES_PATH"
+
+srun singularity exec --env PYTHONPATH=$MEGATRON_DIR $SIF python3 tools/prepare_cache.py \
   --data-args-path "$DATA_PATH" \
+  --prepare-cache-world-size "$WORLD_SIZE" \
   --per-dataset-sequences-path  "$PER_DATASET_SEQUENCES_PATH"\
   --data-cache-path "$DATA_CACHE_PATH" \
   --split 998,2,0 \
@@ -63,7 +61,7 @@ python3 tools/prepare_cache.py \
   --eval-interval 2000 \
   --eval-iters 100 \
   --num-dataset-builder-threads $((SLURM_CPUS_PER_TASK / 2)) \
-  --max-position-embeddings "$SEQ_LENGTH" 
+  --max-position-embeddings "$SEQ_LENGTH" \
   --num-layers 36 \
   --hidden-size 2560 \
   --num-attention-heads 32
