@@ -47,6 +47,9 @@ distributed_timeout_minutes: 30     # TODO: Tune this
 micro_batch_size: 1
 global_batch_size: 4096
 
+# Data loading
+dataloader_inter_document_masking: true  # attention and RoPE restart per document, like 32B
+
 # Optimizer and token-budget WSD schedule
 optimizer: adam
 adam_beta1: 0.9
