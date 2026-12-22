@@ -21,5 +21,5 @@ tokenizer_model: /scratch/project_465002530/cache/huggingface/hub/models--openeu
 
 seq_length: 4096
 dataloader_type: single
-num_workers: 7                    # TODO: Tune this
-num_dataset_builder_threads: 7    # TODO: Tune this
+num_workers: 6
+num_dataset_builder_threads: 6
