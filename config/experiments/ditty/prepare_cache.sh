@@ -48,7 +48,7 @@ export PYTHONPATH="$MEGATRON_DIR${PYTHONPATH:+:$PYTHONPATH}"
 # NOTE run only once
 # srun singularity exec --env PYTHONPATH=$MEGATRON_DIR $SIF python3 tools/build_sequences_per_dataset.py --data-args-path "$DATA_PATH" --per-dataset-sequences-path "$PER_DATASET_SEQUENCES_PATH"
 
-srun singularity exec --bind "/boot/","/pfs/","${oc.env:PWD}","/scratch/","/flash/","/flash/project_462001516/ditty/megatron-8f23f3ae.sqsh:/opt/megatron" --env PYTHONPATH=/opt/megatron $SIF python3 tools/prepare_cache.py \
+srun singularity exec --bind "/boot/","/pfs/","$PWD","/scratch/","/flash/","/flash/project_462001516/ditty/megatron-8f23f3ae.sqsh:/opt/megatron" --env PYTHONPATH=/opt/megatron $SIF python3 tools/prepare_cache.py \
   --data-args-path "$DATA_PATH" \
   --prepare-cache-world-size "$WORLD_SIZE" \
   --per-dataset-sequences-path  "$PER_DATASET_SEQUENCES_PATH"\
