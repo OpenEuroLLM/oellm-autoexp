@@ -71,6 +71,23 @@ ckpt_format: torch_dist
 save: ${job.base_output_dir}
 load: null
 save_interval: 2000
+# Pythia-style log-spaced early checkpoints for learning-dynamics research (0 = initial weights,
+# saved by our fork before the first step), plus the last step at peak LR before the WSD decay.
+# Do not combine with save_retain_interval: it deletes checkpoints that are not multiples of it.
+save_extra_steps:
+  - 0
+  - 1
+  - 2
+  - 4
+  - 8
+  - 16
+  - 32
+  - 64
+  - 128
+  - 256
+  - 512
+  - 1024
+  - "${oc.eval:'${backend.megatron.train_iters} - ${backend.megatron.lr_wsd_decay_iters}'}"
 
 eval_interval: 2000
 eval_iters: 100
