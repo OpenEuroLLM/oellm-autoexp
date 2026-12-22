@@ -13,6 +13,7 @@ module purge
 module load Local-LAIF lumi-aif-singularity-bindings
 
 SIF="/flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64.sif"
+VENV_DIR="/scratch/project_462001516/users/tauberto/oellm-autoexp/cacheprepvenv"
 
 MEGATRON_DIR="/scratch/project_462001516/users/tauberto/oellm-autoexp/submodules/Megatron-LM"
 DATA_PATH="/scratch/project_462001516/ditty/flag-mix-decont-lumi.txt"
@@ -33,17 +34,22 @@ TOKENIZER_MODEL=/scratch/project_465002530/cache/huggingface/hub/models--openeur
 cd "$MEGATRON_DIR"
 export PYTHONPATH="$MEGATRON_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
-echo "checking megatron path" 
-srun singularity exec $SIF python3 -c 'import megatron.core.datasets.utils as u; print(u.__file__)'
-srun singularity exec $SIF python3 -c 'import megatron.core.datasets.indexed_dataset as d; print(d.__file__)'
-srun singularity exec $SIF python3 -c 'from megatron.core.datasets.indexed_dataset import _IndexReader; print(_IndexReader)'
+# echo "checking megatron path" 
+# srun singularity exec $SIF python3 -c 'import megatron.core.datasets.utils as u; print(u.__file__)'
+# srun singularity exec $SIF python3 -c 'import megatron.core.datasets.indexed_dataset as d; print(d.__file__)'
+# srun singularity exec $SIF python3 -c 'from megatron.core.datasets.indexed_dataset import _IndexReader; print(_IndexReader)'
 
 # srun singularity exec $SIF pwd
 # srun singularity exec $SIF ls
 # srun singularity exec $SIF ls megatron/core/datasets
 
-srun singularity exec $SIF python3 tools/build_sequences_per_dataset.py --data-args-path "$DATA_PATH" --per-dataset-sequences-path "$PER_DATASET_SEQUENCES_PATH"
-srun singularity exec $SIF python3 tools/prepare_cache.py \
+srun singularity exec $SIF bash -c '
+source $VENV_DIR/bin/activate
+python3 tools/build_sequences_per_dataset.py --data-args-path "$DATA_PATH" --per-dataset-sequences-path "$PER_DATASET_SEQUENCES_PATH"
+'
+srun singularity exec $SIF bash -c '
+source $VENV_DIR/bin/activate
+python3 tools/prepare_cache.py \
   --data-args-path "$DATA_PATH" \
   --per-dataset-sequences-path  "$PER_DATASET_SEQUENCES_PATH"\
   --data-cache-path "$DATA_CACHE_PATH" \
