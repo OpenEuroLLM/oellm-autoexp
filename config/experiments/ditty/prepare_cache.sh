@@ -24,7 +24,7 @@ MICRO_BATCH_SIZE=1
 MODEL_PARAMS="4k"
 DATA_CACHE_PATH="/flash/project_462001516/ditty/cache/ditty_${MODEL_PARAMS}_GBS${GLOBAL_BATCH_SIZE}_test"
 
-TRAIN_TOKENS=$(SEQ_LENGTH * GLOBAL_BATCH_SIZE * 15)
+TRAIN_TOKENS=$((SEQ_LENGTH * GLOBAL_BATCH_SIZE * 15))
 # TRAIN_TOKENS=15000000000000 # 15 TT
 TRAIN_ITERS=$(((TRAIN_TOKENS + SEQ_LENGTH * GLOBAL_BATCH_SIZE - 1) / (SEQ_LENGTH * GLOBAL_BATCH_SIZE)))
 TOKENIZER_MODEL=/scratch/project_465002530/cache/huggingface/hub/models--openeurollm--tokenizer-256k/snapshots/c4e908629f1355e327acfb54ac262e28211060a6
@@ -33,12 +33,14 @@ TOKENIZER_MODEL=/scratch/project_465002530/cache/huggingface/hub/models--openeur
 cd "$MEGATRON_DIR"
 export PYTHONPATH="$MEGATRON_DIR${PYTHONPATH:+:$PYTHONPATH}"
 
-# echo "checking megatron path" 
-# python3 -c 'import megatron.core.datasets.utils as u; print(u.__file__)'
+echo "checking megatron path" 
+srun singularity exec $SIF python3 -c 'import megatron.core.datasets.utils as u; print(u.__file__)'
+srun singularity exec $SIF python3 -c 'import megatron.core.datasets.indexed_dataset as d; print(d.__file__)'
+srun singularity exec $SIF python3 -c 'from megatron.core.datasets.indexed_dataset import _IndexReader; print(_IndexReader)'
 
-srun singularity exec $SIF pwd
-srun singularity exec $SIF ls
-srun singularity exec $SIF ls megatron/core/datasets
+# srun singularity exec $SIF pwd
+# srun singularity exec $SIF ls
+# srun singularity exec $SIF ls megatron/core/datasets
 
 srun singularity exec $SIF python3 tools/build_sequences_per_dataset.py --data-args-path "$DATA_PATH" --per-dataset-sequences-path "$PER_DATASET_SEQUENCES_PATH"
 srun singularity exec $SIF python3 tools/prepare_cache.py \
