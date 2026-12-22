@@ -52,11 +52,19 @@ job:
         class_name: RestartAction
         reason: Continue Ditty training after time limit
 
+container:
+  bing:
+    [
+      "${oc.env:PWD}/sqfs/megatron.sqsh:/opt/megatron:image-src=/",
+    ]
+
 backend:
-  env:
-    TOKENIZERS_PARALLELISM: "false"
-    HF_HUB_OFFLINE: "1"
-    TRITON_HOME: /tmp/triton_cache
+  launcher_script: /opt/megatron/pretrain_gpt.py
+    env:
+      PYTHONPATH: "/opt/megatron:."
+      TOKENIZERS_PARALLELISM: "false"
+      HF_HUB_OFFLINE: "1"
+      TRITON_HOME: /tmp/triton_cache
   megatron:
     # Supply the chosen peak LR before the production run.
     lr: null
