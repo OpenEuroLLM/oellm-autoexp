@@ -62,7 +62,7 @@ container:
       "/scratch/",
       "/flash/",
       # Read-only image of the pinned Megatron-LM, built by build_megatron_sqsh.sh; rebuild after every bump.
-      "/flash/project_462001516/ditty/megatron-2944dc54.sqsh:/opt/megatron:image-src=/",
+      "/flash/project_462001516/containers/staging/megatron-2944dc54.sqsh:/opt/megatron:image-src=/",
     ]
 
 backend:
@@ -77,7 +77,9 @@ backend:
     lr: null # TODO
     exit_signal_handler: true
     exit_duration_in_mins: 2760
-    wandb_exp_name: ${job.name}
+    wandb_project: ditty_4b_dense
+    # $SLURM_JOB_ID is filled in by the shell at run time, so every (re)start is its own W&B run.
+    wandb_exp_name: ditty_4b_dense_$SLURM_JOB_ID
     add_bias_linear: false
     gradient_accumulation_fusion: false
     masked_softmax_fusion: false
@@ -94,13 +96,16 @@ backend:
     non_persistent_ckpt_type: global
     non_persistent_global_ckpt_dir: /flash/project_462001516/ditty/ckpt
     #
-    save_interval: 8000
+    save_interval: 4000  # permanent: every 67B tokens (~4 h); ~0.5M files and ~14 TB over the whole run
     save: /scratch/project_462001516/ditty/ckpt
     # Load from the permanent folder: Megatron itself resumes from the rolling checkpoint when it is newer.
     load: ${.save}
 
 slurm:
   env:
+    # LUMI is temporarily without internet: log W&B locally, then upload with
+    # `wandb sync <job.base_output_dir>/wandb/offline-run-*` from a login node. Remove this line to go back to online.
+    WANDB_MODE: offline
     NCCL_TUNER_PLUGIN: "/flash/project_462001516/ditty/librccl-tuner.so"  # Oct 13 RCCL tuner build (identical to amoisala's)
     MASTER_PORT: "9999"
     TOKENIZERS_PARALLELISM: "false"

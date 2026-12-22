@@ -7,7 +7,7 @@ set -euo pipefail
 REPO=$(git rev-parse --show-toplevel)
 M=$REPO/submodules/Megatron-LM
 SIF=${SIF:-/flash/project_462001516/containers/staging/MegatronTrainingLumi_x86_64_fa9516.sif}
-OUT_DIR=${OUT_DIR:-/flash/project_462001516/ditty}
+OUT_DIR=${OUT_DIR:-/flash/project_462001516/containers/staging}
 
 COMMIT=$(git -C "$REPO" ls-tree HEAD submodules/Megatron-LM | awk '{print $3}')  # the pinned commit
 SHORT=${COMMIT:0:8}
