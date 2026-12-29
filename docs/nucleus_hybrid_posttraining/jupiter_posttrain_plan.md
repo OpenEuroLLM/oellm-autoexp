@@ -31,6 +31,13 @@ Date: 2026-12-29. Scope: final data generation, 100B high-quality annealing
   without an explicit step in this plan.
 - Every job change (promote, resize, cancel, requeue) needs the explicit action
   listed below; no broad cleanup or automatic replacement.
+- **Old-pool promotion caveat (observed 2026-12-29):** the old-pool monitor
+  re-parked `host379` (job `3249416`) back to `Nice=300000` after a manual
+  promote while the old pool had no queued run. The old pool's own admission
+  logic expects a run to be queued in that pool before it keeps a successor
+  promoted. Use the old pool's own run queue (or an explicitly agreed monitor
+  adjustment) for the first e-ext test allocation; do not assume a bare
+  `scontrol update Nice=0` persists while its monitor is active.
 
 ## 3. Sandbox check for agentic traces
 
