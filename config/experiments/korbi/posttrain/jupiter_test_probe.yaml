@@ -1,0 +1,38 @@
+# @package _global_
+# First Jupiter test-stage job: run the sandbox probe and sandbox unit/service tests
+# on a compute node inside the 16-node e-ext test pool allocation.
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: jupiter
+  - /sweep: none
+  - _self_
+
+aux:
+  snap: /e/project1/e-sta-openeurollm/poeppel1/Projects/oellm-autoexp-posttrain-4d971696
+  out: /e/scratch/e-sta-openeurollm/poeppel1/posttrain_tests
+  py: /e/home/jusers/poeppel1/jupiter/work/venv/bin/python3
+
+backend:
+  command: mkdir -p ${aux.out} && cd ${aux.snap} && PYTHONPATH=. ${aux.py} -m oellm_autoexp.rl.sandbox --probe > ${aux.out}/sandbox_probe.log 2>&1 && PYTHONPATH=. ${aux.py} -m pytest -q -o addopts="" tests/unit/rl/test_sandbox.py tests/unit/rl/test_sandbox_seccomp.py tests/unit/rl/test_sandbox_service.py > ${aux.out}/sandbox_pytest.log 2>&1
+
+job:
+  name: jupiter_test_probe
+  base_output_dir: ${aux.out}/probe_pool
+  est_steps: 1
+  est_step_time_s: 600
+  metadata:
+    pool_priority: 100
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:1"
+  sbatch:
+    nodes: 1
+    time: "00:30:00"
+    account: e-ext-2025e02-108
+    partition: booster
+
+stage: posttrain
