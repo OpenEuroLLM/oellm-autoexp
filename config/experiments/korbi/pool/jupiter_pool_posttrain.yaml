@@ -1,0 +1,52 @@
+# @package _global_
+# JUPITER post-training pool for the final anneal / data-generation work.
+# Account e-sta-openeurollm (budget expires soon), booster partition, 12 h host limit.
+#
+# Queue several large hosts parked (Nice high) so their SLURM age accrues; promote
+# one host with `pool_ctl promote <host> --apply` when work is ready. The existing
+# parked 516-node hosts belong to the old `oellm32b_b1_relaxed_20261103` pool and
+# are intentionally **not** touched here.
+#
+#   python scripts/run_autoexp.py --no-monitor --monitor-state-dir /e/scratch/e-sta-openeurollm/poeppel1/pool_state \
+#       --config-name experiments/korbi/pool/jupiter_pool_posttrain
+#   python scripts/monitor_autoexp.py --session-dir /e/scratch/e-sta-openeurollm/poeppel1/pool_state/pool_jupiter-pool-posttrain
+defaults:
+  - /backend: pool_host
+  - /slurm: jupiter_autoexclude_pool_host
+  - /job: pool_host
+  - /sweep: none
+  - _self_
+
+job:
+  name: jupiter_pool_posttrain
+  base_output_dir: /e/scratch/e-sta-openeurollm/poeppel1/pools/${job.name}
+  pool_host:
+    hold_hosts: false
+    max_hosts_running: 1
+    max_own_hosts: 3
+    keep_pending: 2
+    min_hosts: 3
+    max_runs_per_host: 64
+    handover: false
+    submit_nice: 300000
+    idle_exit_s: 600
+    monitor_dead_exit_s: 86400
+    min_remaining_s: 1800
+    stop_grace_s: 600
+    preempt_grace_s: 1200
+    max_attempts: 20
+    host_stale_s: 1800
+    poll_s: 15
+    keep_monitor: true
+
+slurm:
+  sbatch:
+    nodes: 516
+    time: "12:00:00"
+    account: e-sta-openeurollm
+    partition: booster
+    signal: "B:USR1@900"
+    no_kill: true
+
+index: 0
+stage: ""
