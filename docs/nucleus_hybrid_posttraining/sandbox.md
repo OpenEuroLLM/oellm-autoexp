@@ -272,8 +272,11 @@ SYS python threads: ALLOWED 42
 
 - **Compute nodes:** the probe and tests ran on the MN5 *login* node (same RHEL 9 image family). Run the probe
   once inside an RL job on a vLLM node before trusting `require`; the service logs its isolation at start.
-- **JUPITER (aarch64):** the filter and scope ran live on the login node only, with the host Python. They have
-  not run inside a JUPITER training image or with the service.
+- **JUPITER (aarch64):** the filter and scope ran live on the login node only, with the host Python
+  (2026-12-29 recheck: `rlimit` backend, Landlock ABI 6, seccomp; `bwrap`/`unshare` fail because there are no
+  user namespaces; `apptainer` is installed). They have not run inside a JUPITER training image or with the
+  service. The first 16-node e-ext test allocation must run the probe, sandbox tests and sandbox-service smoke
+  on a compute node before agentic trace generation is trusted.
 - **Infra-error episodes** get reward 0 and `info.infra_error`. They should probably be dropped from the
   GRPO group instead, which needs a Megatron-RL hook.
 - **Resource sharing on the vLLM node:** memory is bounded only per process (RLIMIT_AS 2 GB × up to 32
