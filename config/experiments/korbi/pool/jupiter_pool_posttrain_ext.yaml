@@ -1,0 +1,48 @@
+# @package _global_
+# Small e-ext test pool for the Jupiter post-training test stage.
+# The old oellm32b pool monitor owns the 516-node hosts; its successor policy
+# keeps the old hosts parked while it has no queued run. This pool provides a
+# directly queued 16-node e-ext allocation for sandbox/DSv4.1 tests without
+# touching the e-sta scale hosts.
+#
+#   python scripts/run_autoexp.py --no-monitor --monitor-state-dir /e/scratch/e-sta-openeurollm/poeppel1/pool_state \
+#       --config-name experiments/korbi/pool/jupiter_pool_posttrain_ext
+defaults:
+  - /backend: pool_host
+  - /slurm: jupiter_autoexclude_pool_host
+  - /job: pool_host
+  - /sweep: none
+  - _self_
+
+job:
+  name: jupiter_pool_posttrain_ext
+  base_output_dir: /e/scratch/e-sta-openeurollm/poeppel1/pools/${job.name}
+  pool_host:
+    hold_hosts: false
+    max_hosts_running: 1
+    max_own_hosts: 1
+    keep_pending: 0
+    min_hosts: 1
+    max_runs_per_host: 8
+    handover: false
+    idle_exit_s: 600
+    monitor_dead_exit_s: 86400
+    min_remaining_s: 600
+    stop_grace_s: 300
+    preempt_grace_s: 600
+    max_attempts: 20
+    host_stale_s: 1800
+    poll_s: 15
+    keep_monitor: true
+
+slurm:
+  sbatch:
+    nodes: 16
+    time: "12:00:00"
+    account: e-ext-2025e02-108
+    partition: booster
+    signal: "B:USR1@300"
+    no_kill: true
+
+index: 0
+stage: ""
