@@ -90,10 +90,11 @@ backend:
     manual_gc: true
     manual_gc_interval: 50
     distributed_timeout_minutes: 30
+    eval_iters: 20  # ~1 s each; 100 cost ~1.5% of the run
 
-    # @256 nodes, 4k gbs: 2275 tok/s/GCD -> 2275 tok/s/GCD * 256 * 8 =  4659200 tok/s; tok/iter = 4096 * 4096 = 16777216 tok/iter; ckpt every 2 * 3600s
-    # 1999.51171875 iter
-    non_persistent_save_interval: 2000
+    # Rolling checkpoint every ~15 min: an async save pauses training ~1 s after the first one
+    # (2-node test), and a crash then loses ~7 min instead of ~1 h on all nodes.
+    non_persistent_save_interval: 250
     non_persistent_ckpt_type: global
     non_persistent_global_ckpt_dir: /flash/project_462001516/ditty/ckpt
     #
