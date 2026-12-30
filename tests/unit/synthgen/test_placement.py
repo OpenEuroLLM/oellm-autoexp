@@ -78,4 +78,7 @@ def test_repo_placement_file_parses():
     assert pl is not None
     default, sites = pl
     assert default == "mn5" and m.task_site("prob_math", "S00", default, sites) == "lumi"
-    assert m.task_site("chat", "S00", default, sites) == "mn5"
+    assert m.task_site("chat", "S00", default, sites) == "lumi"
+    assert m.task_site("if_spec", "S17", default, sites) == "lumi"
+    assert m.task_site("prob_code", "S00", default, sites) == "mn5"
+    assert m.task_site("regen_nothink", "S00", default, sites) == "mn5"
