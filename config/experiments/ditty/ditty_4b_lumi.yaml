@@ -62,7 +62,7 @@ container:
       "/scratch/",
       "/flash/",
       # Read-only image of the pinned Megatron-LM, built by build_megatron_sqsh.sh; rebuild after every bump.
-      "/flash/project_462001516/containers/staging/megatron-2944dc54.sqsh:/opt/megatron:image-src=/",
+      "/flash/project_462001516/containers/staging/megatron-3a83debf.sqsh:/opt/megatron:image-src=/",
     ]
 
 backend:
@@ -103,15 +103,16 @@ backend:
 
 slurm:
   env:
-    # LUMI is temporarily without internet: log W&B locally, then upload with
-    # `wandb sync <job.base_output_dir>/wandb/offline-run-*` from a login node. Remove this line to go back to online.
-    WANDB_MODE: offline
+    WANDB_MODE: online
     NCCL_TUNER_PLUGIN: "/flash/project_462001516/ditty/librccl-tuner.so"  # Oct 13 RCCL tuner build (identical to amoisala's)
     MASTER_PORT: "9999"
     TOKENIZERS_PARALLELISM: "false"
     HF_HUB_OFFLINE: "1"
     TRITON_HOME: /tmp/triton_cache
     PYTORCH_HIP_ALLOC_CONF: "expandable_segments:True"
+    # Keep PyTorch's GPU cache through checkpoint saves: with expandable segments, the memory that
+    # Megatron's empty_cache() releases is not returned on ROCm and the next step OOMs (needs >= 3a83debf).
+    MEGATRON_SKIP_CKPT_EMPTY_CACHE: "1"
     # no tuned TE HIP RMSNorm kernel for hidden 2560; Triton: 69.6 -> 70.2 TFLOP/s/GCD
     NVTE_USE_RMSNORM_TRITON: "1"
   srun_opts: "--label --cpu-bind=mask_cpu:0xfe000000000000,0xfe00000000000000,0xfe0000,0xfe000000,0xfe,0xfe00,0xfe00000000,0xfe0000000000"
