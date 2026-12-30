@@ -74,6 +74,8 @@ backend:
     TRITON_HOME: /tmp/triton_cache
   megatron:
     lr: 0.000142 #1.42e-4 from https://github.com/OpenEuroLLM/Taskboard/issues/473#issuecomment-7840039275
+    # 320 nodes x 8 GCDs x micro batch 1 x 2 microbatches = 5120; 715,256 steps for 15T tokens.
+    global_batch_size: 5120
     exit_signal_handler: true
     exit_duration_in_mins: 2760
     wandb_entity: openeurollm-project
@@ -98,7 +100,7 @@ backend:
     non_persistent_ckpt_type: global
     non_persistent_global_ckpt_dir: /flash/project_462001516/ditty/ckpt
     #
-    save_interval: 4000  # permanent: every 67B tokens (~4 h); ~0.5M files and ~14 TB over the whole run
+    save_interval: 4000  # permanent: every 84B tokens (~3.8 h); ~190 checkpoints, ~11 TB, ~0.5M files
     save: /scratch/project_462001516/ditty/ckpt
     # Load from the permanent folder: Megatron itself resumes from the rolling checkpoint when it is newer.
     load: ${.save}
@@ -120,8 +122,14 @@ slurm:
     NVTE_USE_RMSNORM_TRITON: "1"
   srun_opts: "--label --cpu-bind=mask_cpu:0xfe000000000000,0xfe00000000000000,0xfe0000,0xfe000000,0xfe,0xfe00,0xfe00000000,0xfe0000000000"
   sbatch:
-    nodes: 256
+    nodes: 320  # TP1 GBS 5120: 2373 tok/s/GPU (job 24764373); node count must divide 640
     partition: standard-g
     account: project_465002530
     time: "48:00:00"
     signal: "TERM@1800"
+    # Broken nodes, comma-separated, with the reason and date:
+    # - nid005019: GPU Hang hardware exception (job 24608205, 2026-12-18); hung all ranks in an
+    #   all-gather during the step-0 checkpoint (job 24697795, 2026-12-22)
+    # - nid006680: RCCL "unhandled system error" at step 24, then NODE_FAIL / down* "Not responding"
+    #   (job 24762595, 2026-12-30)
+    exclude: "nid005019,nid006680"
