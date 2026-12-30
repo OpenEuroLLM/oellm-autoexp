@@ -15,6 +15,8 @@
 #      EAGER (serve_lumi.sh: 1 = --enforce-eager, the default; 0 = HIP/CUDA graphs),
 #      SPEC_CONFIG_FILE (JSON file passed as --speculative-config, e.g. the DSpark config of §4.1),
 #      CUDAGRAPH_JSON_FILE (JSON file passed as --compilation-config, e.g. the bounded capture grid of §4.1),
+#      STARTUP_TIMEOUT_S (server readiness wait, default 10800 s; concurrent loads on Lustre can exceed 90 min),
+#      MAXLEN (server max model length; default 98304 so longctx documents up to 56k tokens fit),
 #      LIMIT (smoke: max items per task via -o tasks.N.target is not used; the segment bounds a smoke instead).
 # ',' is reserved by sbatch --export: lists use ':' (PARTS) -- TASKS may use ':' too.
 set -uo pipefail
@@ -29,6 +31,8 @@ IFS=: read -r -a PARTS_A <<< "${PARTS:?PARTS}"
 PART=${PARTS_A[${SLURM_ARRAY_TASK_ID:-0}]}
 CONC=${CONC:-256}
 export MAXSEQS=${MAXSEQS:-256} UTIL=${UTIL:-0.95} MAXBT=${MAXBT:-1024} SQFS=${SQFS:-1}
+export MAXLEN=${MAXLEN:-98304}
+STARTUP_TIMEOUT_S=${STARTUP_TIMEOUT_S:-10800}
 export VLLM_SAFETENSORS_PREFETCH_WINDOW=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-2}
 STEM=$(basename "$PLAN" .yaml)
 OUT=$B/out/$STEM; [ "$MODE" = smoke ] && OUT=$B/out_smoke/$STEM
@@ -49,11 +53,17 @@ print(f"placement ok: {tasks} x {part} on lumi")
 EOF
 fi
 
-# LUMI copy of the plan: item pools + out_root on LUMI scratch (everything else unchanged)
+# LUMI copy of the plan: item pools + out_root on LUMI scratch (everything else unchanged).
+# One private plan per array element: all elements used to write the same $STEM.$MODE.yaml concurrently,
+# so readers could observe a truncated file and fail with "plan rewrite failed" (4/64 on 2026-12-30).
 mkdir -p $B/plans $OUT
-LPLAN=$B/plans/$STEM.$MODE.yaml
-sed -e "s#^  items: .*#  items: $B/data/_items_cool2t#" -e "s#^out_root: .*#out_root: $OUT#" "$R/$PLAN" > $LPLAN
-grep -q "^  items: $B/data/_items_cool2t" $LPLAN && grep -q "^out_root: $OUT" $LPLAN || { echo "plan rewrite failed"; exit 4; }
+TAG=${SLURM_ARRAY_JOB_ID:-${SLURM_JOB_ID:-local}}.${SLURM_ARRAY_TASK_ID:-0}
+LPLAN=$B/plans/$STEM.$MODE.$TAG.yaml
+LPLAN_TMP=$LPLAN.tmp.$$
+trap 'rm -f "$LPLAN_TMP"' EXIT
+sed -e "s#^  items: .*#  items: $B/data/_items_cool2t#" -e "s#^out_root: .*#out_root: $OUT#" "$R/$PLAN" > "$LPLAN_TMP"
+grep -q "^  items: $B/data/_items_cool2t" "$LPLAN_TMP" && grep -q "^out_root: $OUT" "$LPLAN_TMP" || { echo "plan rewrite failed"; rm -f "$LPLAN_TMP"; exit 4; }
+mv -f "$LPLAN_TMP" "$LPLAN"
 
 # server (background, same allocation)
 SERVE_ARGS=()
@@ -63,15 +73,20 @@ fi
 if [ -n "${CUDAGRAPH_JSON_FILE:-}" ] && [ -r "$CUDAGRAPH_JSON_FILE" ]; then
   SERVE_ARGS+=(--compilation-config "$(tr -d '\n' < "$CUDAGRAPH_JSON_FILE")")
 fi
-PORT=8400 HOLD=0 SMOKE=0 bash $B/serve_lumi.sh ds41 "${SERVE_ARGS[@]}" > $B/logs/synth_${SLURM_JOB_ID}_server.out 2>&1 &
+SERVER_LOG=$B/logs/synth_${SLURM_JOB_ID}_server.out
+PORT=8400 HOLD=0 SMOKE=0 MAXLEN=$MAXLEN bash $B/serve_lumi.sh ds41 "${SERVE_ARGS[@]}" > "$SERVER_LOG" 2>&1 &
 SRV=$!
 t0=$(date +%s)
 until curl -s -m 5 localhost:8400/v1/models > /dev/null; do
   sleep 20
-  kill -0 $SRV 2>/dev/null || { echo "server died: $B/logs/synth_${SLURM_JOB_ID}_server.out"; exit 5; }
-  [ $(( $(date +%s) - t0 )) -gt 5400 ] && { echo "server not up after 90 min"; kill $SRV; exit 6; }
+  kill -0 $SRV 2>/dev/null || { echo "server died: $SERVER_LOG"; exit 5; }
+  if [ $(( $(date +%s) - t0 )) -gt "$STARTUP_TIMEOUT_S" ]; then
+    echo "server not up after $((STARTUP_TIMEOUT_S / 60)) min: $SERVER_LOG"
+    kill $SRV
+    exit 6
+  fi
 done
-echo "server up after $(( $(date +%s) - t0 )) s"
+echo "server up after $(( $(date +%s) - t0 )) s (maxlen $MAXLEN; log $SERVER_LOG)"
 
 # generator (host python, no container: runner synth only; synth_container / tool runners need the MN5 image)
 SEG=${SEGMENT_S:-999999}
