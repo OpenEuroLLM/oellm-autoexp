@@ -76,6 +76,7 @@ backend:
     lr: 0.000142 #1.42e-4 from https://github.com/OpenEuroLLM/Taskboard/issues/473#issuecomment-7840039275
     exit_signal_handler: true
     exit_duration_in_mins: 2760
+    wandb_entity: openeurollm-project
     wandb_project: ditty_4b_dense
     # $SLURM_JOB_ID is filled in by the shell at run time, so every (re)start is its own W&B run.
     wandb_exp_name: ditty_4b_dense_$SLURM_JOB_ID
@@ -104,6 +105,7 @@ backend:
 slurm:
   env:
     WANDB_MODE: online
+    WANDB_BASE_URL: https://api.forge.coreweave.com  # our W&B server; without it wandb goes to api.wandb.ai
     NCCL_TUNER_PLUGIN: "/flash/project_462001516/ditty/librccl-tuner.so"  # Oct 13 RCCL tuner build (identical to amoisala's)
     MASTER_PORT: "9999"
     TOKENIZERS_PARALLELISM: "false"
