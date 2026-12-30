@@ -19,7 +19,8 @@ aux:
 
 job:
   name: ditty_4b_lumi
-  base_output_dir: /flash/project_462001516/users/${oc.env:USER}/ditty/${.name}
+  # One shared run folder for everyone who submits: Slurm logs, configs, TensorBoard and W&B files.
+  base_output_dir: /flash/project_462001516/ditty/${.name}
   # A clean exit at a wall-time boundary is not the end of training.
   finish_condition:
     class_name: ShellCommandCondition
