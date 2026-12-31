@@ -482,6 +482,36 @@ def test_pi_config_extensions_flags_and_normalizer(tmp_path, monkeypatch):
     assert str(prefix.resolve()) in sb.config.extra_ro_paths
 
 
+def test_pi_unix_proxy_bridge(tmp_path):
+    import asyncio
+    from oellm_autoexp.traces import pi_harness as ph
+
+    async def echo(reader, writer):
+        data = await reader.read(100)
+        writer.write(b"echo:" + data)
+        await writer.drain()
+        writer.close()
+
+    async def go():
+        srv = await asyncio.start_server(echo, "127.0.0.1", 0)
+        port = srv.sockets[0].getsockname()[1]
+        sock = str(tmp_path / "proxy.sock")
+        br = ph._UnixProxyBridge("127.0.0.1", port, sock)
+        await br.start()
+        r, w = await asyncio.open_unix_connection(sock)
+        w.write(b"hi")
+        await w.drain()
+        resp = await r.read(100)
+        w.close()
+        await br.close()
+        srv.close()
+        await srv.wait_closed()
+        return resp, os.path.exists(sock)
+
+    resp, exists = asyncio.run(go())
+    assert resp == b"echo:hi" and not exists
+
+
 # ------------------------------------------------------------------------------------------------ host leaks / seeds
 
 def test_scrubber_rewrites_and_rejects_planted_host_details(tmp_path):

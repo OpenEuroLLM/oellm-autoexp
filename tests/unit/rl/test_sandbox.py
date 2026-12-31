@@ -210,6 +210,21 @@ def test_apptainer_host_network_and_validation(monkeypatch, workspace):
         Sandbox(SandboxConfig(backend="apptainer", image="/img/task.sif", apptainer_network="bogus"))
 
 
+def test_apptainer_seccomp_launcher(monkeypatch, workspace):
+    import oellm_autoexp.rl.sandbox as sb
+
+    fake = sb.Capabilities(bwrap=False, apptainer=True, unshare_net=False, unshare_pid=False,
+                           landlock_abi=0, seccomp=True)
+    monkeypatch.setattr(sb, "probe_capabilities", lambda *_: fake)
+    box = Sandbox(SandboxConfig(backend="apptainer", image="/img/task.sif", apptainer_seccomp=True,
+                                require=("net", "fs", "pid", "signal", "syscalls")))
+    assert "syscalls" in box.isolation
+    argv, _env = box.build_argv(["python3", "x.py"], workspace, "tok")
+    joined = " ".join(argv)
+    assert "/oellm_sandbox_launch.py" in joined and "seccomp" in joined
+    assert argv[-1] == "x.py" and "x.py" in argv
+
+
 @pytest.mark.skipif(not os.environ.get("OELLM_RL_TEST_SIF"), reason="set OELLM_RL_TEST_SIF")
 def test_apptainer_live(workspace):  # pragma: no cover - needs an image
     box = Sandbox(SandboxConfig(backend="apptainer", image=os.environ["OELLM_RL_TEST_SIF"]))

@@ -181,6 +181,8 @@ class SandboxConfig:
     # apptainer network isolation: "none" (--net --network none) or "host" (shared host network;
     # needed when the sandboxed client must reach a localhost service such as the pi TeacherProxy)
     apptainer_network: str = "none"
+    # apply the seccomp denylist inside the container via _sandbox_launch.py (the image must have python3)
+    apptainer_seccomp: bool = False
     # TCP ports sandboxed processes may connect to (e.g. a node-local web proxy, whose
     # address comes in through ``env``: http_proxy=http://127.0.0.1:PORT). Landlock filters
     # by port only (any address the network routes to); binding stays denied. With ports
@@ -480,6 +482,8 @@ class Sandbox:
             iso = {"fs", "pid", "signal"}
             if self.config.apptainer_network == "none":
                 iso.add("net")
+            if self.config.apptainer_seccomp and self.caps.seccomp:
+                iso.add("syscalls")
             return iso
         if self.backend == "bwrap":
             iso = {"fs", "pid", "signal"}
@@ -648,8 +652,16 @@ class Sandbox:
             if k == "HOME":
                 continue  # singularity refuses to override HOME; set it inside the shell wrapper
             argv += ["--env", f"{k}={v}"]
+        use_seccomp = cfg.apptainer_seccomp and self.caps.seccomp
+        run_cmd = list(cmd)
+        if use_seccomp:
+            argv += ["--bind", f"{LAUNCHER}:/oellm_sandbox_launch.py:ro"]
+            sec_spec = {"seccomp": {"pidns": "pid" in self.isolation,
+                                    "allow_unix": cfg.allow_unix_sockets,
+                                    "required": "syscalls" in cfg.require}, "umask": 0o077}
+            run_cmd = ["python3", "-I", "-S", "/oellm_sandbox_launch.py", json.dumps(sec_spec), *cmd]
         argv += list(cfg.apptainer_extra_args)
-        argv += [cfg.image, "/bin/sh", "-c", ulimits, "sh", *cmd]
+        argv += [cfg.image, "/bin/sh", "-c", ulimits, "sh", *run_cmd]
         host_env = {k: os.environ[k] for k in ("PATH", "USER", "HOME") if k in os.environ}
         host_env["OELLM_SANDBOX_TOKEN"] = token
         return argv, host_env

@@ -28,6 +28,7 @@ the episode dir -> ``/home/user``, the pi install dir -> ``/usr/local/lib/node_m
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 import os
@@ -36,6 +37,7 @@ import re
 import shutil
 from pathlib import Path
 from typing import Any, Mapping, Sequence
+from urllib.parse import urlsplit
 
 from oellm_autoexp.rl.chat import system_with_tools, wrap_tool_response
 from oellm_autoexp.rl.rewards import compute_reward
@@ -54,6 +56,105 @@ CANON_HOME = "/home/user"
 CANON_PI = "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent"
 PI_FLAGS = ["--offline", "--no-extensions", "--no-skills", "--no-prompt-templates", "--no-mcp",
             "--no-context-files", "--no-approve"]
+
+# Inside an apptainer --network none container only loopback is available. This launcher starts a
+# TCP listener on the container loopback and tunnels it to the host over a bind-mounted Unix socket.
+BRIDGE_LAUNCHER = r"""
+import asyncio, subprocess, sys, threading
+sock, host, port = sys.argv[1], sys.argv[2], int(sys.argv[3])
+cmd = sys.argv[4:]
+ready = threading.Event()
+loop = asyncio.new_event_loop()
+async def pipe(src, dst):
+    try:
+        while True:
+            data = await src.read(65536)
+            if not data:
+                break
+            dst.write(data)
+            await dst.drain()
+    except Exception:
+        pass
+    finally:
+        try:
+            dst.close()
+        except Exception:
+            pass
+async def handle(reader, writer):
+    try:
+        ur, uw = await asyncio.open_unix_connection(sock)
+    except Exception:
+        try:
+            writer.close()
+        except Exception:
+            pass
+        return
+    await asyncio.gather(pipe(reader, uw), pipe(ur, writer))
+def serve():
+    asyncio.set_event_loop(loop)
+    async def main():
+        srv = await asyncio.start_server(handle, host, port)
+        ready.set()
+        await srv.serve_forever()
+    try:
+        loop.run_until_complete(main())
+    except Exception:
+        ready.set()
+threading.Thread(target=serve, daemon=True).start()
+if not ready.wait(10):
+    sys.exit(125)
+sys.exit(subprocess.run(cmd).returncode)
+"""
+
+
+class _UnixProxyBridge:
+    """Host-side Unix socket that forwards connections to a local TCP teacher endpoint."""
+
+    def __init__(self, host: str, port: int, socket_path: str):
+        self.host, self.port, self.socket_path = host, port, socket_path
+        self.server = None
+
+    async def start(self) -> None:
+        try:
+            os.unlink(self.socket_path)
+        except OSError:
+            pass
+        self.server = await asyncio.start_unix_server(self._handle, path=self.socket_path)
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            tr, tw = await asyncio.open_connection(self.host, self.port)
+        except Exception:
+            writer.close()
+            return
+
+        async def pipe(src, dst):
+            try:
+                while True:
+                    data = await src.read(65536)
+                    if not data:
+                        break
+                    dst.write(data)
+                    await dst.drain()
+            except Exception:
+                pass
+            finally:
+                try:
+                    dst.close()
+                except Exception:
+                    pass
+
+        await asyncio.gather(pipe(reader, tw), pipe(tr, writer))
+
+    async def close(self) -> None:
+        if self.server is not None:
+            self.server.close()
+            await self.server.wait_closed()
+            self.server = None
+        try:
+            os.unlink(self.socket_path)
+        except OSError:
+            pass
 
 
 @dataclasses.dataclass
@@ -466,7 +567,16 @@ async def run_pi_session(session: Mapping[str, Any], teacher: TeacherConfig, cfg
         p = proj / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text) if isinstance(text, str) else p.write_bytes(text)
-    write_agent_dir(root / "agent", cfg)
+    bridge = None
+    eff_cfg = cfg
+    if sandbox.backend == "apptainer" and sandbox.config.apptainer_network == "none":
+        parsed = urlsplit(cfg.base_url)
+        if parsed.scheme != "http" or not parsed.hostname:
+            raise ValueError(f"pi apptainer network bridge needs an http base_url, got {cfg.base_url!r}")
+        port = parsed.port or 80
+        bridge = _UnixProxyBridge(parsed.hostname, port, str(root / ".teacher_proxy.sock"))
+        eff_cfg = dataclasses.replace(cfg, base_url=f"http://127.0.0.1:{port}{parsed.path or '/v1'}")
+    write_agent_dir(root / "agent", eff_cfg)
     (root / "sessions").mkdir()
     pws = Workspace(proj, owned=False)
     in_sb = sandbox.workspace_mount or str(root)
@@ -476,14 +586,21 @@ async def run_pi_session(session: Mapping[str, Any], teacher: TeacherConfig, cfg
     ok = True
     usage: dict = {"assistant": {"prompt_tokens": 0, "completion_tokens": 0, "requests": 0}}
     try:
+        if bridge is not None:
+            await bridge.start()
+            (root / "agent" / "proxy_launcher.py").write_text(BRIDGE_LAUNCHER)
         n_assist = 0
         for i, seg in enumerate(session["segments"]):
             prompt, rephrased = seg["prompt"], False
-            if i > 0 and user is not None and cfg.rephrase:
+            if i > 0 and user is not None and eff_cfg.rephrase:
                 prompt, rephrased, u = await user.rephrase_u(persona, prompt, seg.get("must_keep") or [],
                                                              seed=stable_hash(rec["id"], "user", i) % (1 << 31))
                 add_usage(usage.setdefault("user_sim", {}), u)
-            res = await sandbox.run(pi_argv(cfg, in_sb, prompt, cont=i > 0), ws, timeout=cfg.invoke_timeout_s)
+            run_cmd = pi_argv(eff_cfg, in_sb, prompt, cont=i > 0)
+            if bridge is not None:
+                run_cmd = ["python3", f"{in_sb}/agent/proxy_launcher.py", f"{in_sb}/.teacher_proxy.sock",
+                           "127.0.0.1", str(eff_cfg.port()), *run_cmd]
+            res = await sandbox.run(run_cmd, ws, timeout=cfg.invoke_timeout_s)
             entries = read_session(root / "sessions")
             row = {"rc": res.returncode, "timed_out": res.timed_out, "wall_s": round(res.duration_s, 1),
                    "rephrased": rephrased, "reward": None, "stderr": res.stderr[-400:]}
@@ -535,9 +652,13 @@ async def run_pi_session(session: Mapping[str, Any], teacher: TeacherConfig, cfg
             dst = Path(keep_dir) / re.sub(r"[^\w.-]+", "_", rec["id"])
             shutil.copytree(root / "sessions", dst, dirs_exist_ok=True)
     except Exception as exc:
+        if bridge is not None:
+            await bridge.close()
         rec.update(error=repr(exc)[:500], keep=False, usage=usage, verify={"ok": False, "segments": segs})
         ws.cleanup()
         return rec
+    if bridge is not None:
+        await bridge.close()
     ws.cleanup()
     reasons += cinfo["problems"]
     conv, leaks = finalize(conv, {str(root / "project"): CANON_PROJECT, str(root): CANON_HOME})
