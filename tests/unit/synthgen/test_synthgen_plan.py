@@ -69,6 +69,22 @@ def test_synthgen_run_reads_typed_plans():
     assert argv[:4] == ["scripts/posttrain/traces/tool_traces.py", "run", "--gen", "env"]
 
 
+def test_synthgen_lumi_tool_wrap_and_config_override(monkeypatch):
+    sr = _synthgen_run()
+    plan, tasks = sr.load_plan(str(TYPED), "B")
+    tool = next(t for t in tasks if t["name"] == "tool_pi")
+    assert sr.wrap(tool, ["x.py"], site="lumi") == [str(sr.pt.PY), "x.py"]
+    assert sr.wrap(tool, ["x.py"], site="mn5")[1] == "exec"
+    assert sr.wrap({"runner": "synth"}, ["y"], site="lumi") == [str(sr.pt.PY), "y"]
+    with pytest.raises(SystemExit):
+        sr.wrap({"runner": "synth_container"}, ["z"], site="lumi")
+    monkeypatch.setenv("OELLM_TOOL_CONFIG", "config/posttrain/traces/tool_traces_v0_lumi.yaml")
+    typed = sp.load_plan(TYPED)
+    argv = sp.task_argv(typed, sp.task_by_name(typed, "tool_pi"), url="http://H:1/v1", concurrency=2,
+                        remaining=1, write_items=False)
+    assert argv[argv.index("--config") + 1] == "config/posttrain/traces/tool_traces_v0_lumi.yaml"
+
+
 @pytest.mark.parametrize("mutate, msg", [
     (lambda d: d["tasks"][0].update(category="nope"), "unknown category"),
     (lambda d: d["tasks"][0].update(block="B99"), "unknown block"),

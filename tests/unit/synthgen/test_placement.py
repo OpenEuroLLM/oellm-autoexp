@@ -82,3 +82,4 @@ def test_repo_placement_file_parses():
     assert m.task_site("if_spec", "S17", default, sites) == "lumi"
     assert m.task_site("prob_code", "S00", default, sites) == "mn5"
     assert m.task_site("regen_nothink", "S00", default, sites) == "mn5"
+    assert m.task_site("tool_pi", "S00", default, sites) == "lumi"

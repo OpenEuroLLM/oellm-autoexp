@@ -8,6 +8,7 @@ The client runs in the training image (``runner: tool``: bwrap sandbox, node for
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -66,8 +67,9 @@ class ToolGenerator(BaseGenerator):
     def client_argv(self, ctx: ArgvContext) -> list[str]:
         c = self.config
         url = f"{ctx.url}/v1"
+        config = os.environ.get("OELLM_TOOL_CONFIG") or c.config
         argv = [TOOL_CLI, "run", "--gen", self.gen, "--items", ctx.items or "", "--out", ctx.out,
-                "--config", c.config, "--teachers", c.teachers, "--teacher", c.teacher,
+                "--config", config, "--teachers", c.teachers, "--teacher", c.teacher,
                 "--url", f"{c.teacher}={url}",
                 *(["--judge-endpoint", self.judge_name(c.teacher)] + (["--judge-url", c.judge_url] if c.judge_url else [])
                   if self.judge_name(c.teacher) else

@@ -512,6 +512,20 @@ def test_pi_unix_proxy_bridge(tmp_path):
     assert resp == b"echo:hi" and not exists
 
 
+def test_lumi_tool_config_loads(monkeypatch):
+    import yaml
+    from oellm_autoexp.traces import pi_harness as ph
+
+    monkeypatch.setenv("OELLM_PI_PLUGINS", "/opt/pi_plugins")
+    d = yaml.safe_load((ROOT / "config/posttrain/traces/tool_traces_v0_lumi.yaml").read_text())
+    cfg = ph.PiConfig.from_dict(d["pi"])
+    assert cfg.tools == "*" and cfg.context_window == 98304
+    assert len(cfg.extensions) == 6 and all(x.startswith("/opt/pi_plugins/node_modules/") for x in cfg.extensions)
+    assert cfg.sandbox["backend"] == "apptainer" and cfg.sandbox["apptainer_network"] == "none"
+    assert cfg.sandbox["apptainer_seccomp"] is True and cfg.sandbox["allow_unix_sockets"] is True
+    assert cfg.sandbox["require"] == ["net", "fs", "pid", "signal", "syscalls"]
+
+
 # ------------------------------------------------------------------------------------------------ host leaks / seeds
 
 def test_scrubber_rewrites_and_rejects_planted_host_details(tmp_path):

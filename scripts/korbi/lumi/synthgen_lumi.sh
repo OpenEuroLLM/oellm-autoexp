@@ -34,6 +34,11 @@ export MAXSEQS=${MAXSEQS:-256} UTIL=${UTIL:-0.95} MAXBT=${MAXBT:-1024} SQFS=${SQ
 export MAXLEN=${MAXLEN:-98304}
 STARTUP_TIMEOUT_S=${STARTUP_TIMEOUT_S:-10800}
 export VLLM_SAFETENSORS_PREFETCH_WINDOW=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-2}
+# pi harness runtime on LUMI (staged Node/pi + developer plugin packages); tool_pi is the tool runner here
+export OELLM_PI_NODE=${OELLM_PI_NODE:-$B/pi_node/bin/node}
+export OELLM_PI_ROOT=${OELLM_PI_ROOT:-$B/pi_node/lib/node_modules/@earendil-works/pi-coding-agent}
+export OELLM_PI_PLUGINS=${OELLM_PI_PLUGINS:-$B/pi_node/lib/pi_plugins}
+export OELLM_TOOL_CONFIG=${OELLM_TOOL_CONFIG:-config/posttrain/traces/tool_traces_v0_lumi.yaml}
 STEM=$(basename "$PLAN" .yaml)
 OUT=$B/out/$STEM; [ "$MODE" = smoke ] && OUT=$B/out_smoke/$STEM
 [ -n "${OUT_TAG:-}" ] && OUT=${OUT}_${OUT_TAG}
@@ -88,7 +93,7 @@ until curl -s -m 5 localhost:8400/v1/models > /dev/null; do
 done
 echo "server up after $(( $(date +%s) - t0 )) s (maxlen $MAXLEN; log $SERVER_LOG)"
 
-# generator (host python, no container: runner synth only; synth_container / tool runners need the MN5 image)
+# generator (host python; runner synth and, for tool_pi, runner tool with an Apptainer sandbox inside)
 SEG=${SEGMENT_S:-999999}
 SITE=(--site lumi --placement-key "$PLAN"); [ "$MODE" = smoke ] && SITE=(--site any)
 cd $R

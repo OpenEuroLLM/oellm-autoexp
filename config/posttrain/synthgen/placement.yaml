@@ -31,5 +31,8 @@ plans:
         pushback: all
         premise: all
         prob_if: all
+        # pi coding-agent harness: Apptainer sandbox (network=none + seccomp + Unix-socket teacher bridge), Node/pi
+        # and the developer plugin packages staged at $B/pi_node. tool_fc_* and tool_env / sess_* stay off LUMI.
+        tool_pi: all
         # prob_code / prob_tool (runner synth_container: code execution in the training image + bwrap) need a
         # LUMI container first -- not placed yet

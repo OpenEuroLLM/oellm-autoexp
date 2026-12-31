@@ -343,7 +343,8 @@ def task_argv(plan: dict, task: dict, url: str, conc: int, remaining: int, teach
         return argv
     if task["runner"] == "tool":
         return ["scripts/posttrain/traces/tool_traces.py", "run", "--gen", task["gen"], "--items", items,
-                "--out", out, "--config", "config/posttrain/traces/tool_traces_v0.yaml",
+                "--out", out, "--config",
+                os.environ.get("OELLM_TOOL_CONFIG", "config/posttrain/traces/tool_traces_v0.yaml"),
                 "--teachers", "config/posttrain/traces/teachers.yaml", "--teacher", teacher,
                 "--url", f"{teacher}={url}/v1", "--judge-url", f"{url}/v1", "--judge-model", "teacher",
                 "--concurrency", str(conc), "--limit", str(remaining), "--seed", str(seed),
@@ -363,18 +364,31 @@ def client_env() -> dict:
     env.setdefault("OELLM_NLTK_DATA", str(pt.IFDEPS / "nltk_data"))
     env.setdefault("OELLM_PI_NODE", str(pt.HYBRID_ENV / "pi_node/bin/node"))
     env.setdefault("OELLM_PI_ROOT", str(pt.HYBRID_ENV / "pi_node/lib/node_modules/@earendil-works/pi-coding-agent"))
+    if "OELLM_PI_PLUGINS" not in env:
+        cand = Path(env["OELLM_PI_NODE"]).parents[1] / "lib" / "pi_plugins"
+        if cand.is_dir():
+            env["OELLM_PI_PLUGINS"] = str(cand)
     return env
 
 
-def wrap(task: dict, argv: list[str]) -> list[str]:
-    """synth: the autoexp env (as pool_teacher's generate); tool / sandboxed: the training image (bwrap, pandas)."""
+def wrap(task: dict, argv: list[str], site: str = "mn5") -> list[str]:
+    """synth: the autoexp env (as pool_teacher's generate); tool / sandboxed: the training image (bwrap, pandas).
+
+    On the lumi site the tool runner is a plain host client (tool_traces.py itself starts the apptainer sandbox for
+    pi), so it uses the same interpreter as the synth clients instead of the MN5 training image.
+    """
     if task["runner"] == "synth":
         return [str(pt.PY), *argv]
+    if site == "lumi":
+        if task["runner"] == "tool":
+            return [str(pt.PY), *argv]
+        raise SystemExit(f"runner {task['runner']!r} is not supported on site lumi")
     sing = pt.pick_singularity() or "singularity"
     env = client_env()
     keep = ["PYTHONPATH", "OELLM_LID_MODEL", "NLTK_DATA", "OELLM_NLTK_DATA", "OELLM_PI_NODE", "OELLM_PI_ROOT",
-            *sorted(CLIENT_ENV)]
-    return [sing, "exec", "-B", "/gpfs", str(pt.SIF), "env", *[f"{k}={env[k]}" for k in keep], "python3", *argv]
+            "OELLM_PI_PLUGINS", *sorted(CLIENT_ENV)]
+    return [sing, "exec", "-B", "/gpfs", str(pt.SIF), "env", *[f"{k}={env[k]}" for k in keep if k in env],
+            "python3", *argv]
 
 
 def split_concurrency(tasks: list[dict], total: int) -> dict[str, int]:
@@ -430,7 +444,8 @@ def run_clients(plan: dict, tasks: list[dict], url: str, a, deadline: float, ctx
         summary[t["name"]] = {"done_before": done, "target": int(t["target"]), "concurrency": conc[t["name"]]}
         if remaining <= 0:
             continue
-        argv = wrap(t, task_argv(plan, t, url, conc[t["name"]], remaining, a.teacher, a.seed))
+        argv = wrap(t, task_argv(plan, t, url, conc[t["name"]], remaining, a.teacher, a.seed),
+                    site=getattr(a, "site", "mn5"))
         log = open(logs / f"{t['name']}.{ctx['tag']}.log", "a")
         print(f"[synthgen] {t['name']}: {done}/{t['target']} done, +{remaining} at concurrency {conc[t['name']]}",
               flush=True)
@@ -663,7 +678,7 @@ def main(argv: list[str] | None = None) -> int:
             done = count_records(out_path(plan, t))
             print(f"# {t['name']}: {done}/{t['target']} done")
             print(shlex.join(wrap(t, task_argv(plan, t, "http://HEAD:8200", conc[t["name"]],
-                                               max(0, int(t["target"]) - done), a.teacher, a.seed))))
+                                               max(0, int(t["target"]) - done), a.teacher, a.seed), site=a.site)))
         return 0
 
     if not a.no_guard:

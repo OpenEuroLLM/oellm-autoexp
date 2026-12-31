@@ -1,0 +1,61 @@
+# LUMI override of tool_traces_v0.yaml: pi agent inside the Apptainer training image with the same plugin packages
+# as the developer pi, network=none + seccomp + the Unix-socket teacher bridge (pi_harness._UnixProxyBridge).
+# Other fields mirror tool_traces_v0.yaml; OELLM_PI_PLUGINS points to the staged plugin node_modules.
+fc:
+  max_user_turns: 6
+  max_tool_rounds: 10
+  max_tokens_per_turn: 8192
+  max_context_tokens: 65536
+  keep_unverified_sim: false
+  filters: {min_assistant_turns: 2, max_assistant_turns: 15, min_user_turns: 1, max_user_turns: 6,
+            max_same_call: 3, max_consecutive_same: 2, max_line_repeats: 6, max_tool_errors: 4}
+env:
+  max_tool_rounds: 24
+  max_tokens_per_turn: 8192
+  max_context_tokens: 65536
+  rephrase: true
+  free_followup: 0.3
+  filters: {min_assistant_turns: 2, max_assistant_turns: 48, min_user_turns: 2, max_user_turns: 6,
+            max_same_call: 4, max_tool_errors: 8}
+pi:
+  thinking: high
+  context_window: 98304
+  max_tokens: 16384
+  tools: "*"
+  extensions:
+    - "${OELLM_PI_PLUGINS}/node_modules/pi-background-tasks"
+    - "${OELLM_PI_PLUGINS}/node_modules/pi-subagents"
+    - "${OELLM_PI_PLUGINS}/node_modules/pi-process-monitor"
+    - "${OELLM_PI_PLUGINS}/node_modules/@maxiaochao/pi-toolkit"
+    - "${OELLM_PI_PLUGINS}/node_modules/pi-loop-mode"
+    - "${OELLM_PI_PLUGINS}/node_modules/@narumitw/pi-goal"
+  system_mode: pi
+  invoke_timeout_s: 1800
+  compat: {supportsDeveloperRole: false, supportsStore: false, maxTokensField: max_tokens}
+  sandbox:
+    backend: apptainer
+    apptainer_bin: /usr/bin/singularity
+    image: /scratch/project_465002530/containers/AutoExp_2026-07-02.sif
+    apptainer_network: none
+    apptainer_seccomp: true
+    allow_unix_sockets: true
+    require: [net, fs, pid, signal, syscalls]
+  per_teacher:
+    ds41flash: {compat: {thinkingFormat: chat-template,
+                         chatTemplateKwargs: {thinking_mode: thinking, reasoning_effort: 60}}}
+    glm53: {compat: {thinkingFormat: chat-template, chatTemplateKwargs: {reasoning_effort: high}}}
+    kimik31pro: {compat: {thinkingFormat: openai, supportsReasoningEffort: true}}
+    minimax_m31flash: {compat: {thinkingFormat: chat-template, chatTemplateKwargs: {reasoning_effort: high}}}
+    ds41flash_api: {compat: {thinkingFormat: chat-template, chatTemplateKwargs: {thinking: true}}}
+    qwen3_8b: {compat: {thinkingFormat: qwen-chat-template}}
+    qwen3_30b_think: {compat: {thinkingFormat: qwen-chat-template}}
+  filters: {min_assistant_turns: 2, max_assistant_turns: 60, min_user_turns: 1, max_user_turns: 6,
+            max_same_call: 4, max_tool_errors: 10}
+sandbox: {}
+user_sim:
+  sampling: {temperature: 0.8, top_p: 0.95, max_tokens: 4096}
+tool_sim:
+  sampling: {temperature: 0.3, top_p: 0.95, max_tokens: 4096}
+design:
+  sampling: {temperature: 1.0, top_p: 0.95, max_tokens: 12288}
+judge: {}
