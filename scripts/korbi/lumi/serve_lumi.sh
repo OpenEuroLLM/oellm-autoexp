@@ -28,6 +28,9 @@ m5f)
 *) echo "unknown model $WHICH"; exit 2 ;;
 esac
 EAGER=${EAGER:-1}; [ "$EAGER" = 1 ] && ARGS+=(--enforce-eager)
+# Sliding-window safetensors prefetch: 2 files ahead, matching the loader order; without it the default
+# whole-file prefetch starts all 48 shards at once and stretches DeepSeek cold loads to ~35-40 min.
+export VLLM_SAFETENSORS_PREFETCH_WINDOW=${VLLM_SAFETENSORS_PREFETCH_WINDOW:-2}
 mkdir -p $B/cache/$SLURM_JOB_ID
 export SINGULARITYENV_PREPEND_PATH=$V/bin
 ENVV=(VLLM_ROCM_USE_AITER=0 HF_HOME=$B/cache/hf TRITON_CACHE_DIR=$B/cache/triton VLLM_CACHE_ROOT=$B/cache/vllm
