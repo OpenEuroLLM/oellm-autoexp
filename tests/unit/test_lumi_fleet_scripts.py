@@ -24,3 +24,11 @@ def test_autopilot_uses_new_launcher_limits():
     assert "MAXLEN=98304,STARTUP_TIMEOUT_S=10800" in text
     assert "--job-name=pk_synth_auto" in text
     assert "squeue" in text and "sbatch" in text
+    assert '"tool_pi"' in text
+
+
+def test_launcher_exports_pi_harness_runtime():
+    text = LAUNCHER.read_text()
+    for frag in ("OELLM_PI_NODE", "OELLM_PI_ROOT", "OELLM_PI_PLUGINS",
+                 "OELLM_TOOL_CONFIG=config/posttrain/traces/tool_traces_v0_lumi.yaml", "SYNTHGEN_SITE=lumi"):
+        assert frag in text

@@ -25,7 +25,7 @@ STATUS = B + "/lumi_fleet_autopilot_status.txt"
 TASKS = [
     "chat", "nothink_spec", "bridge_spec", "if_human", "mtif_spec", "if_spec",
     "intent_chat", "levels", "safety_edgy", "safety_unsafe", "longctx",
-    "pushback", "premise", "prob_math", "prob_if",
+    "pushback", "premise", "prob_math", "prob_if", "tool_pi",
 ]
 INTERVAL_S = int(os.environ.get("AUTOPILOT_INTERVAL_S", "300"))
 DRY = "--dry-run" in sys.argv
