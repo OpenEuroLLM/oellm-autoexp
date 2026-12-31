@@ -98,9 +98,9 @@ backend:
     distributed_timeout_minutes: 30
     eval_iters: 20  # ~1 s each; 100 cost ~1.5% of the run
 
-    # Rolling checkpoint every ~15 min: an async save pauses training ~1 s after the first one
-    # (2-node test), and a crash then loses ~7 min instead of ~1 h on all nodes.
-    non_persistent_save_interval: 250
+    # Rolling checkpoint every ~29 min (3.45 s/step at 320 nodes): a crash loses ~15 min on average
+    # instead of ~1.9 h, at half the save pauses of 250 (first 320-node save paused ~30 s).
+    non_persistent_save_interval: 500
     non_persistent_ckpt_type: global
     non_persistent_global_ckpt_dir: /flash/project_462001516/ditty/ckpt
     # Reuse the save plan after a job's first save instead of re-planning it across all ranks
