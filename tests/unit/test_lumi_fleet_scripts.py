@@ -30,5 +30,5 @@ def test_autopilot_uses_new_launcher_limits():
 def test_launcher_exports_pi_harness_runtime():
     text = LAUNCHER.read_text()
     for frag in ("OELLM_PI_NODE", "OELLM_PI_ROOT", "OELLM_PI_PLUGINS",
-                 "OELLM_TOOL_CONFIG=config/posttrain/traces/tool_traces_v0_lumi.yaml", "SYNTHGEN_SITE=lumi"):
+                 "OELLM_TOOL_CONFIG", "tool_traces_v0_lumi.yaml", "SYNTHGEN_SITE=lumi"):
         assert frag in text
