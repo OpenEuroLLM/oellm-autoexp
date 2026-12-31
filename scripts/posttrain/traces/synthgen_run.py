@@ -379,7 +379,8 @@ def wrap(task: dict, argv: list[str], site: str = "mn5") -> list[str]:
     """
     if task["runner"] == "synth":
         return [str(pt.PY), *argv]
-    if site == "lumi":
+    runtime_site = site if site != "any" else os.environ.get("SYNTHGEN_SITE", "mn5")
+    if runtime_site == "lumi":
         if task["runner"] == "tool":
             return [str(pt.PY), *argv]
         raise SystemExit(f"runner {task['runner']!r} is not supported on site lumi")

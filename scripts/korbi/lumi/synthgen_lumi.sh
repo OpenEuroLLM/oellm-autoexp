@@ -39,6 +39,7 @@ export OELLM_PI_NODE=${OELLM_PI_NODE:-$B/pi_node/bin/node}
 export OELLM_PI_ROOT=${OELLM_PI_ROOT:-$B/pi_node/lib/node_modules/@earendil-works/pi-coding-agent}
 export OELLM_PI_PLUGINS=${OELLM_PI_PLUGINS:-$B/pi_node/lib/pi_plugins}
 export OELLM_TOOL_CONFIG=${OELLM_TOOL_CONFIG:-config/posttrain/traces/tool_traces_v0_lumi.yaml}
+export SYNTHGEN_SITE=lumi
 STEM=$(basename "$PLAN" .yaml)
 OUT=$B/out/$STEM; [ "$MODE" = smoke ] && OUT=$B/out_smoke/$STEM
 [ -n "${OUT_TAG:-}" ] && OUT=${OUT}_${OUT_TAG}

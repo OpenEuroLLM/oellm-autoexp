@@ -74,6 +74,10 @@ def test_synthgen_lumi_tool_wrap_and_config_override(monkeypatch):
     plan, tasks = sr.load_plan(str(TYPED), "B")
     tool = next(t for t in tasks if t["name"] == "tool_pi")
     assert sr.wrap(tool, ["x.py"], site="lumi") == [str(sr.pt.PY), "x.py"]
+    monkeypatch.setenv("SYNTHGEN_SITE", "lumi")
+    assert sr.wrap(tool, ["x.py"], site="any") == [str(sr.pt.PY), "x.py"]
+    monkeypatch.delenv("SYNTHGEN_SITE")
+    assert sr.wrap(tool, ["x.py"], site="any")[1] == "exec"
     assert sr.wrap(tool, ["x.py"], site="mn5")[1] == "exec"
     assert sr.wrap({"runner": "synth"}, ["y"], site="lumi") == [str(sr.pt.PY), "y"]
     with pytest.raises(SystemExit):
