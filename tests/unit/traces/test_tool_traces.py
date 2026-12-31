@@ -446,6 +446,42 @@ def test_pi_through_retrying_proxy_survives_teacher_failures(tmp_path):
     assert "Listed the files." in rec["conversation"][-1]["content"]
 
 
+def test_pi_config_extensions_flags_and_normalizer(tmp_path, monkeypatch):
+    from oellm_autoexp.traces import pi_harness as ph
+
+    ws = tmp_path / "ws"
+    (ws / "project").mkdir(parents=True)
+    prefix = tmp_path / "pi_node"
+    pi_root = prefix / "lib/node_modules/@earendil-works/pi-coding-agent"
+    plugin = prefix / "lib/pi_plugins/node_modules/pi-background-tasks"
+    pi_root.mkdir(parents=True)
+    plugin.mkdir(parents=True)
+    monkeypatch.setenv("OELLM_PI_EXT_TEST", str(prefix))
+    cfg = ph.PiConfig.from_dict({
+        "node": str(prefix / "bin/node"), "pi_root": str(pi_root),
+        "extensions": ["${OELLM_PI_EXT_TEST}/lib/pi_plugins/node_modules/pi-background-tasks"],
+        "tools": "*", "base_url": "http://127.0.0.1:9999/v1"})
+    assert cfg.extensions == [str(plugin)]
+    argv = ph.pi_argv(cfg, "/workspace", "hi", False)
+    i = argv.index("-e")
+    assert argv[i + 1] == str(plugin)
+    assert argv[argv.index("--tools") + 1] == "*"
+    norm = ph.normalizer(str(ws), str(pi_root), str(prefix))
+    assert norm(str(plugin / "ext.js")) == "/usr/local/lib/pi_plugins/node_modules/pi-background-tasks/ext.js"
+    assert norm(str(pi_root / "dist/bundle/cli.js")).startswith(ph.CANON_PI)
+    assert norm(str(ws / "project/a.txt")) == "/home/user/project/a.txt"
+    import oellm_autoexp.rl.sandbox as sbmod
+    fake = sbmod.Capabilities(bwrap=False, apptainer=True, unshare_net=False, unshare_pid=False,
+                              landlock_abi=0)
+    monkeypatch.setattr(sbmod, "probe_capabilities", lambda *_: fake)
+    sb = ph.make_sandbox(ph.PiConfig(node=str(prefix / "bin/node"), pi_root=str(pi_root),
+                                     extensions=cfg.extensions,
+                                     sandbox={"backend": "apptainer", "image": "/img/x.sif",
+                                              "apptainer_bin": "singularity", "apptainer_network": "host",
+                                              "require": ["fs", "pid", "signal"]}))
+    assert str(prefix.resolve()) in sb.config.extra_ro_paths
+
+
 # ------------------------------------------------------------------------------------------------ host leaks / seeds
 
 def test_scrubber_rewrites_and_rejects_planted_host_details(tmp_path):

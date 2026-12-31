@@ -178,6 +178,9 @@ class SandboxConfig:
     workspace_root: str | None = None  # parent dir of episode workspaces (node-local!)
     apptainer_bin: str = "apptainer"
     apptainer_extra_args: Sequence[str] = ()
+    # apptainer network isolation: "none" (--net --network none) or "host" (shared host network;
+    # needed when the sandboxed client must reach a localhost service such as the pi TeacherProxy)
+    apptainer_network: str = "none"
     # TCP ports sandboxed processes may connect to (e.g. a node-local web proxy, whose
     # address comes in through ``env``: http_proxy=http://127.0.0.1:PORT). Landlock filters
     # by port only (any address the network routes to); binding stays denied. With ports
@@ -416,6 +419,8 @@ class Sandbox:
         if not isinstance(config, SandboxConfig):
             config = SandboxConfig.from_dict(config)
         self.config = config
+        if config.apptainer_network not in ("none", "host"):
+            raise ValueError(f"unknown apptainer_network {config.apptainer_network!r} (use 'none' or 'host')")
         self.caps = probe_capabilities(config.apptainer_bin)
         self.backend = self._select_backend()
         self.isolation = self._isolation()
@@ -472,7 +477,10 @@ class Sandbox:
         cannot signal processes outside the sandbox (pid namespace or Landlock scope);
         syscalls: seccomp denylist active."""
         if self.backend == "apptainer":
-            return {"net", "fs", "pid", "signal"}
+            iso = {"fs", "pid", "signal"}
+            if self.config.apptainer_network == "none":
+                iso.add("net")
+            return iso
         if self.backend == "bwrap":
             iso = {"fs", "pid", "signal"}
             if self._netns or self.caps.landlock_abi >= 4:
@@ -620,15 +628,25 @@ class Sandbox:
         # apptainer: limits via ulimit inside (the Go starter does not tolerate RLIMIT_AS)
         cfg = self.config
         ulimits = (
+            f"mkdir -p \"${{TMPDIR:-{WORKSPACE_MOUNT}/.tmp}}\" 2>/dev/null || true; "
+            f"export HOME={WORKSPACE_MOUNT}; "
             f"ulimit -t {cfg.cpu_time_s} 2>/dev/null; "
             f"ulimit -v {cfg.memory_mb * 1024} 2>/dev/null; "
             f"ulimit -f {cfg.file_size_mb * 2048} 2>/dev/null; "
             f"ulimit -n {cfg.max_open_files} 2>/dev/null; "
             f"ulimit -c 0 2>/dev/null; umask 077; exec \"$@\""
         )
-        argv = [cfg.apptainer_bin, "exec", "--containall", "--no-home", "--net", "--network",
-                "none", "--bind", f"{ws.root}:{WORKSPACE_MOUNT}", "--pwd", WORKSPACE_MOUNT]
+        argv = [cfg.apptainer_bin, "exec", "--containall", "--no-home"]
+        if cfg.apptainer_network == "none":
+            argv += ["--net", "--network", "none"]
+        argv += ["--bind", f"{ws.root}:{WORKSPACE_MOUNT}", "--pwd", WORKSPACE_MOUNT]
+        # read-only runtime paths (e.g. the node prefix and pi package for pi_harness)
+        for p in cfg.extra_ro_paths:
+            if p and os.path.lexists(p):
+                argv += ["--bind", f"{p}:{p}:ro"]
         for k, v in env.items():
+            if k == "HOME":
+                continue  # singularity refuses to override HOME; set it inside the shell wrapper
             argv += ["--env", f"{k}={v}"]
         argv += list(cfg.apptainer_extra_args)
         argv += [cfg.image, "/bin/sh", "-c", ulimits, "sh", *cmd]

@@ -32,7 +32,7 @@ from typing import Any, Iterable, Mapping, Sequence
 # never rewritten as "names" (would corrupt ordinary text); their presence is not a leak either
 _COMMON = {"user", "users", "root", "staff", "wheel", "admin", "sudo", "adm", "docker", "nogroup", "nobody", "sandbox",
            "test", "dev", "data", "home", "project"}
-DENY_STATIC = [r"/gpfs/", r"/e/scratch", r"/e/data1", r"/p/project", r"/p/scratch", r"\beit\d{6}\b",
+DENY_STATIC = [r"/gpfs/", r"/e/scratch", r"/e/data1", r"/p/project", r"/p/scratch", r"/scratch/project_\d+", r"\beit\d{6}\b",
                r"\behpc\d{3}\b", r"\bcns\d{3}\b", r"\balogin\d\b", r"\bglogin\d\b", r"\bas\d\dr\d+b\d+\b",
                r"\.bsc\.es\b", r"\.fz-juelich\.de\b", r"/tmp/claude-\d+", r"miniconda3", r"/\.nvm/", r"\bkorbip\b",
                r"\bpoeppel\w*\b"]

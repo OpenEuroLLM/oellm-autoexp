@@ -176,16 +176,38 @@ def test_apptainer_command_line(monkeypatch, workspace):
     fake = sb.Capabilities(bwrap=False, apptainer=True, unshare_net=False, unshare_pid=False,
                            landlock_abi=0)
     monkeypatch.setattr(sb, "probe_capabilities", lambda *_: fake)
+    ro = workspace.root.parent / "ro_runtime"
+    ro.mkdir()
     box = Sandbox(SandboxConfig(backend="auto", image="/img/task.sif", memory_mb=512,
-                                require=("net", "fs", "pid")))
+                                require=("net", "fs", "pid"), extra_ro_paths=(str(ro),),
+                                apptainer_bin="singularity"))
     assert box.backend == "apptainer"
     argv, _env = box.build_argv(["python3", "x.py"], workspace, "tok")
     joined = " ".join(argv)
-    for frag in ("exec --containall --no-home --net --network none",
-                 f"--bind {workspace.root}:/workspace", "--pwd /workspace", "/img/task.sif",
-                 "ulimit -v 524288"):
+    for frag in ("singularity exec --containall --no-home --net --network none",
+                 f"--bind {workspace.root}:/workspace", f"--bind {ro}:{ro}:ro",
+                 "--pwd /workspace", "/img/task.sif", "ulimit -v 524288",
+                 "export HOME=/workspace"):
         assert frag in joined
+    assert not any(a == "HOME=/workspace" for a in argv)  # cannot override HOME via singularity --env
     assert argv[-2:] == ["python3", "x.py"]
+
+
+def test_apptainer_host_network_and_validation(monkeypatch, workspace):
+    import oellm_autoexp.rl.sandbox as sb
+
+    fake = sb.Capabilities(bwrap=False, apptainer=True, unshare_net=False, unshare_pid=False,
+                           landlock_abi=0)
+    monkeypatch.setattr(sb, "probe_capabilities", lambda *_: fake)
+    box = Sandbox(SandboxConfig(backend="apptainer", image="/img/task.sif", apptainer_network="host",
+                                require=("fs", "pid", "signal")))
+    assert box.isolation == {"fs", "pid", "signal"}
+    argv, _env = box.build_argv(["python3", "x.py"], workspace, "tok")
+    joined = " ".join(argv)
+    assert "--net" not in argv and "--network" not in argv
+    assert "--containall --no-home --bind" in joined
+    with pytest.raises(ValueError):
+        Sandbox(SandboxConfig(backend="apptainer", image="/img/task.sif", apptainer_network="bogus"))
 
 
 @pytest.mark.skipif(not os.environ.get("OELLM_RL_TEST_SIF"), reason="set OELLM_RL_TEST_SIF")

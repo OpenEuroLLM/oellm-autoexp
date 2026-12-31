@@ -72,6 +72,7 @@ class PiConfig:
         "supportsDeveloperRole": False, "supportsStore": False, "maxTokensField": "max_tokens"})
     sampling_params: dict = dataclasses.field(default_factory=dict)  # merged into every request body
     tools: str = "read,bash,edit,write"
+    extensions: list[str] = dataclasses.field(default_factory=list)  # local pi packages/files loaded with -e
     system_mode: str = "pi"                  # pi: keep pi's system prompt | ours: replace it (--system-prompt)
     our_system: str = ("You are a coding assistant. Help the user inspect files, run commands and modify code in "
                        "the current working directory.")
@@ -90,6 +91,11 @@ class PiConfig:
     def from_dict(cls, d: Mapping | None) -> "PiConfig":
         d = dict(d or {})
         d.pop("per_teacher", None)  # resolved by the CLI (tool_traces.py run) per teacher
+        for key in ("node", "pi_root", "node_prefix"):
+            if isinstance(d.get(key), str):
+                d[key] = os.path.expandvars(d[key])
+        if d.get("extensions"):
+            d["extensions"] = [os.path.expandvars(str(x)) for x in d["extensions"]]
         base = cls()
         f = dataclasses.replace(base.filters, **(d.pop("filters", None) or {}))
         return cls(filters=f, **d)
@@ -130,9 +136,28 @@ def write_agent_dir(agent: Path, cfg: PiConfig) -> None:
     (agent / "settings.json").write_text(json.dumps(settings, indent=1))
 
 
+def node_prefix_of(cfg: PiConfig) -> str:
+    return cfg.node_prefix or str(Path(cfg.node).parents[1])
+
+
 def make_sandbox(cfg: PiConfig) -> Sandbox:
-    prefix = cfg.node_prefix or str(Path(cfg.node).resolve().parents[1])
-    ro = [prefix, str(Path(cfg.pi_root).resolve())]
+    prefix = node_prefix_of(cfg)
+
+    def add_ro(path: str | Path, out: list[str]) -> None:
+        for cand in (str(path), str(Path(path).resolve())):
+            if cand and cand not in out and os.path.exists(cand):
+                out.append(cand)
+
+    ro: list[str] = []
+    add_ro(prefix, ro)
+    add_ro(cfg.pi_root, ro)
+    prefix_real = Path(prefix).resolve()
+    for p in cfg.extensions:
+        rp = Path(p).resolve()
+        if rp.is_relative_to(prefix_real):
+            continue  # already covered by the node-prefix bind
+        add_ro(Path(p), ro)
+        add_ro(Path(p).parent, ro)
     sc = {"timeout_s": cfg.invoke_timeout_s, "cpu_time_s": cfg.cpu_time_s, "memory_mb": cfg.memory_mb,
           "max_output_bytes": 1 << 20, "max_open_files": 4096, "file_size_mb": 256, "workspace_quota_mb": 1024,
           "extra_ro_paths": ro, "allow_connect_ports": [cfg.port()], "require": ["net", "fs", "signal", "syscalls"],
@@ -141,9 +166,14 @@ def make_sandbox(cfg: PiConfig) -> Sandbox:
 
 
 def pi_argv(cfg: PiConfig, root_in_sb: str, prompt: str, cont: bool) -> list[str]:
+    node_dir = str(Path(cfg.node).resolve().parent)
     env = [f"PI_CODING_AGENT_DIR={root_in_sb}/agent", "PI_OFFLINE=1", "PI_SKIP_VERSION_CHECK=1", "PI_TELEMETRY=0",
-           f"HOME={root_in_sb}", "NO_COLOR=1", "TERM=dumb", "USER=user", "LOGNAME=user", "HOSTNAME=sandbox"]
-    argv = ["/usr/bin/env", "-C", f"{root_in_sb}/project", *env, cfg.node, cfg.cli, "-p", *PI_FLAGS,
+           f"HOME={root_in_sb}", "NO_COLOR=1", "TERM=dumb", "USER=user", "LOGNAME=user", "HOSTNAME=sandbox",
+           f"PATH={node_dir}:/usr/local/bin:/usr/bin:/bin"]
+    ext_args: list[str] = []
+    for p in cfg.extensions:
+        ext_args += ["-e", p]
+    argv = ["/usr/bin/env", "-C", f"{root_in_sb}/project", *env, cfg.node, cfg.cli, "-p", *PI_FLAGS, *ext_args,
             "--session-dir", f"{root_in_sb}/sessions", "--model", f"{cfg.provider}/{cfg.model}",
             "--thinking", cfg.thinking, "--tools", cfg.tools]
     if cfg.system_mode == "ours":
@@ -188,9 +218,13 @@ def _branch(entries: Sequence[dict]) -> list[dict]:
     return out[::-1]
 
 
-def normalizer(ws_root: str, pi_root: str):
-    pairs = sorted([(str(Path(ws_root) / "project"), CANON_PROJECT), (str(Path(pi_root).resolve()), CANON_PI),
-                    (str(pi_root), CANON_PI), (str(ws_root), CANON_HOME)], key=lambda p: -len(p[0]))
+def normalizer(ws_root: str, pi_root: str, node_prefix: str | None = None):
+    pairs = [(str(Path(ws_root) / "project"), CANON_PROJECT), (str(Path(pi_root).resolve()), CANON_PI),
+             (str(pi_root), CANON_PI), (str(ws_root), CANON_HOME)]
+    if node_prefix:
+        pairs.append((str(Path(node_prefix).resolve()), "/usr/local"))
+        pairs.append((str(node_prefix), "/usr/local"))
+    pairs = sorted(pairs, key=lambda p: -len(p[0]))
 
     def norm(s: str) -> str:
         for a, b in pairs:
@@ -491,10 +525,11 @@ async def run_pi_session(session: Mapping[str, Any], teacher: TeacherConfig, cfg
                 p = proj / rel
                 shutil.rmtree(p, ignore_errors=True) if p.is_dir() else (p.unlink() if p.exists() else None)
         entries = read_session(root / "sessions")
-        norm = normalizer(str(root) if sandbox.workspace_mount is None else in_sb, cfg.pi_root)
+        prefix = node_prefix_of(cfg)
+        norm = normalizer(str(root) if sandbox.workspace_mount is None else in_sb, cfg.pi_root, prefix)
         conv, schemas, cinfo = session_to_conversation(entries, norm)
         if sandbox.workspace_mount is not None:  # bwrap / apptainer: also map the host path (verifier output)
-            host_norm = normalizer(str(root), cfg.pi_root)
+            host_norm = normalizer(str(root), cfg.pi_root, prefix)
             conv = [{**m, "content": host_norm(m["content"])} for m in conv]
         if keep_dir:
             dst = Path(keep_dir) / re.sub(r"[^\w.-]+", "_", rec["id"])
