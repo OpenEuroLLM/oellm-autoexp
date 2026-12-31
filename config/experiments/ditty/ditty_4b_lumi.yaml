@@ -74,7 +74,10 @@ backend:
     HF_HUB_OFFLINE: "1"
     TRITON_HOME: /tmp/triton_cache
   megatron:
-    lr: 0.000142 #1.42e-4 from https://github.com/OpenEuroLLM/Taskboard/issues/473#issuecomment-7840039275
+    # Multilingual HP law, jointly optimal LR and batch size for 4.3B-15TT: eta* = 4.94e-4
+    # (95% PI 2.78e-4 to 8.77e-4) at b* = 5143 seqs. The fixed-b law gives 1.61e-4 at b = 5120
+    # (1.42e-4 at 4096), below that interval: its ln(D/D0) terms extrapolate 300x past D0.
+    lr: 0.000494
     # 320 nodes x 8 GCDs x micro batch 1 x 2 microbatches = 5120; 715,256 steps for 15T tokens.
     global_batch_size: 5120
     exit_signal_handler: true
@@ -100,6 +103,9 @@ backend:
     non_persistent_save_interval: 250
     non_persistent_ckpt_type: global
     non_persistent_global_ckpt_dir: /flash/project_462001516/ditty/ckpt
+    # Reuse the save plan after a job's first save instead of re-planning it across all ranks
+    # every time (as on 32B); tested fresh and resumed on 2 nodes (jobs 24813071, 24813313).
+    ckpt_assume_constant_structure: true
     #
     save_interval: 4000  # permanent: every 84B tokens (~3.8 h); ~190 checkpoints, ~11 TB, ~0.5M files
     save: /scratch/project_462001516/ditty/ckpt
@@ -125,7 +131,7 @@ slurm:
   sbatch:
     nodes: 320  # TP1 GBS 5120: 2373 tok/s/GPU (job 24764373); node count must divide 640
     partition: standard-g
-    account: project_465002530
+    account: project_462001516
     time: "48:00:00"
     signal: "TERM@1800"
     # Broken nodes, comma-separated, with the reason and date:
