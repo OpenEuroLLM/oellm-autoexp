@@ -47,3 +47,14 @@ def test_cluster_watch_ignores_heartbeat_and_monitor_pids():
     b = mod._signature("pool=p monitor_age_s=99.0 hosts=host001:idle 123 4,host002:busy run.1 456 4\n"
                        "monitor=222 name\njob=1|a|RUNNING|4\n", "alerts=none\n")
     assert a == b
+
+
+def test_cluster_watch_ignores_quick30_probe_churn():
+    import importlib.util
+    watch = ROOT / "scripts/korbi/jupiter/cluster_watch_local.py"
+    spec = importlib.util.spec_from_file_location("cwatch3", watch)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    a = mod._signature("job=1|jupiter_pool_quick30_host1|RUNNING|1\n", "alerts=none\n")
+    b = mod._signature("job=1|jupiter_pool_quick30_host1|PENDING|1\n", "alerts=none\n")
+    assert a == b and not a["jupiter"]["jobs"]

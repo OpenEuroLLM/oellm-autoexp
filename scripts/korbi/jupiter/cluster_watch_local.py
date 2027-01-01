@@ -52,12 +52,15 @@ def _signature(jtxt: str, ltxt: str) -> dict:
     for ln in jtxt.splitlines():
         if ln.startswith("job="):
             parts = ln[4:].split("|")
-            if len(parts) >= 3:
+            if len(parts) >= 4 and "jupiter_pool_quick30" not in parts[1]:
                 j["jobs"].append(parts[0] + ":" + parts[2] + ":" + parts[3])
         elif ln.startswith("pool="):
+            if "jupiter_pool_quick30" in ln.split()[0]:
+                continue
             j["pools"].append(_pool_signature(ln))
         elif ln.startswith("recent="):
-            j["recent"].append(ln)
+            if "jupiter_pool_quick30" not in ln:
+                j["recent"].append(ln)
     l = {}
     for ln in ltxt.splitlines():
         if "=" in ln:
