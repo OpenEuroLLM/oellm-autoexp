@@ -80,3 +80,14 @@ def test_cluster_watch_keeps_waiting_on_unhealthy_snapshot():
     spec.loader.exec_module(mod)
     src = inspect.getsource(mod.main)
     assert "failures >= 10" in src and "if not jup_ok:" in src
+
+
+def test_cluster_watch_sorts_job_order():
+    import importlib.util
+    watch = ROOT / "scripts/korbi/jupiter/cluster_watch_local.py"
+    spec = importlib.util.spec_from_file_location("cwatch6", watch)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    a = mod._signature("job=2|b|PENDING|4\njob=1|a|RUNNING|1\n", "alerts=none\n")
+    b = mod._signature("job=1|a|RUNNING|1\njob=2|b|PENDING|4\n", "alerts=none\n")
+    assert a == b and a["jupiter"]["jobs"] == ["1:RUNNING:1", "2:PENDING:4"]

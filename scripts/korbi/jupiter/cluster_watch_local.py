@@ -69,6 +69,9 @@ def _signature(jtxt: str, ltxt: str) -> dict:
         elif ln.startswith("recent="):
             if "jupiter_pool_quick30" not in ln:
                 j["recent"].append(ln)
+    j["jobs"].sort()
+    j["pools"].sort()
+    j["recent"].sort()
     l = {}
     for ln in ltxt.splitlines():
         if "=" in ln:
