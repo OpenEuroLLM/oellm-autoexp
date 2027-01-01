@@ -25,19 +25,39 @@ def _sh(argv: list[str], timeout: int = 45) -> str:
         return ""
 
 
+def _pool_signature(line: str) -> str:
+    """Normalize a pool line, dropping heartbeat ages, ledger timestamps, and monitor pids."""
+    name = ""
+    hosts = ""
+    for part in line.split():
+        if part.startswith("pool="):
+            name = part
+        elif part.startswith("hosts="):
+            hosts = part[6:]
+    norm = []
+    for item in hosts.split(","):
+        if not item:
+            continue
+        h, _, st = item.partition(":")
+        toks = st.split()
+        state = toks[0] if toks else "unknown"
+        if state == "busy" and len(toks) > 1:
+            state = "busy:" + toks[1]
+        norm.append(f"{h}:{state}")
+    return name + " hosts=" + ",".join(norm)
+
+
 def _signature(jtxt: str, ltxt: str) -> dict:
-    j = {"jobs": [], "pools": [], "recent": [], "monitors": []}
+    j = {"jobs": [], "pools": [], "recent": []}
     for ln in jtxt.splitlines():
         if ln.startswith("job="):
             parts = ln[4:].split("|")
             if len(parts) >= 3:
                 j["jobs"].append(parts[0] + ":" + parts[2] + ":" + parts[3])
         elif ln.startswith("pool="):
-            j["pools"].append(ln)
+            j["pools"].append(_pool_signature(ln))
         elif ln.startswith("recent="):
             j["recent"].append(ln)
-        elif ln.startswith("monitor="):
-            j["monitors"].append(ln.split()[0])
     l = {}
     for ln in ltxt.splitlines():
         if "=" in ln:

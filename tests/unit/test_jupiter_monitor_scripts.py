@@ -34,3 +34,16 @@ def test_cluster_watch_local_compiles_and_diffs():
     new = mod._signature("job=1|a|COMPLETED|4\n", "pk_synth_running=0\n")
     changes = mod._diff(old, new)
     assert any("jupiter" in c for c in changes) and any("lumi" in c for c in changes)
+
+
+def test_cluster_watch_ignores_heartbeat_and_monitor_pids():
+    import importlib.util
+    watch = ROOT / "scripts/korbi/jupiter/cluster_watch_local.py"
+    spec = importlib.util.spec_from_file_location("cwatch2", watch)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    a = mod._signature("pool=p monitor_age_s=1.0 hosts=host001:idle 123 4,host002:busy run.1 456 4\n"
+                       "monitor=111 name\njob=1|a|RUNNING|4\n", "alerts=none\n")
+    b = mod._signature("pool=p monitor_age_s=99.0 hosts=host001:idle 123 4,host002:busy run.1 456 4\n"
+                       "monitor=222 name\njob=1|a|RUNNING|4\n", "alerts=none\n")
+    assert a == b
