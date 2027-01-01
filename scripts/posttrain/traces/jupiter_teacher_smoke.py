@@ -58,6 +58,11 @@ def env_for(py: str) -> dict:
             path = env.get("PATH", "")
             if str(candidate) not in path.split(os.pathsep):
                 env["PATH"] = str(candidate) + os.pathsep + path
+    gcc_home = Path("/e/software/default/stages/2026/software/GCCcore/14.3.0")
+    if (gcc_home / "bin" / "gcc").exists():
+        path = env.get("PATH", "")
+        if str(gcc_home / "bin") not in path.split(os.pathsep):
+            env["PATH"] = str(gcc_home / "bin") + os.pathsep + path
     cuda_home = Path("/e/software/default/stages/2026/software/CUDA/13")
     if (cuda_home / "bin" / "nvcc").exists():
         env.setdefault("CUDA_HOME", str(cuda_home))

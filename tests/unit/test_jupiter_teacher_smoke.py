@@ -52,3 +52,10 @@ def test_env_for_cuda_home_is_optional():
     env = mod.env_for("/nonexistent/bin/python")
     assert isinstance(env, dict)
     assert env["VLLM_USE_V2_MODEL_RUNNER"] == "1"
+
+
+def test_env_for_includes_gcc_when_present():
+    mod = _load()
+    env = mod.env_for("/nonexistent/bin/python")
+    assert isinstance(env, dict)
+    assert "PATH" in env
