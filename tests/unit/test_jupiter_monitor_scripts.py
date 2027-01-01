@@ -49,15 +49,18 @@ def test_cluster_watch_ignores_heartbeat_and_monitor_pids():
     assert a == b
 
 
-def test_cluster_watch_ignores_quick30_probe_churn():
+def test_cluster_watch_includes_quick30_and_smoke():
     import importlib.util
     watch = ROOT / "scripts/korbi/jupiter/cluster_watch_local.py"
     spec = importlib.util.spec_from_file_location("cwatch3", watch)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    a = mod._signature("job=1|jupiter_pool_quick30_host1|RUNNING|1\n", "alerts=none\n")
-    b = mod._signature("job=1|jupiter_pool_quick30_host1|PENDING|1\n", "alerts=none\n")
-    assert a == b and not a["jupiter"]["jobs"]
+    a = mod._signature("job=1|jupiter_pool_quick30_host1|RUNNING|1\nsmoke=ds41_smoke5 summary=no log=no\n", "alerts=none\n")
+    b = mod._signature("job=1|jupiter_pool_quick30_host1|PENDING|1\nsmoke=ds41_smoke5 summary=yes log=yes\n", "alerts=none\n")
+    assert a["jupiter"]["jobs"] == ["1:RUNNING:1"]
+    assert a["jupiter"]["smoke"] == ["smoke=ds41_smoke5 summary=no log=no"]
+    assert b["jupiter"]["smoke"] == ["smoke=ds41_smoke5 summary=yes log=yes"]
+    assert len(mod._diff(a, b)) >= 1
 
 
 def test_cluster_watch_rejects_squeue_failure():

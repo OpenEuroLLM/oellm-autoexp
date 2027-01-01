@@ -15,6 +15,12 @@ from pathlib import Path
 
 JUP_STATUS = "/e/scratch/e-sta-openeurollm/poeppel1/pool_state/jupiter_cluster_status.txt"
 LUMI_STATUS = "/scratch/project_465002530/poppelko_serve/lumi_datagen_status.txt"
+SMOKE_DIR = "/e/scratch/e-sta-openeurollm/poeppel1/posttrain_tests"
+SMOKE_CMD = ("for d in " + SMOKE_DIR + "/ds41_smoke*; do "
+             "[ -d \"$d\" ] || continue; "
+             "printf 'smoke=%s summary=%s log=%s\\n' \"$(basename \"$d\")\" "
+             "\"$([ -f \"$d/summary.json\" ] && echo yes || echo no)\" "
+             "\"$([ -f \"$d/server.log\" ] && echo yes || echo no)\"; done")
 
 
 def _sh(argv: list[str], timeout: int = 45) -> str:
@@ -56,22 +62,22 @@ def _jupiter_healthy(jtxt: str) -> bool:
 
 
 def _signature(jtxt: str, ltxt: str) -> dict:
-    j = {"jobs": [], "pools": [], "recent": []}
+    j = {"jobs": [], "pools": [], "recent": [], "smoke": []}
     for ln in jtxt.splitlines():
         if ln.startswith("job="):
             parts = ln[4:].split("|")
-            if len(parts) >= 4 and "jupiter_pool_quick30" not in parts[1]:
+            if len(parts) >= 4:
                 j["jobs"].append(parts[0] + ":" + parts[2] + ":" + parts[3])
         elif ln.startswith("pool="):
-            if "jupiter_pool_quick30" in ln.split()[0]:
-                continue
             j["pools"].append(_pool_signature(ln))
         elif ln.startswith("recent="):
-            if "jupiter_pool_quick30" not in ln:
-                j["recent"].append(ln)
+            j["recent"].append(ln)
+        elif ln.startswith("smoke="):
+            j["smoke"].append(ln)
     j["jobs"].sort()
     j["pools"].sort()
     j["recent"].sort()
+    j["smoke"].sort()
     l = {}
     for ln in ltxt.splitlines():
         if "=" in ln:
@@ -111,7 +117,7 @@ def main() -> int:
     failures = 0
     history = Path("/tmp/cluster_watch_history.jsonl")
     while time.time() < deadline:
-        jtxt = _sh([args.jupiter_ssh, "cat " + JUP_STATUS])
+        jtxt = _sh([args.jupiter_ssh, "cat " + JUP_STATUS + "; " + SMOKE_CMD])
         ltxt = _sh(["ssh", "-o", "ConnectTimeout=15", args.lumi_ssh, "cat " + LUMI_STATUS])
         raw_ok = bool(jtxt) and bool(ltxt)
         if not raw_ok:
