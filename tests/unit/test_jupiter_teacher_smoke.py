@@ -28,3 +28,15 @@ def test_env_defaults_are_offline_and_prefetch_tuned():
     assert mod.ENV_DEFAULTS["HF_HUB_OFFLINE"] == "1"
     assert mod.ENV_DEFAULTS["VLLM_SAFETENSORS_PREFETCH_THREADS"] == "8"
     assert mod.ENV_DEFAULTS["VLLM_HANDSHAKE_TIMEOUT_MINS"] == "45"
+
+
+def test_env_for_adds_nvidia_nvrtc_library_path(tmp_path):
+    mod = _load()
+    py = tmp_path / "env" / "bin" / "python"
+    lib = tmp_path / "env" / "lib" / "python3.12" / "site-packages" / "nvidia" / "cu13" / "lib"
+    py.parent.mkdir(parents=True)
+    py.write_text("")
+    lib.mkdir(parents=True)
+    env = mod.env_for(str(py))
+    assert str(lib) in env["LD_LIBRARY_PATH"].split(":")
+    assert env["HF_HUB_OFFLINE"] == "1"

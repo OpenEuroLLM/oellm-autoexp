@@ -35,6 +35,28 @@ ENV_DEFAULTS = {
 }
 
 
+def env_for(py: str) -> dict:
+    """Environment for the server: offline defaults plus CUDA/NVRTC and ninja lookup paths.
+
+    The vLLM 0.32 wheel keeps libnvrtc-builtins in nvidia/cu13/lib inside the env, but the
+    Humming JIT loader looks for it through LD_LIBRARY_PATH. Without this path the first
+    MXFP8 weight transform fails with ``failed to open libnvrtc-builtins.so.13.0``.
+    """
+    env = dict(os.environ)
+    env.update(ENV_DEFAULTS)
+    prefix = Path(py).resolve().parent.parent
+    libs = sorted(prefix.glob("lib/python*/site-packages/nvidia/cu13/lib"))
+    if libs:
+        old = env.get("LD_LIBRARY_PATH", "")
+        env["LD_LIBRARY_PATH"] = os.pathsep.join([str(libs[0])] + ([old] if old else []))
+    for candidate in (Path("/e/home/jusers/poeppel1/jupiter/work/venv/bin"),):
+        if (candidate / "ninja").exists():
+            path = env.get("PATH", "")
+            if str(candidate) not in path.split(os.pathsep):
+                env["PATH"] = str(candidate) + os.pathsep + path
+    return env
+
+
 def server_argv(py: str, model: str, port: int, max_len: int, gpu_mem: float,
                 max_batch_tokens: int, layout: str) -> list[str]:
     argv = [py, "-m", "vllm.entrypoints.openai.api_server", "--model", model,
@@ -98,8 +120,7 @@ def run(py: str, model: str, port: int, out: Path, max_len: int, gpu_mem: float,
         max_batch_tokens: int, layout: str, wait_s: int) -> int:
     out.mkdir(parents=True, exist_ok=True)
     log = out / "server.log"
-    env = dict(os.environ)
-    env.update(ENV_DEFAULTS)
+    env = env_for(py)
     argv = server_argv(py, model, port, max_len, gpu_mem, max_batch_tokens, layout)
     print("[smoke] argv:", " ".join(argv), flush=True)
     with log.open("w") as lf:
