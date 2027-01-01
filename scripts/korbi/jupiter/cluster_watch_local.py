@@ -47,6 +47,14 @@ def _pool_signature(line: str) -> str:
     return name + " hosts=" + ",".join(norm)
 
 
+def _jupiter_healthy(jtxt: str) -> bool:
+    """True only when the status file was written from a successful squeue call."""
+    for ln in jtxt.splitlines():
+        if ln.startswith("time="):
+            return "squeue_rc=0" in ln.split()
+    return False
+
+
 def _signature(jtxt: str, ltxt: str) -> dict:
     j = {"jobs": [], "pools": [], "recent": []}
     for ln in jtxt.splitlines():
@@ -99,19 +107,20 @@ def main() -> int:
     while time.time() < deadline:
         jtxt = _sh([args.jupiter_ssh, "cat " + JUP_STATUS])
         ltxt = _sh(["ssh", "-o", "ConnectTimeout=15", args.lumi_ssh, "cat " + LUMI_STATUS])
-        if not jtxt or not ltxt:
+        jup_ok = bool(jtxt) and _jupiter_healthy(jtxt)
+        if not jup_ok or not ltxt:
             failures += 1
             if failures >= 3:
-                print(f"cluster watcher: status fetch failed 3 times (jupiter={bool(jtxt)} lumi={bool(ltxt)})", flush=True)
+                print(f"cluster watcher: status fetch failed 3 times (jupiter={jup_ok} lumi={bool(ltxt)})", flush=True)
                 return 1
         else:
             failures = 0
         sig = _signature(jtxt, ltxt)
-        if jtxt and ltxt:
+        if jup_ok and ltxt:
           with history.open("a") as fh:
             fh.write(json.dumps({"t": time.time(), "sig": sig}, separators=(",", ":")) + "\n")
         if baseline is None:
-            if not jtxt or not ltxt:
+            if not jup_ok or not ltxt:
                 time.sleep(args.interval)
                 continue
             baseline = sig

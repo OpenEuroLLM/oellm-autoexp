@@ -58,3 +58,13 @@ def test_cluster_watch_ignores_quick30_probe_churn():
     a = mod._signature("job=1|jupiter_pool_quick30_host1|RUNNING|1\n", "alerts=none\n")
     b = mod._signature("job=1|jupiter_pool_quick30_host1|PENDING|1\n", "alerts=none\n")
     assert a == b and not a["jupiter"]["jobs"]
+
+
+def test_cluster_watch_rejects_squeue_failure():
+    import importlib.util
+    watch = ROOT / "scripts/korbi/jupiter/cluster_watch_local.py"
+    spec = importlib.util.spec_from_file_location("cwatch4", watch)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert not mod._jupiter_healthy("time=... pending=0 running=0 squeue_rc=1 sacct_rc=0\n")
+    assert mod._jupiter_healthy("time=... pending=0 running=0 squeue_rc=0 sacct_rc=0\n")
