@@ -21,3 +21,16 @@ def test_parse_squeue_and_sacct():
                      "start": "2027-01-01", "limited_left": "01:50:00"}]
     rows = mod.parse_sacct("3275202|probe|COMPLETED|2027-01-01|2027-01-01|00:12:30|1|jpbo\n")
     assert len(rows) == 1 and rows[0]["state"] == "COMPLETED"
+
+
+def test_cluster_watch_local_compiles_and_diffs():
+    import importlib.util
+    watch = ROOT / "scripts/korbi/jupiter/cluster_watch_local.py"
+    subprocess.run([sys.executable, "-m", "py_compile", str(watch)], check=True)
+    spec = importlib.util.spec_from_file_location("cwatch", watch)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    old = mod._signature("job=1|a|RUNNING|4\n", "pk_synth_running=45\n")
+    new = mod._signature("job=1|a|COMPLETED|4\n", "pk_synth_running=0\n")
+    changes = mod._diff(old, new)
+    assert any("jupiter" in c for c in changes) and any("lumi" in c for c in changes)
