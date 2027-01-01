@@ -107,22 +107,26 @@ def main() -> int:
     while time.time() < deadline:
         jtxt = _sh([args.jupiter_ssh, "cat " + JUP_STATUS])
         ltxt = _sh(["ssh", "-o", "ConnectTimeout=15", args.lumi_ssh, "cat " + LUMI_STATUS])
-        jup_ok = bool(jtxt) and _jupiter_healthy(jtxt)
-        if not jup_ok or not ltxt:
+        raw_ok = bool(jtxt) and bool(ltxt)
+        if not raw_ok:
             failures += 1
-            if failures >= 3:
-                print(f"cluster watcher: status fetch failed 3 times (jupiter={jup_ok} lumi={bool(ltxt)})", flush=True)
+            if failures >= 10:
+                print(f"cluster watcher: status fetch failed 10 times (jupiter={bool(jtxt)} lumi={bool(ltxt)})", flush=True)
                 return 1
         else:
             failures = 0
+        jup_ok = raw_ok and _jupiter_healthy(jtxt)
+        if not jup_ok:
+            # The login-node monitor can briefly record squeue_rc=1 (e.g. squeue timeout).
+            # Wait for the next healthy snapshot instead of treating it as an empty cluster.
+            if args.once:
+                return 1
+            time.sleep(args.interval)
+            continue
         sig = _signature(jtxt, ltxt)
-        if jup_ok and ltxt:
-          with history.open("a") as fh:
+        with history.open("a") as fh:
             fh.write(json.dumps({"t": time.time(), "sig": sig}, separators=(",", ":")) + "\n")
         if baseline is None:
-            if not jup_ok or not ltxt:
-                time.sleep(args.interval)
-                continue
             baseline = sig
             print(f"cluster watcher baseline: jupiter_jobs={len(sig['jupiter']['jobs'])} "
                   f"lumi={sig['lumi']}", flush=True)

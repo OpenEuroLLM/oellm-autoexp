@@ -68,3 +68,15 @@ def test_cluster_watch_rejects_squeue_failure():
     spec.loader.exec_module(mod)
     assert not mod._jupiter_healthy("time=... pending=0 running=0 squeue_rc=1 sacct_rc=0\n")
     assert mod._jupiter_healthy("time=... pending=0 running=0 squeue_rc=0 sacct_rc=0\n")
+
+
+def test_cluster_watch_keeps_waiting_on_unhealthy_snapshot():
+    # The main loop now waits for a healthy snapshot instead of exiting after 3 stale reads.
+    import inspect
+    import importlib.util
+    watch = ROOT / "scripts/korbi/jupiter/cluster_watch_local.py"
+    spec = importlib.util.spec_from_file_location("cwatch5", watch)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    src = inspect.getsource(mod.main)
+    assert "failures >= 10" in src and "if not jup_ok:" in src
