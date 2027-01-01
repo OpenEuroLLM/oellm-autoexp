@@ -1,0 +1,45 @@
+# @package _global_
+# One-node DeepSeek-V4.1-Flash-1214 teacher load and decode smoke on JUPITER GH200.
+# Enqueue into a live 1- or 4-node e-sta pool allocation (e.g. jupiter_pool_quick2h):
+#   PYTHONPATH=. <venv>/bin/python scripts/run_autoexp.py \
+#     --pool /e/scratch/e-sta-openeurollm/poeppel1/pools/jupiter_pool_quick2h \
+#     --config-name experiments/korbi/posttrain/jupiter_ds41_smoke \
+#     job.base_output_dir=/e/scratch/e-sta-openeurollm/poeppel1/posttrain_tests/ds41_smoke \
+#     job.name=jupiter_ds41_smoke
+defaults:
+  - ../../base
+  - /backend: bash
+  - /container: none
+  - /slurm: jupiter
+  - /sweep: none
+  - _self_
+
+aux:
+  snap: /e/project1/e-sta-openeurollm/poeppel1/Projects/oellm-autoexp-posttrain-7f0a59bc
+  out: /e/scratch/e-sta-openeurollm/poeppel1/posttrain_tests/ds41_smoke
+  py: /e/data1/datasets/playground/mmlaion/oellm/production/hybrid_moe_bsc2/envs/vllm032_oellm/bin/python
+  model: /e/scratch/e-sta-openeurollm/poeppel1/models/DeepSeek-V4.1-Flash-1214
+  script: ${aux.snap}/scripts/posttrain/traces/jupiter_teacher_smoke.py
+
+backend:
+  command: mkdir -p ${aux.out} && cd ${aux.snap} && ${aux.py} ${aux.script} --python ${aux.py} --model ${aux.model} --out ${aux.out} --port 18300 --max-len 32768 --gpu-mem 0.90 --max-batch-tokens 4096 --layout dp4 --wait-s 5400
+
+job:
+  name: jupiter_ds41_smoke
+  base_output_dir: ${aux.out}/pool
+  est_steps: 1
+  est_step_time_s: 5400
+  metadata:
+    pool_priority: 120
+  state_events: []
+
+slurm:
+  launcher_cmd: ""
+  srun_opts: "--gres=gpu:4"
+  sbatch:
+    nodes: 1
+    time: "01:40:00"
+    account: e-sta-openeurollm
+    partition: booster
+
+stage: posttrain
