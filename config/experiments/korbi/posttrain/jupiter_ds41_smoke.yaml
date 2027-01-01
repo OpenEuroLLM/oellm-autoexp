@@ -15,7 +15,7 @@ defaults:
   - _self_
 
 aux:
-  snap: /e/project1/e-sta-openeurollm/poeppel1/Projects/oellm-autoexp-posttrain-7f0a59bc
+  snap: /e/project1/e-sta-openeurollm/poeppel1/Projects/oellm-autoexp-posttrain-ds41smoke
   out: /e/scratch/e-sta-openeurollm/poeppel1/posttrain_tests/ds41_smoke
   py: /e/data1/datasets/playground/mmlaion/oellm/production/hybrid_moe_bsc2/envs/vllm032_oellm/bin/python
   model: /e/scratch/e-sta-openeurollm/poeppel1/models/DeepSeek-V4.1-Flash-1214
