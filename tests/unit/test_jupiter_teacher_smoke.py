@@ -45,3 +45,10 @@ def test_env_for_adds_nvidia_nvrtc_library_path(tmp_path):
     link.symlink_to("/usr/bin/python3")
     env2 = mod.env_for(str(link))
     assert str(lib) in env2["LD_LIBRARY_PATH"].split(":")
+
+
+def test_env_for_cuda_home_is_optional():
+    mod = _load()
+    env = mod.env_for("/nonexistent/bin/python")
+    assert isinstance(env, dict)
+    assert env["VLLM_USE_V2_MODEL_RUNNER"] == "1"

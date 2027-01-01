@@ -58,6 +58,17 @@ def env_for(py: str) -> dict:
             path = env.get("PATH", "")
             if str(candidate) not in path.split(os.pathsep):
                 env["PATH"] = str(candidate) + os.pathsep + path
+    cuda_home = Path("/e/software/default/stages/2026/software/CUDA/13")
+    if (cuda_home / "bin" / "nvcc").exists():
+        env.setdefault("CUDA_HOME", str(cuda_home))
+        env.setdefault("CUDA_PATH", str(cuda_home))
+        path = env.get("PATH", "")
+        if str(cuda_home / "bin") not in path.split(os.pathsep):
+            env["PATH"] = str(cuda_home / "bin") + os.pathsep + path
+        ld = env.get("LD_LIBRARY_PATH", "")
+        cuda_lib = str(cuda_home / "targets" / "sbsa-linux" / "lib")
+        if cuda_lib not in ld.split(os.pathsep):
+            env["LD_LIBRARY_PATH"] = os.pathsep.join([ld, cuda_lib]) if ld else cuda_lib
     return env
 
 
