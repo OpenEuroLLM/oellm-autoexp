@@ -40,3 +40,8 @@ def test_env_for_adds_nvidia_nvrtc_library_path(tmp_path):
     env = mod.env_for(str(py))
     assert str(lib) in env["LD_LIBRARY_PATH"].split(":")
     assert env["HF_HUB_OFFLINE"] == "1"
+    # A symlinked bin/python must still use the venv prefix, not the symlink target.
+    link = tmp_path / "env" / "bin" / "python-link"
+    link.symlink_to("/usr/bin/python3")
+    env2 = mod.env_for(str(link))
+    assert str(lib) in env2["LD_LIBRARY_PATH"].split(":")

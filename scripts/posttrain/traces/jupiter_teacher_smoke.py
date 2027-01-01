@@ -44,8 +44,12 @@ def env_for(py: str) -> dict:
     """
     env = dict(os.environ)
     env.update(ENV_DEFAULTS)
-    prefix = Path(py).resolve().parent.parent
-    libs = sorted(prefix.glob("lib/python*/site-packages/nvidia/cu13/lib"))
+    # Do not resolve symlinks here: a venv's bin/python often links to the base interpreter,
+    # and resolve() would discard the venv prefix that holds site-packages.
+    prefix = Path(py).absolute().parent.parent
+    libs: list[Path] = []
+    for libdir in (prefix / "lib", prefix / "lib64"):
+        libs += sorted(libdir.glob("python*/site-packages/nvidia/cu13/lib"))
     if libs:
         old = env.get("LD_LIBRARY_PATH", "")
         env["LD_LIBRARY_PATH"] = os.pathsep.join([str(libs[0])] + ([old] if old else []))
@@ -122,6 +126,7 @@ def run(py: str, model: str, port: int, out: Path, max_len: int, gpu_mem: float,
     log = out / "server.log"
     env = env_for(py)
     argv = server_argv(py, model, port, max_len, gpu_mem, max_batch_tokens, layout)
+    print("[smoke] LD_LIBRARY_PATH=" + env.get("LD_LIBRARY_PATH", ""), flush=True)
     print("[smoke] argv:", " ".join(argv), flush=True)
     with log.open("w") as lf:
         proc = subprocess.Popen(argv, stdout=lf, stderr=subprocess.STDOUT, env=env)
