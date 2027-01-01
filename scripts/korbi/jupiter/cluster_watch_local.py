@@ -84,9 +84,13 @@ def main() -> int:
         else:
             failures = 0
         sig = _signature(jtxt, ltxt)
-        with history.open("a") as fh:
+        if jtxt and ltxt:
+          with history.open("a") as fh:
             fh.write(json.dumps({"t": time.time(), "sig": sig}, separators=(",", ":")) + "\n")
         if baseline is None:
+            if not jtxt or not ltxt:
+                time.sleep(args.interval)
+                continue
             baseline = sig
             print(f"cluster watcher baseline: jupiter_jobs={len(sig['jupiter']['jobs'])} "
                   f"lumi={sig['lumi']}", flush=True)
