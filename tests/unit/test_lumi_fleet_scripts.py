@@ -8,10 +8,12 @@ ROOT = Path(__file__).resolve().parents[2]
 AUTOPILOT = ROOT / "scripts/korbi/lumi/lumi_fleet_autopilot.py"
 MONITOR = ROOT / "scripts/korbi/lumi/lumi_queue_monitor.sh"
 LAUNCHER = ROOT / "scripts/korbi/lumi/synthgen_lumi.sh"
+DATAGEN_MONITOR = ROOT / "scripts/korbi/lumi/lumi_datagen_monitor.py"
 
 
 def test_autopilot_compiles():
     subprocess.run([sys.executable, "-m", "py_compile", str(AUTOPILOT)], check=True)
+    subprocess.run([sys.executable, "-m", "py_compile", str(DATAGEN_MONITOR)], check=True)
 
 
 def test_shell_scripts_parse():
