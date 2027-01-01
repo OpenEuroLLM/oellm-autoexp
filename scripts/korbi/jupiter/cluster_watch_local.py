@@ -102,6 +102,9 @@ def main() -> int:
     ap.add_argument("--jupiter-ssh", default="/tmp/jm")
     ap.add_argument("--lumi-ssh", default="lumi")
     ap.add_argument("--once", action="store_true")
+    ap.add_argument("--persistent", action="store_true",
+                    help="do not exit on state changes; keep a 12 h process and log changes")
+    ap.add_argument("--change-log", default="/tmp/cluster_watch_changes.log")
     args = ap.parse_args()
     deadline = time.time() + args.max_hours * 3600
     baseline = None
@@ -136,8 +139,13 @@ def main() -> int:
         else:
             changes = _diff(baseline, sig)
             if changes:
-                print("cluster state change detected:\n" + "\n".join(changes[:40]), flush=True)
-                return 0
+                msg = "cluster state change detected:\n" + "\n".join(changes[:40])
+                print(msg, flush=True)
+                with open(args.change_log, "a") as fh:
+                    fh.write(json.dumps({"t": time.time(), "changes": changes}, separators=(",", ":")) + "\n")
+                if not args.persistent:
+                    return 0
+                baseline = sig
         if args.once:
             return 0
         time.sleep(args.interval)

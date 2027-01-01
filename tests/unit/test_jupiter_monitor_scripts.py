@@ -91,3 +91,14 @@ def test_cluster_watch_sorts_job_order():
     a = mod._signature("job=2|b|PENDING|4\njob=1|a|RUNNING|1\n", "alerts=none\n")
     b = mod._signature("job=1|a|RUNNING|1\njob=2|b|PENDING|4\n", "alerts=none\n")
     assert a == b and a["jupiter"]["jobs"] == ["1:RUNNING:1", "2:PENDING:4"]
+
+
+def test_cluster_watch_supports_persistent_mode():
+    import inspect
+    import importlib.util
+    watch = ROOT / "scripts/korbi/jupiter/cluster_watch_local.py"
+    spec = importlib.util.spec_from_file_location("cwatch7", watch)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    src = inspect.getsource(mod.main)
+    assert "--persistent" in src and "if not args.persistent" in src
