@@ -9,8 +9,10 @@ data_args_path: /flash/project_462001516/ditty/flag-mix-decont-lumi.txt
 # Shared by the whole team: Megatron names cache files by a hash of the dataset settings,
 # so caches for different sequence lengths or batch sizes do not clash.
 data_cache_path: /flash/project_462001516/ditty/cache
-# use prebuilt cache
-dataloader_fast_cache_load: true
+# The prebuilt cache is still used. Fast cache load only skips the rank-0-first checks, and
+# Megatron refuses it with data_args_path (a single blend); per-split blends would change the
+# cache hashes and need a rebuild.
+dataloader_fast_cache_load: false
 dataloader_defer_npy_index_mmap: true
 per_dataset_sequences_path: /flash/project_462001516/ditty/ditty-sequences.json
 
