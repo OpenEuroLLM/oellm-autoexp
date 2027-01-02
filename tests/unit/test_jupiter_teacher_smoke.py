@@ -59,3 +59,11 @@ def test_env_for_includes_gcc_when_present():
     env = mod.env_for("/nonexistent/bin/python")
     assert isinstance(env, dict)
     assert "PATH" in env
+
+
+def test_env_for_isolates_humming_cache(tmp_path):
+    mod = _load()
+    env = mod.env_for("/nonexistent/bin/python", tmp_path)
+    assert env["HUMMING_CACHE_DIR"] == str(tmp_path / "humming_cache")
+    assert env["HUMMING_TMP_DIR"] == str(tmp_path / "humming_tmp")
+    assert env["HUMMING_DISABLE_PARALLEL_BUILD"] == "1"
