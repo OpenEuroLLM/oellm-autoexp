@@ -61,9 +61,9 @@ def test_env_for_includes_gcc_when_present():
     assert "PATH" in env
 
 
-def test_env_for_isolates_humming_cache(tmp_path):
+def test_env_for_uses_node_local_shared_humming_cache():
     mod = _load()
-    env = mod.env_for("/nonexistent/bin/python", tmp_path)
-    assert env["HUMMING_CACHE_DIR"] == str(tmp_path / "humming_cache")
-    assert env["HUMMING_TMP_DIR"] == str(tmp_path / "humming_tmp")
+    env = mod.env_for("/nonexistent/bin/python")
+    assert env["HUMMING_CACHE_DIR"] == "/tmp/humming_cache"
+    assert env["HUMMING_TMP_DIR"] == "/tmp/humming_tmp"
     assert env["HUMMING_DISABLE_PARALLEL_BUILD"] == "1"

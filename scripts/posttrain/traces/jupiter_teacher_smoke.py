@@ -32,10 +32,16 @@ ENV_DEFAULTS = {
     "TRANSFORMERS_OFFLINE": "1",
     "TOKENIZERS_PARALLELISM": "false",
     "VLLM_LOGGING_LEVEL": "INFO",
+    # Node-local shared cache: reused across ranks and repeated runs on the same node,
+    # and avoids cross-node locking on the shared /e/home filesystem.
+    "HUMMING_CACHE_DIR": "/tmp/humming_cache",
+    "HUMMING_TMP_DIR": "/tmp/humming_tmp",
+    "HUMMING_DISABLE_PARALLEL_BUILD": "1",
+    "HUMMING_MAX_PARALLEL_BUILD_WORKERS": "1",
 }
 
 
-def env_for(py: str, cache_root: str | Path | None = None) -> dict:
+def env_for(py: str) -> dict:
     """Environment for the server: offline defaults plus CUDA/NVRTC and ninja lookup paths.
 
     The vLLM 0.32 wheel keeps libnvrtc-builtins in nvidia/cu13/lib inside the env, but the
@@ -44,12 +50,6 @@ def env_for(py: str, cache_root: str | Path | None = None) -> dict:
     """
     env = dict(os.environ)
     env.update(ENV_DEFAULTS)
-    if cache_root is not None:
-        root = Path(cache_root)
-        env["HUMMING_CACHE_DIR"] = str(root / "humming_cache")
-        env["HUMMING_TMP_DIR"] = str(root / "humming_tmp")
-    env.setdefault("HUMMING_DISABLE_PARALLEL_BUILD", "1")
-    env.setdefault("HUMMING_MAX_PARALLEL_BUILD_WORKERS", "1")
     # Do not resolve symlinks here: a venv's bin/python often links to the base interpreter,
     # and resolve() would discard the venv prefix that holds site-packages.
     prefix = Path(py).absolute().parent.parent
@@ -146,7 +146,7 @@ def run(py: str, model: str, port: int, out: Path, max_len: int, gpu_mem: float,
         max_batch_tokens: int, layout: str, wait_s: int) -> int:
     out.mkdir(parents=True, exist_ok=True)
     log = out / "server.log"
-    env = env_for(py, out)
+    env = env_for(py)
     argv = server_argv(py, model, port, max_len, gpu_mem, max_batch_tokens, layout)
     print("[smoke] LD_LIBRARY_PATH=" + env.get("LD_LIBRARY_PATH", ""), flush=True)
     print("[smoke] argv:", " ".join(argv), flush=True)
